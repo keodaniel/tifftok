@@ -187,6 +187,112 @@ describe("tifftok API", () => {
     expect(again[0]).toMatchObject({ category: "other", score: 50, layout: "active_speaker" });
   });
 
+  it("clip editor: PATCH, render queue, transcript, rendered/fail, done upsert", async () => {
+    let r = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10 });
+    const { id } = (await r.json()) as any;
+    for (const k of ["a", "b"]) await call(`/api/worker/episodes/${id}/clips/${k}`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    const done = (clips: unknown[]) => jpost(`/api/worker/episodes/${id}/done`, { clips }, auth);
+    // episode not ready yet: nothing to patch; mark ready via done
+    r = await done([{ key: "a", start: 10, end: 40, hook: "H" }, { key: "b", start: 50, end: 80 }]);
+    expect(r.status).toBe(200);
+    let d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    const a = d.clips.find((c: any) => c.key === "a");
+    const b = d.clips.find((c: any) => c.key === "b");
+    expect(a).toMatchObject({ subtitle_overrides: {}, render_status: null, render_error: null, version: 1 });
+
+    // transcript
+    expect((await call(`/api/episodes/${id}/transcript`)).status).toBe(404);
+    const tr = { words: [[0, 1, "hi", null]] };
+    r = await call(`/api/worker/episodes/${id}/transcript`, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(tr) });
+    expect(await r.json()).toEqual({ ok: true });
+    r = await call(`/api/episodes/${id}/transcript`);
+    expect(r.headers.get("Content-Type")).toContain("application/json");
+    expect(await r.json()).toEqual(tr);
+    expect((await call(`/api/worker/episodes/${id}/transcript`, { method: "PUT", body: "{}" })).status).toBe(401);
+
+    // PATCH validation
+    const patch = (cid: string, body: unknown) => jpost(`/api/clips/${cid}`, body, {}, "PATCH");
+    for (const bad of [
+      { start_s: "1" }, { start_s: -1 }, { start_s: 40 }, { end_s: 12 }, { end_s: 131 }, { start_s: 10, end_s: 1e999 },
+      { layout: "diag" }, { hook: "x".repeat(121) }, { caption: "x".repeat(2201) },
+      { subtitle_overrides: [] }, { subtitle_overrides: { a: "x" } }, { subtitle_overrides: { "1": 5 } },
+      { subtitle_overrides: { "1": "x".repeat(61) } },
+      { subtitle_overrides: Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [String(i), "x"])) },
+    ]) {
+      expect((await patch(a.id, bad)).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    }
+    expect((await patch("nope", { layout: "wide" })).status).toBe(404);
+    r = await patch(a.id, { start_s: 12.5, end_s: 45, layout: "wide", hook: "New", caption: "Cap", subtitle_overrides: { "3": "yo", "4": "" } });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ start_s: 12.5, end_s: 45, layout: "wide", hook: "New", caption: "Cap", subtitle_overrides: { "3": "yo", "4": "" }, version: 1 });
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips.find((c: any) => c.key === "a").subtitle_overrides).toEqual({ "3": "yo", "4": "" });
+
+    // render queue
+    r = await call(`/api/clips/${a.id}/render`, { method: "POST" });
+    expect(await r.json()).toEqual({ render_status: "queued" });
+    expect((await call(`/api/clips/${a.id}/render`, { method: "POST" })).status).toBe(409);
+    expect((await patch(a.id, { layout: "split" })).status).toBe(409);
+
+    // a queued episode (swap) is claimed before the clip, and the clip then isn't claimable
+    await call(`/api/episodes/${id}/swap`, { method: "POST" });
+    expect((await call(`/api/clips/${b.id}/render`, { method: "POST" })).status).toBe(409);
+    r = await call("/api/worker/claim", { method: "POST", headers: auth });
+    expect(((await r.json()) as any).episode.id).toBe(id);
+    expect((await call("/api/worker/claim", { method: "POST", headers: auth })).status).toBe(204); // episode processing
+    await done([{ key: "a", start: 12.5, end: 45, hook: "New", layout: "wide" }, { key: "b", start: 50, end: 80 }]);
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips.find((c: any) => c.key === "a")).toMatchObject({ id: a.id, version: 2, render_status: null });
+
+    // claim a clip job
+    expect((await call(`/api/clips/${a.id}/render`, { method: "POST" })).status).toBe(200);
+    r = await call("/api/worker/claim", { method: "POST", headers: auth });
+    expect(r.status).toBe(200);
+    const cj = ((await r.json()) as any).clip;
+    expect(cj).toEqual({
+      id: a.id, episode_id: id, key: "a", start: 12.5, end: 45, layout: "wide", hook: "New",
+      subtitle_overrides: { "3": "yo", "4": "" },
+      episode: { id, title: "e", size_bytes: 10, swap_speakers: 1 },
+    });
+    expect((await call("/api/worker/claim", { method: "POST", headers: auth })).status).toBe(204);
+    // stale rendering is reclaimed
+    await E.DB.prepare("UPDATE clips SET render_claimed_at=? WHERE id=?").bind(new Date(Date.now() - 31 * 60_000).toISOString(), a.id).run();
+    expect(((await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any).clip.id).toBe(a.id);
+
+    // rendered bumps version
+    r = await call(`/api/worker/clips/${a.id}/rendered`, { method: "POST", headers: auth });
+    expect(await r.json()).toEqual({ version: 3 });
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips.find((c: any) => c.key === "a")).toMatchObject({ version: 3, render_status: null, render_error: null });
+    // rendered without video -> 400
+    await E.DB.prepare("UPDATE clips SET video_key='episodes/x/missing.mp4' WHERE id=?").bind(b.id).run();
+    expect((await call(`/api/worker/clips/${b.id}/rendered`, { method: "POST", headers: auth })).status).toBe(400);
+    expect((await call(`/api/worker/clips/${a.id}/rendered`, { method: "POST" })).status).toBe(401);
+
+    // fail
+    await call(`/api/clips/${a.id}/render`, { method: "POST" });
+    r = await jpost(`/api/worker/clips/${a.id}/fail`, { error: "boom" }, auth);
+    expect(await r.json()).toEqual({ ok: true });
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips.find((c: any) => c.key === "a")).toMatchObject({ render_status: "failed", render_error: "boom" });
+    expect((await call(`/api/clips/${a.id}/render`, { method: "POST" })).status).toBe(200); // Try again
+
+    // done upsert: keeps id/decision/overrides unless payload carries them; deletes missing; inserts new
+    await call(`/api/worker/episodes/${id}/clips/c`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    await jpost(`/api/clips/${a.id}/decision`, { decision: "approved" });
+    await E.DB.prepare("UPDATE clips SET video_key=? WHERE id=?").bind(`episodes/${id}/clips/b.mp4`, b.id).run();
+    await done([{ key: "a", start: 1, end: 30 }, { key: "c", start: 5, end: 25, subtitle_overrides: { "9": "z" } }]);
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips.map((c: any) => c.key).sort()).toEqual(["a", "c"]);
+    const a2 = d.clips.find((c: any) => c.key === "a");
+    expect(a2).toMatchObject({ id: a.id, decision: "approved", start_s: 1, subtitle_overrides: { "3": "yo", "4": "" }, version: 4 });
+    expect(d.clips.find((c: any) => c.key === "c")).toMatchObject({ subtitle_overrides: { "9": "z" }, version: 1 });
+    await done([{ key: "a", start: 1, end: 30, subtitle_overrides: {} }]);
+    d = (await (await call(`/api/episodes/${id}`)).json()) as any;
+    expect(d.clips).toHaveLength(1);
+    expect(d.clips[0].subtitle_overrides).toEqual({});
+  });
+
   it("403 on non-local host without Access config, 404 on unknown route", async () => {
     const r = await call("/api/episodes", {}, "https://tifftok.example.com");
     expect(r.status).toBe(403);

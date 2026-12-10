@@ -1,0 +1,5 @@
+ALTER TABLE clips ADD COLUMN subtitle_overrides TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE clips ADD COLUMN render_status TEXT;
+ALTER TABLE clips ADD COLUMN render_error TEXT;
+ALTER TABLE clips ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE clips ADD COLUMN render_claimed_at TEXT;

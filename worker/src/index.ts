@@ -15,6 +15,8 @@ const DEFAULT_PART_SIZE = 52428800;
 const MAX_SIZE = 6 * 1024 ** 3;
 const MAX_CLIP_BYTES = 100_000_000;
 const STALE_MS = 2 * 3600_000;
+const CLIP_STALE_MS = 30 * 60_000;
+const MAX_TRANSCRIPT_BYTES = 20_000_000;
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -31,6 +33,7 @@ const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
 const now = () => new Date().toISOString();
 const partSize = (env: Env) => Number(env.PART_SIZE) > 0 ? Number(env.PART_SIZE) : DEFAULT_PART_SIZE;
 const sourceKey = (id: string) => `episodes/${id}/source.mp4`;
+const transcriptKey = (id: string) => `episodes/${id}/transcript.json`;
 const clipKey = (id: string, key: string) => `episodes/${id}/clips/${key}.mp4`;
 
 async function body(req: Request): Promise<any> {
@@ -148,12 +151,109 @@ route("GET", "/api/episodes", async (_req, env) => {
   return json({ episodes: r.results });
 });
 
+const CLIP_COLS =
+  "id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision,subtitle_overrides,render_status,render_error,version";
+
+function parseOverrides(v: unknown): Record<string, string> {
+  try {
+    const o = JSON.parse(String(v ?? "{}"));
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  } catch {
+    return {};
+  }
+}
+const outClip = (r: Record<string, unknown>) => ({ ...r, subtitle_overrides: parseOverrides(r.subtitle_overrides) });
+
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
   const episode = await getEpisode(env, id);
   const r = await env.DB.prepare(
-    "SELECT id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s",
-  ).bind(id).all();
-  return json({ episode, clips: r.results });
+    `SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s`,
+  ).bind(id).all<Record<string, unknown>>();
+  return json({ episode, clips: r.results.map(outClip) });
+});
+
+route("GET", "/api/episodes/:id/transcript", async (_req, env, [id]) => {
+  const obj = await env.BUCKET.get(transcriptKey(id));
+  if (!obj) throw new HttpError(404, "Transcript not found");
+  return new Response(obj.body, { headers: { "Content-Type": "application/json" } });
+});
+
+interface ClipRow extends Record<string, unknown> {
+  id: string;
+  episode_id: string;
+  key: string;
+  start_s: number;
+  end_s: number;
+  layout: string;
+  render_status: string | null;
+  video_key: string;
+  version: number;
+}
+
+async function editableClip(env: Env, id: string): Promise<ClipRow> {
+  const clip = await env.DB.prepare("SELECT * FROM clips WHERE id=?").bind(id).first<ClipRow>();
+  if (!clip) throw new HttpError(404, "Clip not found");
+  const ep = await getEpisode(env, clip.episode_id);
+  if (clip.render_status === "queued" || clip.render_status === "rendering") throw new HttpError(409, "Clip is rendering");
+  if (ep.status !== "ready") throw new HttpError(409, `Episode is ${ep.status}`);
+  return clip;
+}
+
+route("PATCH", "/api/clips/:id", async (req, env, [id]) => {
+  const b = await body(req);
+  const clip = await editableClip(env, id);
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  const set = (col: string, v: unknown) => {
+    sets.push(`${col}=?`);
+    vals.push(v);
+  };
+  const start = b.start_s !== undefined ? b.start_s : clip.start_s;
+  const end = b.end_s !== undefined ? b.end_s : clip.end_s;
+  if (b.start_s !== undefined || b.end_s !== undefined) {
+    if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end))
+      throw new HttpError(400, "start_s and end_s must be finite numbers");
+    if (start < 0 || start >= end) throw new HttpError(400, "Need 0 <= start_s < end_s");
+    if (end - start < 5 || end - start > 120) throw new HttpError(400, "Length must be 5 to 120 seconds");
+    if (b.start_s !== undefined) set("start_s", start);
+    if (b.end_s !== undefined) set("end_s", end);
+  }
+  if (b.layout !== undefined) {
+    if (typeof b.layout !== "string" || !LAYOUTS.includes(b.layout)) throw new HttpError(400, "Invalid layout");
+    set("layout", b.layout);
+  }
+  if (b.hook !== undefined) {
+    if (typeof b.hook !== "string" || b.hook.length > 120) throw new HttpError(400, "hook must be a string of at most 120 characters");
+    set("hook", b.hook);
+  }
+  if (b.caption !== undefined) {
+    if (typeof b.caption !== "string" || b.caption.length > 2200) throw new HttpError(400, "caption must be a string of at most 2200 characters");
+    set("caption", b.caption);
+  }
+  if (b.subtitle_overrides !== undefined) {
+    const o = validOverrides(b.subtitle_overrides);
+    if (!o) throw new HttpError(400, "Invalid subtitle_overrides");
+    set("subtitle_overrides", JSON.stringify(o));
+  }
+  if (sets.length) {
+    await env.DB.prepare(`UPDATE clips SET ${sets.join(",")} WHERE id=?`).bind(...vals, id).run();
+  }
+  const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE id=?`).bind(id).first<Record<string, unknown>>();
+  return json(outClip(row!));
+});
+
+function validOverrides(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const e = Object.entries(v as Record<string, unknown>);
+  if (e.length > 2000) return null;
+  for (const [k, t] of e) if (!/^\d{1,7}$/.test(k) || typeof t !== "string" || t.length > 60) return null;
+  return v as Record<string, string>;
+}
+
+route("POST", "/api/clips/:id/render", async (_req, env, [id]) => {
+  await editableClip(env, id);
+  await env.DB.prepare("UPDATE clips SET render_status='queued', render_error=NULL, render_claimed_at=NULL WHERE id=?").bind(id).run();
+  return json({ render_status: "queued" });
 });
 
 function parseRange(h: string, size: number): { offset: number; length: number } | "bad" | null {
@@ -232,8 +332,61 @@ route("POST", "/api/worker/claim", async (_req, env) => {
                  ORDER BY created_at LIMIT 1)
      RETURNING id, title, size_bytes, swap_speakers`,
   ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number }>();
-  if (!row) return new Response(null, { status: 204 });
-  return json({ episode: row });
+  if (row) return json({ episode: row });
+  const clipStale = new Date(Date.now() - CLIP_STALE_MS).toISOString();
+  const c = await env.DB.prepare(
+    `UPDATE clips SET render_status='rendering', render_claimed_at=?1
+     WHERE id = (SELECT c.id FROM clips c JOIN episodes e ON e.id = c.episode_id
+                 WHERE e.status='ready'
+                   AND (c.render_status='queued' OR (c.render_status='rendering' AND c.render_claimed_at < ?2))
+                 ORDER BY c.created_at, c.start_s LIMIT 1)
+     RETURNING id, episode_id, key, start_s, end_s, layout, hook, subtitle_overrides`,
+  ).bind(t, clipStale).first<Record<string, any>>();
+  if (!c) return new Response(null, { status: 204 });
+  const ep = await env.DB.prepare("SELECT id, title, size_bytes, swap_speakers FROM episodes WHERE id=?").bind(c.episode_id).first();
+  return json({
+    clip: {
+      id: c.id,
+      episode_id: c.episode_id,
+      key: c.key,
+      start: c.start_s,
+      end: c.end_s,
+      layout: c.layout,
+      hook: c.hook,
+      subtitle_overrides: parseOverrides(c.subtitle_overrides),
+      episode: ep,
+    },
+  });
+}, true);
+
+route("PUT", "/api/worker/episodes/:id/transcript", async (req, env, [id]) => {
+  await getEpisode(env, id);
+  const len = Number(req.headers.get("Content-Length"));
+  if (len > MAX_TRANSCRIPT_BYTES) throw new HttpError(413, "Transcript too large");
+  const buf = await req.arrayBuffer();
+  if (!buf.byteLength) throw new HttpError(400, "Empty body");
+  if (buf.byteLength > MAX_TRANSCRIPT_BYTES) throw new HttpError(413, "Transcript too large");
+  await env.BUCKET.put(transcriptKey(id), buf, { httpMetadata: { contentType: "application/json" } });
+  return json({ ok: true });
+}, true);
+
+route("POST", "/api/worker/clips/:id/rendered", async (_req, env, [id]) => {
+  const clip = await env.DB.prepare("SELECT video_key, version FROM clips WHERE id=?").bind(id).first<{ video_key: string; version: number }>();
+  if (!clip) throw new HttpError(404, "Clip not found");
+  if (!(await env.BUCKET.head(clip.video_key))) throw new HttpError(400, "Clip has no uploaded video");
+  const version = clip.version + 1;
+  await env.DB.prepare(
+    "UPDATE clips SET version=?, render_status=NULL, render_error=NULL, render_claimed_at=NULL WHERE id=?",
+  ).bind(version, id).run();
+  return json({ version });
+}, true);
+
+route("POST", "/api/worker/clips/:id/fail", async (req, env, [id]) => {
+  const b = await body(req);
+  const error = String(b.error ?? "Unknown error").slice(0, 2000);
+  const r = await env.DB.prepare("UPDATE clips SET render_status='failed', render_error=?, render_claimed_at=NULL WHERE id=?").bind(error, id).run();
+  if (!r.meta.changes) throw new HttpError(404, "Clip not found");
+  return json({ ok: true });
 }, true);
 
 route("GET", "/api/worker/episodes/:id/source", async (_req, env, [id]) => {
@@ -300,18 +453,38 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id]) => {
   await getEpisode(env, id);
   if (!Array.isArray(b.clips)) throw new HttpError(400, "clips array required");
   const t = now();
-  const stmts: D1PreparedStatement[] = [env.DB.prepare("DELETE FROM clips WHERE episode_id=?").bind(id)];
+  const existing = await env.DB.prepare("SELECT key FROM clips WHERE episode_id=?").bind(id).all<{ key: string }>();
+  const have = new Set(existing.results.map((x) => x.key));
+  const keys = new Set<string>();
+  const stmts: D1PreparedStatement[] = [];
   for (const c of b.clips) {
     if (!c || typeof c.key !== "string" || !/^[a-z0-9_-]{1,40}$/.test(c.key)) throw new HttpError(400, "Invalid clip key");
     if (typeof c.start !== "number" || typeof c.end !== "number") throw new HttpError(400, `Clip ${c.key}: start and end must be numbers`);
     const vk = clipKey(id, c.key);
     if (!(await env.BUCKET.head(vk))) throw new HttpError(400, `Clip ${c.key} has no uploaded video`);
     const f = clipFields(c);
-    stmts.push(
-      env.DB.prepare(
-        "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
-      ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, t),
-    );
+    const ov = c.subtitle_overrides === undefined ? null : validOverrides(c.subtitle_overrides);
+    const ovJson = ov ? JSON.stringify(ov) : null;
+    keys.add(c.key);
+    if (have.has(c.key)) {
+      stmts.push(
+        env.DB.prepare(
+          `UPDATE clips SET start_s=?, end_s=?, title=?, hook=?, caption=?, category=?, score=?, layout=?, reason=?, video_key=?,
+             subtitle_overrides=COALESCE(?, subtitle_overrides), version=version+1,
+             render_status=NULL, render_error=NULL, render_claimed_at=NULL
+           WHERE episode_id=? AND key=?`,
+        ).bind(c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, ovJson, id, c.key),
+      );
+    } else {
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)",
+        ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, t, ovJson ?? "{}"),
+      );
+    }
+  }
+  for (const k of have) {
+    if (!keys.has(k)) stmts.push(env.DB.prepare("DELETE FROM clips WHERE episode_id=? AND key=?").bind(id, k));
   }
   stmts.push(
     env.DB.prepare("UPDATE episodes SET status='ready', stage=NULL, error=NULL, updated_at=? WHERE id=?").bind(t, id),
