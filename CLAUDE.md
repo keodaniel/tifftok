@@ -30,6 +30,16 @@ Done when Tiff compares five clips from one real episode against her CapCut vers
 6. **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`).
 7. Render both framings (switching vs split for the whole clip) so Tiff can pick a default.
 
+## Workflow: spec, delegate, verify
+For any task bigger than a quick fix (several files, or more than about an hour of work):
+1. **Write a task spec first** in `docs/tasks/<NN>-<slug>.md`: goal, files touched, interfaces and data shapes, acceptance checks (tests or commands that prove it works), and how it splits into subtasks. Keep it short.
+2. **Orchestrate; don't implement everything yourself.** Hand each subtask to a subagent with a self-contained prompt: the spec path, the exact files it owns, and its acceptance checks.
+   - **Sonnet** for implementation: code, tests, ffmpeg filter work.
+   - **Haiku** for mechanical work: searches, renames, boilerplate, running the test suite and reporting results.
+3. **Run subtasks in parallel** when they touch different files and don't depend on each other's output. Run them in sequence when one needs another's result or they share a file.
+4. **Check every result before accepting it.** Read the diff, run `pytest -q` and the subtask's acceptance checks, and confirm the render output check below for anything that touches `render.py`. Send failures back to the same subagent with the specific error, or fix small issues directly.
+5. **Close out:** tick the task in the milestone list, note any spec changes in the task file, and commit with a message that names the task.
+
 ## Conventions
 - Minimal dependencies (core is stdlib + PyYAML; WhisperX is an optional extra).
 - Pure functions for decisions (`shots.py`, `captions.py`), with tests; ffmpeg only in `render.py`.
