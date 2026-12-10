@@ -1,6 +1,6 @@
 # 05 · Push notifications and email
 
-Status: building (2026-12-10). Tiff learns that clips are ready (or that processing failed) without keeping the app open.
+Status: built; unit-tested and checked in a browser, real push delivery not testable here (2026-12-10). Tiff learns that clips are ready (or that processing failed) without keeping the app open.
 
 ## Behaviour
 
@@ -80,3 +80,11 @@ Vars: `VAPID_PUBLIC_KEY` (""), `VAPID_SUBJECT` ("mailto:" placeholder — the de
 | Subscription expired (410) | Deleted on the next send; card shows "off" on that phone next time (`getSubscription()` null) |
 | Email Routing not set up | Email skipped, push still works |
 | Many subscriptions | Sent in parallel (`Promise.allSettled`) |
+
+## Results (2026-12-10)
+
+- Tests: worker 13 (+ typecheck; a node:crypto receiver independently decrypts the aes128gcm payload, the VAPID JWT verifies with the public key), web 28 (+ build). `wrangler deploy --dry-run` bundles the `cloudflare:email` import.
+- Screenshots of the card (off / on / blocked / needs-home-screen) at 375px, mocked.
+- Headless Chromium can't subscribe (Playwright contexts are incognito-like: "Push API not supported in incognito"), so subscribe → D1 wasn't exercised in a browser. Added a 20 s timeout around service-worker registration + subscribe so the card can't hang.
+- As built: push `url` is `/#/e/<id>` or `/#/e/<id>/c/<clip>`; without VAPID keys push is skipped, `/api/push/key` returns `""` (card hidden) and `/api/push/test` 503; email subject "<title>: <body>", base64 body; Turn off deletes the server row, then unsubscribes the browser.
+- User checks after deploy: on the iPhone Home Screen app, Turn on → Send test; a real episode sends push + email; email arrives only at verified Email Routing addresses.

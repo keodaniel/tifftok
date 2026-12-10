@@ -129,3 +129,15 @@ export const renderClip = (clipId: string) =>
 
 export const clipVideoUrl = (clipId: string, version?: number) =>
   `/api/clips/${clipId}/video${version ? `?v=${version}` : ''}`;
+
+export const getPushKey = () =>
+  request<{ publicKey: string }>('/api/push/key').then((r) => r.publicKey);
+
+export const pushSubscribe = (sub: PushSubscriptionJSON) =>
+  request<{ ok: true }>('/api/push/subscribe', json('POST', { endpoint: sub.endpoint, keys: sub.keys }));
+
+export const pushUnsubscribe = (endpoint: string) =>
+  request<{ ok: true }>('/api/push/unsubscribe', json('POST', { endpoint }));
+
+export const pushTest = (endpoint: string) =>
+  request<{ ok: true }>('/api/push/test', json('POST', { endpoint }));

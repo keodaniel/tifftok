@@ -1,4 +1,5 @@
 import InstallHint from './InstallHint';
+import NotifyCard from './NotifyCard';
 import { useCallback, useRef, useState } from 'react';
 import { sizeLabel } from '../format';
 import { uploadFile } from '../upload';
@@ -83,6 +84,8 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      <NotifyCard />
 
       <EpisodeList />
     </>

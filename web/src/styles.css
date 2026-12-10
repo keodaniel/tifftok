@@ -181,3 +181,14 @@ a, button, label, input, textarea, select { -webkit-tap-highlight-color: transpa
 .share-glyph { color: var(--text); font-weight: 600; }
 .hint-close { flex: none; width: 44px; min-height: 44px; padding: 0; }
 @media (display-mode: standalone) { .install-hint { display: none; } }
+
+/* Notifications card (task 05) */
+.notify-card {
+  display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 16px 0 0;
+  padding: 12px 16px; background: var(--surface); border: 1px solid #2c2c2c; border-radius: 12px;
+}
+.notify-card p { margin: 0; flex: 1 1 180px; font-size: 0.95rem; color: var(--muted); }
+.notify-card strong { color: var(--text); }
+.notify-actions { display: flex; gap: 8px; flex: none; }
+.notify-actions .btn { min-height: 44px; }
+.notify-card .notify-msg { flex-basis: 100%; font-size: 0.85rem; }
