@@ -4,8 +4,8 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Architecture (decided)
 - **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export. No native app unless the Safari upload test fails.
-- **API**: Cloudflare Worker (TS) + D1. Signs R2 multipart part URLs; hands out jobs.
-- **Storage**: R2. The phone uploads parts directly to R2, never through the proxy (100 MB request limit).
+- **API**: Cloudflare Worker (TS) + D1. Serves the web app, runs R2 multipart uploads, hands out jobs, sends push + email.
+- **Storage**: R2. The phone uploads 50 MiB parts through the Worker (under its 100 MB request limit; task 01 chose this over presigned URLs, so no R2 keys).
 - **Processing**: Python worker on the home server (OptiPlex, Docker Compose). It polls the API and connects outbound only; nothing is exposed.
 - **Pipeline**: `pipeline/` (podclip). Each stage writes a file, so a failed stage never repeats earlier ones.
 
