@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { clipVideoUrl, setDecision, type Clip, type Decision } from '../api';
 import { CATEGORY_NAMES, LAYOUT_NAMES, mmss } from '../format';
 
-export default function ClipCard({ clip }: { clip: Clip }) {
+export default function ClipCard({ clip, episodeId, editable }: { clip: Clip; episodeId: string; editable: boolean }) {
   const [decision, setDec] = useState<Decision>(clip.decision);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export default function ClipCard({ clip }: { clip: Clip }) {
           controls
           playsInline
           preload="metadata"
-          src={clipVideoUrl(clip.id)}
+          src={clipVideoUrl(clip.id, clip.version)}
           aria-label={clip.title || 'Clip video'}
         />
       </div>
@@ -99,6 +99,9 @@ export default function ClipCard({ clip }: { clip: Clip }) {
               {copied ? 'Copied' : 'Copy caption'}
             </button>
           )}
+          {editable && (
+            <a className="btn" href={`#/e/${episodeId}/c/${clip.id}`}>Edit</a>
+          )}
           <button className="btn" onClick={save} disabled={saving}>
             {saving ? 'Preparing…' : 'Save / Share'}
           </button>
@@ -119,6 +122,12 @@ export default function ClipCard({ clip }: { clip: Clip }) {
             ✕ Skip
           </button>
         </div>
+        {(clip.render_status === 'queued' || clip.render_status === 'rendering') && (
+          <p className="small muted" role="status">Re-rendering…</p>
+        )}
+        {clip.render_status === 'failed' && (
+          <p className="small error-text">Re-render failed{clip.render_error ? `: ${clip.render_error}` : ''}</p>
+        )}
         {msg && <p className="small error-text" role="alert">{msg}</p>}
       </div>
     </article>

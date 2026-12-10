@@ -1,0 +1,433 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  clipVideoUrl, getEpisode, getTranscript, patchClip, renderClip,
+  type Clip, type Episode, type Layout, type Word,
+} from '../api';
+import {
+  clipWords, edgeQuote, isRenderDirty, nudgeEnd, nudgeStart, renderFields, type ClipWord,
+} from '../editor';
+import { LAYOUT_NAMES, mmssd } from '../format';
+
+const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
+const LAYOUT_SHORT: Record<Layout, string> = { active_speaker: 'Active', split: 'Split', wide: 'Wide' };
+const rendering = (c: Clip) => c.render_status === 'queued' || c.render_status === 'rendering';
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export default function ClipEditor({ episodeId, clipId }: { episodeId: string; clipId: string }) {
+  const [episode, setEpisode] = useState<Episode | null>(null);
+  const [clip, setClip] = useState<Clip | null>(null);
+  const [words, setWords] = useState<Word[] | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  // draft of the fields that need a re-render
+  const [start, setStart] = useState(0);
+  const [end, setEnd] = useState(0);
+  const [layout, setLayout] = useState<Layout>('active_speaker');
+  const [hook, setHook] = useState('');
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [caption, setCaption] = useState('');
+  const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [sheet, setSheet] = useState<ClipWord | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [videoKey, setVideoKey] = useState(0);
+  const savedCaption = useRef('');
+  const wasRendering = useRef(false);
+
+  const adopt = useCallback((c: Clip) => {
+    setClip(c);
+    setStart(c.start_s);
+    setEnd(c.end_s);
+    setLayout(c.layout);
+    setHook(c.hook ?? '');
+    setOverrides(c.subtitle_overrides ?? {});
+  }, []);
+
+  // initial load
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [d, t] = await Promise.all([getEpisode(episodeId), getTranscript(episodeId).catch(() => null)]);
+        if (!alive) return;
+        const c = d.clips.find((x) => x.id === clipId);
+        if (!c) throw new Error('Clip not found');
+        setEpisode(d.episode);
+        adopt(c);
+        setCaption(c.caption ?? '');
+        savedCaption.current = c.caption ?? '';
+        setWords(t?.words ?? null);
+      } catch (e) {
+        if (alive) setErr(errMsg(e));
+      } finally {
+        if (alive) setLoaded(true);
+      }
+    })();
+    return () => { alive = false; };
+  }, [episodeId, clipId, adopt]);
+
+  // poll while re-rendering
+  const isRendering = clip ? rendering(clip) : false;
+  useEffect(() => {
+    if (!isRendering) return;
+    const t = window.setInterval(async () => {
+      try {
+        const d = await getEpisode(episodeId);
+        const c = d.clips.find((x) => x.id === clipId);
+        if (c) setClip((prev) => (prev && prev.render_status === c.render_status && prev.version === c.version ? prev : c));
+      } catch { /* try again next tick */ }
+    }, 5_000);
+    return () => window.clearInterval(t);
+  }, [isRendering, episodeId, clipId]);
+
+  // when a render finishes: adopt the server's fields and reload the video
+  useEffect(() => {
+    if (!clip) return;
+    if (wasRendering.current && !rendering(clip)) {
+      setVideoKey((k) => k + 1);
+      if (clip.render_status === null) adopt(clip);
+    }
+    wasRendering.current = rendering(clip);
+  }, [clip, adopt]);
+
+  const original = useMemo(() => (clip ? renderFields(clip) : null), [clip]);
+  const draft = useMemo(
+    () => ({ start_s: start, end_s: end, layout, hook, subtitle_overrides: overrides }),
+    [start, end, layout, hook, overrides],
+  );
+  const dirty = !!original && isRenderDirty(original, draft);
+  const locked = isRendering || busy;
+
+  const cws = useMemo(() => (words ? clipWords(words, start, end, overrides) : []), [words, start, end, overrides]);
+  const firstQ = edgeQuote(cws, 'first');
+  const lastQ = edgeQuote(cws, 'last');
+
+  const nStartBack = words ? nudgeStart(words, start, end, -1) : null;
+  const nStartFwd = words ? nudgeStart(words, start, end, 1) : null;
+  const nEndBack = words ? nudgeEnd(words, start, end, -1) : null;
+  const nEndFwd = words ? nudgeEnd(words, start, end, 1) : null;
+
+  const leave = (e: React.MouseEvent) => {
+    if (dirty && !window.confirm('Discard changes?')) e.preventDefault();
+  };
+
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
+
+  const saveCaption = async () => {
+    if (!clip || caption === savedCaption.current) return;
+    setCaptionState('saving');
+    try {
+      await patchClip(clip.id, { caption });
+      savedCaption.current = caption;
+      setClip((c) => (c ? { ...c, caption } : c));
+      setCaptionState('saved');
+      setErr(null);
+    } catch (e) {
+      setCaptionState('idle');
+      setErr(errMsg(e));
+    }
+  };
+
+  const rerender = async () => {
+    if (!clip) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      if (dirty) await patchClip(clip.id, draft);
+      await renderClip(clip.id);
+      setClip({ ...clip, ...draft, render_status: 'queued', render_error: null });
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retry = async () => {
+    if (!clip) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await renderClip(clip.id);
+      setClip({ ...clip, render_status: 'queued', render_error: null });
+    } catch (e) {
+      setErr(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setOverride = (i: number, text: string | null) => {
+    setOverrides((o) => {
+      const n = { ...o };
+      if (text === null) delete n[String(i)];
+      else n[String(i)] = text;
+      return n;
+    });
+  };
+
+  if (!loaded) return <><a className="back" href={`#/e/${episodeId}`}>← Back to clips</a><p className="muted">Loading…</p></>;
+  if (!clip || !episode) {
+    return (
+      <>
+        <a className="back" href={`#/e/${episodeId}`}>← Back to clips</a>
+        <div className="card notice" role="alert"><p>{err || 'Clip not found'}</p></div>
+      </>
+    );
+  }
+
+  const len = end - start;
+  const failed = clip.render_status === 'failed';
+  const nudge = (label: string, target: number | null, apply: (n: number) => void, text: string) => (
+    <button
+      type="button"
+      className="btn nudge"
+      aria-label={label}
+      disabled={locked || target === null}
+      onClick={() => target !== null && apply(target)}
+    >
+      {text}
+    </button>
+  );
+
+  return (
+    <div className="editor">
+      <a className="back" href={`#/e/${episodeId}`} onClick={leave}>← Back to clips</a>
+
+      <div className="video-box ed-video">
+        <video
+          key={`${clip.id}-${clip.version}-${videoKey}`}
+          controls
+          playsInline
+          preload="metadata"
+          src={clipVideoUrl(clip.id, clip.version)}
+          aria-label={clip.title || 'Clip video'}
+        />
+        {isRendering && (
+          <div className="video-overlay" role="status">
+            <span className="spinner" aria-hidden="true" />
+            <p>Re-rendering… (about a minute)</p>
+          </div>
+        )}
+      </div>
+
+      {failed && (
+        <div className="card error-card ed-fail" role="alert">
+          <p>Re-render failed: {clip.render_error || 'unknown error'}</p>
+          <button className="btn" onClick={retry} disabled={busy}>Try again</button>
+        </div>
+      )}
+      {err && <div className="card notice" role="alert"><p>{err}</p></div>}
+
+      <h1 className="ed-title">{clip.title || clip.key}</h1>
+
+      <fieldset className="ed-fields" disabled={locked}>
+        <section className="ed-block" aria-label="Start">
+          <div className="ed-trim">
+            <span className="ed-label">Start</span>
+            <span className="ed-time">{mmssd(start)}</span>
+            {words && (
+              <>
+                {nudge('Start 0.5 seconds earlier', nStartBack, setStart, '−0.5')}
+                {nudge('Start 0.5 seconds later', nStartFwd, setStart, '+0.5')}
+              </>
+            )}
+          </div>
+          {firstQ && <p className="ed-quote muted small">{firstQ}</p>}
+        </section>
+        <section className="ed-block" aria-label="End">
+          <div className="ed-trim">
+            <span className="ed-label">End</span>
+            <span className="ed-time">{mmssd(end)}</span>
+            {words && (
+              <>
+                {nudge('End 0.5 seconds earlier', nEndBack, setEnd, '−0.5')}
+                {nudge('End 0.5 seconds later', nEndFwd, setEnd, '+0.5')}
+              </>
+            )}
+          </div>
+          {lastQ && <p className="ed-quote muted small">{lastQ}</p>}
+        </section>
+        <p className="ed-length muted">Length <strong>{len.toFixed(1)} s</strong></p>
+
+        <div className="ed-block">
+          <span className="ed-label" id="lay-l">Layout</span>
+          <div className="seg" role="radiogroup" aria-labelledby="lay-l">
+            {LAYOUTS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                role="radio"
+                aria-checked={layout === l}
+                aria-label={LAYOUT_NAMES[l]}
+                className="seg-btn"
+                onClick={() => setLayout(l)}
+              >
+                {LAYOUT_SHORT[l]}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="ed-block">
+          <label className="ed-label" htmlFor="ed-hook">On-screen title</label>
+          <input
+            id="ed-hook"
+            className="field"
+            type="text"
+            maxLength={120}
+            value={hook}
+            onChange={(e) => setHook(e.target.value)}
+          />
+        </div>
+
+        <div className="ed-block">
+          <span className="ed-label" id="sub-l">Subtitles</span>
+          {words === null ? (
+            <p className="muted">Not available for this video</p>
+          ) : cws.length === 0 ? (
+            <p className="muted">No words in this range</p>
+          ) : (
+            <p className="words" aria-labelledby="sub-l">
+              {cws.map((w, k) => (
+                <span key={w.i} className="word-wrap">
+                  {(k === 0 || cws[k - 1].speaker !== w.speaker) && w.speaker && (
+                    <span className="spk" aria-hidden="true">{speakerTag(w.speaker)}</span>
+                  )}
+                  <button
+                    type="button"
+                    className={`word${w.edited ? ' is-edited' : ''}${w.hidden ? ' is-hidden' : ''}`}
+                    data-word={w.i}
+                    aria-label={w.hidden ? `${w.original}, hidden` : w.edited ? `${w.text}, edited from ${w.original}` : undefined}
+                    onClick={() => setSheet(w)}
+                  >
+                    {w.text}
+                  </button>{' '}
+                </span>
+              ))}
+            </p>
+          )}
+        </div>
+      </fieldset>
+
+      <div className="ed-block">
+        <label className="ed-label" htmlFor="ed-cap">Instagram caption</label>
+        <textarea
+          id="ed-cap"
+          className="field"
+          rows={5}
+          maxLength={2200}
+          value={caption}
+          onChange={(e) => { setCaption(e.target.value); setCaptionState('idle'); }}
+          onBlur={saveCaption}
+        />
+        <p className="small muted ed-saved" role="status">
+          {captionState === 'saving' ? 'Saving…' : captionState === 'saved' ? 'Saved ✓' : ' '}
+        </p>
+      </div>
+
+      <button className="btn btn-primary btn-big ed-render" disabled={!dirty || locked} onClick={rerender}>
+        {busy ? 'Starting…' : isRendering ? 'Re-rendering…' : 'Save and re-render'}
+      </button>
+      {!dirty && !isRendering && <p className="small muted ed-hint">Change the trim, layout, title or subtitles to re-render.</p>}
+
+      {sheet && (
+        <WordSheet
+          word={sheet}
+          onClose={() => setSheet(null)}
+          onSave={(text) => { setOverride(sheet.i, text === sheet.original ? null : text); setSheet(null); }}
+          onHide={() => { setOverride(sheet.i, ''); setSheet(null); }}
+          onUndo={() => { setOverride(sheet.i, null); setSheet(null); }}
+        />
+      )}
+    </div>
+  );
+}
+
+function speakerTag(s: string): string {
+  const m = s.match(/(\d+)$/);
+  return m ? `S${Number(m[1]) + 1}` : s;
+}
+
+function WordSheet({
+  word, onClose, onSave, onHide, onUndo,
+}: {
+  word: ClipWord;
+  onClose: () => void;
+  onSave: (t: string) => void;
+  onHide: () => void;
+  onUndo: () => void;
+}) {
+  const [text, setText] = useState(word.hidden ? word.original : word.text);
+  const ref = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const opener = useRef<Element | null>(document.activeElement);
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+    const back = opener.current as HTMLElement | null;
+    return () => {
+      // the word button may have been re-rendered: find it again
+      const el = document.querySelector<HTMLElement>(`[data-word="${word.i}"]`) ?? back;
+      el?.focus();
+    };
+  }, [word.i]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab' || !ref.current) return;
+    const f = Array.from(ref.current.querySelectorAll<HTMLElement>('input, button:not(:disabled)'));
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = text.trim();
+    if (t === '') onHide();
+    else onSave(t);
+  };
+
+  return (
+    <div className="sheet-wrap" onKeyDown={onKey}>
+      <div className="sheet-backdrop" onClick={onClose} />
+      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" ref={ref}>
+        <h2 id="sheet-t">Edit word</h2>
+        <p className="small muted">Heard: “{word.original}”</p>
+        <form onSubmit={submit}>
+          <label className="sr-only" htmlFor="sheet-in">Subtitle text</label>
+          <input
+            id="sheet-in"
+            ref={input}
+            className="field"
+            type="text"
+            maxLength={60}
+            autoComplete="off"
+            autoCapitalize="off"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <div className="btn-row">
+            <button type="submit" className="btn btn-primary">Save</button>
+            {!word.hidden && <button type="button" className="btn" onClick={onHide}>Hide word</button>}
+          </div>
+          <div className="btn-row">
+            {(word.edited || word.hidden) && <button type="button" className="btn" onClick={onUndo}>Undo edit</button>}
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

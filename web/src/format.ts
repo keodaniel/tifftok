@@ -55,3 +55,10 @@ export const CATEGORY_NAMES: Record<string, string> = {
   funny: 'Funny',
   other: 'Other',
 };
+
+/** 0:13.2 */
+export function mmssd(sec: number): string {
+  const t = Math.max(0, Math.round(sec * 10) / 10);
+  const m = Math.floor(t / 60);
+  return `${m}:${(t - m * 60).toFixed(1).padStart(4, '0')}`;
+}

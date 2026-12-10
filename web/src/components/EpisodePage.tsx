@@ -19,7 +19,7 @@ export default function EpisodePage({ id }: { id: string }) {
         if (!alive) return;
         setData(d);
         setErr(null);
-        busy = isBusy(d.episode.status);
+        busy = isBusy(d.episode.status) || d.clips.some((c) => c.render_status === 'queued' || c.render_status === 'rendering');
       } catch (e) {
         if (!alive) return;
         setErr(e instanceof Error ? e.message : String(e));
@@ -84,7 +84,7 @@ export default function EpisodePage({ id }: { id: string }) {
       {data && data.clips.length > 0 && (
         <div className="clips">
           {data.clips.map((c) => (
-            <ClipCard key={c.id} clip={c} />
+            <ClipCard key={c.id} clip={c} episodeId={id} editable={ep?.status === 'ready'} />
           ))}
         </div>
       )}

@@ -42,6 +42,22 @@ export interface Clip {
   layout: Layout;
   reason: string;
   decision: Decision;
+  subtitle_overrides: Record<string, string>;
+  render_status: RenderStatus;
+  render_error: string | null;
+  version: number;
+}
+
+export type RenderStatus = 'queued' | 'rendering' | 'failed' | null;
+/** [start, end, text, speaker] */
+export type Word = [number, number, string, string | null];
+export interface ClipPatch {
+  start_s?: number;
+  end_s?: number;
+  layout?: Layout;
+  hook?: string;
+  caption?: string;
+  subtitle_overrides?: Record<string, string>;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -91,4 +107,25 @@ export const setDecision = (clipId: string, decision: Decision) =>
 export const swapSpeakers = (id: string) =>
   request<{ status: Status }>(`/api/episodes/${id}/swap`, json('POST'));
 
-export const clipVideoUrl = (clipId: string) => `/api/clips/${clipId}/video`;
+export const getTranscript = async (episodeId: string): Promise<{ words: Word[] } | null> => {
+  let res: Response;
+  try {
+    res = await fetch(`/api/episodes/${episodeId}/transcript`);
+  } catch {
+    throw new Error('Network error. Check your connection.');
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Could not load the transcript (${res.status})`);
+  return (await res.json()) as { words: Word[] };
+};
+
+export const patchClip = (clipId: string, patch: ClipPatch) =>
+  request<Clip | { clip: Clip }>(`/api/clips/${clipId}`, json('PATCH', patch)).then((r) =>
+    'clip' in r ? r.clip : r,
+  );
+
+export const renderClip = (clipId: string) =>
+  request<{ render_status: RenderStatus }>(`/api/clips/${clipId}/render`, json('POST'));
+
+export const clipVideoUrl = (clipId: string, version?: number) =>
+  `/api/clips/${clipId}/video${version ? `?v=${version}` : ''}`;

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import Home from './components/Home';
+import ClipEditor from './components/ClipEditor';
 import EpisodePage from './components/EpisodePage';
 
-function parseHash(): { id: string | null } {
-  const m = window.location.hash.match(/^#\/e\/([^/?]+)/);
-  return { id: m ? decodeURIComponent(m[1]) : null };
+function parseHash(): { id: string | null; clip: string | null } {
+  const m = window.location.hash.match(/^#\/e\/([^/?]+)(?:\/c\/([^/?]+))?/);
+  return { id: m ? decodeURIComponent(m[1]) : null, clip: m?.[2] ? decodeURIComponent(m[2]) : null };
 }
 
 export default function App() {
@@ -19,7 +20,13 @@ export default function App() {
   }, []);
   return (
     <main className="app">
-      {route.id ? <EpisodePage key={route.id} id={route.id} /> : <Home />}
+      {route.id && route.clip ? (
+        <ClipEditor key={`${route.id}/${route.clip}`} episodeId={route.id} clipId={route.clip} />
+      ) : route.id ? (
+        <EpisodePage key={route.id} id={route.id} />
+      ) : (
+        <Home />
+      )}
     </main>
   );
 }
