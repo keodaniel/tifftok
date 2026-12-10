@@ -1,0 +1,43 @@
+import type { Stage, Status } from './api';
+
+const STAGE_WORDS: Record<Stage, string> = {
+  downloading: 'Downloading',
+  checking: 'Checking video',
+  transcribing: 'Transcribing',
+  selecting: 'Picking clips',
+  rendering: 'Rendering clips',
+  uploading: 'Saving clips',
+};
+
+export function statusWord(status: Status, stage: Stage | null, clipCount = 0): string {
+  switch (status) {
+    case 'uploading':
+      return 'Uploading';
+    case 'queued':
+      return 'Waiting';
+    case 'processing':
+      return (stage && STAGE_WORDS[stage]) || 'Processing';
+    case 'ready':
+      return `Ready · ${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}`;
+    case 'failed':
+      return 'Failed';
+  }
+}
+
+export const isBusy = (s: Status) => s === 'uploading' || s === 'queued' || s === 'processing';
+
+export function mmss(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export function gb(bytes: number): string {
+  return (bytes / 1024 ** 3).toFixed(2).replace(/(\.\d)0$/, '$1');
+}
+
+export function sizeLabel(sent: number, total: number): string {
+  const unit = total >= 1024 ** 3 ? 'GB' : 'MB';
+  const div = unit === 'GB' ? 1024 ** 3 : 1024 ** 2;
+  const f = (n: number) => (n / div).toFixed(1);
+  return `${f(sent)} / ${f(total)} ${unit}`;
+}

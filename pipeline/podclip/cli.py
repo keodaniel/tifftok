@@ -5,6 +5,7 @@
   podclip select     session.yaml   LLM picks clips -> work/clips.json (or write it by hand)
   podclip plan       session.yaml   shot lists + captions -> work/plans/<id>.json/.ass (edit freely)
   podclip render     session.yaml   -> out/<id>.mp4      (--preview: half-res, fast)
+  podclip check      session.yaml   is the audio source H.264 SDR, short enough, with sound? (exit 1 if not)
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 """
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, render, shots, transcript
+from . import captions, config, probe, render, shots, transcript
 from .select import select
 
 
@@ -103,11 +104,22 @@ def cmd_run(cfg, a):
     cmd_render(cfg, a)
 
 
+def cmd_check(cfg, a):
+    path = cfg.path(cfg.sources[cfg.audio].path)
+    info = probe.probe(path)
+    bad = probe.problems(info)
+    if bad:
+        print("\n".join(bad))
+        sys.exit(1)
+    v = info["video"]
+    print(f"OK: {v['codec']} {v['width']}x{v['height']}, {info['duration']:.0f}s")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="podclip", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("transcribe", "speakers", "select", "plan", "render", "run"):
+    for name in ("check", "transcribe", "speakers", "select", "plan", "render", "run"):
         p = sub.add_parser(name)
         p.add_argument("config")
         p.add_argument("--clip", action="append", help="only this clip id (repeatable)")

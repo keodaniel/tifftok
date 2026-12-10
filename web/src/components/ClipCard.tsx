@@ -1,0 +1,114 @@
+import { useState } from 'react';
+import { clipVideoUrl, setDecision, type Clip, type Decision } from '../api';
+import { mmss } from '../format';
+
+export default function ClipCard({ clip }: { clip: Clip }) {
+  const [decision, setDec] = useState<Decision>(clip.decision);
+  const [copied, setCopied] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const choose = async (d: 'approved' | 'rejected') => {
+    const next: Decision = decision === d ? null : d;
+    const prev = decision;
+    setDec(next);
+    try {
+      await setDecision(clip.id, next);
+      setMsg(null);
+    } catch (e) {
+      setDec(prev);
+      setMsg(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(clip.caption);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setMsg('Could not copy. Press and hold the caption to copy it.');
+    }
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch(clipVideoUrl(clip.id));
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const blob = await res.blob();
+      const name = `${(clip.title || clip.key).replace(/[^\w\- ]+/g, '').trim() || clip.key}.mp4`;
+      const file = new File([blob], name, { type: 'video/mp4' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], title: clip.title });
+        } catch (e) {
+          if (!(e instanceof DOMException && e.name === 'AbortError')) throw e;
+        }
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      }
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <article className={`card clip${decision ? ` is-${decision}` : ''}`}>
+      <div className="video-box">
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={clipVideoUrl(clip.id)}
+          aria-label={clip.title || 'Clip video'}
+        />
+      </div>
+      <div className="clip-body">
+        <p className="clip-time muted small">
+          {mmss(clip.start_s)}–{mmss(clip.end_s)}
+        </p>
+        <h2>{clip.title || clip.key}</h2>
+        {clip.hook && <p className="hook">{clip.hook}</p>}
+        {clip.caption && <p className="caption">{clip.caption}</p>}
+        <div className="btn-row">
+          {clip.caption && (
+            <button className="btn" onClick={copy}>
+              {copied ? 'Copied' : 'Copy caption'}
+            </button>
+          )}
+          <button className="btn" onClick={save} disabled={saving}>
+            {saving ? 'Preparing…' : 'Save / Share'}
+          </button>
+        </div>
+        <div className="btn-row" role="group" aria-label="Decision">
+          <button
+            className="btn btn-keep"
+            aria-pressed={decision === 'approved'}
+            onClick={() => choose('approved')}
+          >
+            ✓ Keep
+          </button>
+          <button
+            className="btn btn-skip"
+            aria-pressed={decision === 'rejected'}
+            onClick={() => choose('rejected')}
+          >
+            ✕ Skip
+          </button>
+        </div>
+        {msg && <p className="small error-text" role="alert">{msg}</p>}
+      </div>
+    </article>
+  );
+}

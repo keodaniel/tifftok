@@ -1,0 +1,102 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getEpisode, swapSpeakers, type Clip, type Episode } from '../api';
+import { isBusy, statusWord } from '../format';
+import ClipCard from './ClipCard';
+
+export default function EpisodePage({ id }: { id: string }) {
+  const [data, setData] = useState<{ episode: Episode; clips: Clip[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [swapping, setSwapping] = useState(false);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    let timer: number | undefined;
+    const load = async () => {
+      let busy = true;
+      try {
+        const d = await getEpisode(id);
+        if (!alive) return;
+        setData(d);
+        setErr(null);
+        busy = isBusy(d.episode.status);
+      } catch (e) {
+        if (!alive) return;
+        setErr(e instanceof Error ? e.message : String(e));
+      }
+      if (alive && busy) timer = window.setTimeout(load, 5_000);
+    };
+    load();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [id, tick]);
+
+  const swap = useCallback(async () => {
+    setSwapping(true);
+    try {
+      await swapSpeakers(id);
+      setErr(null);
+      setTick((t) => t + 1);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSwapping(false);
+    }
+  }, [id]);
+
+  const ep = data?.episode;
+  const processing = ep?.status === 'processing' || ep?.status === 'uploading';
+
+  return (
+    <>
+      <a className="back" href="#/">← All videos</a>
+      <h1 className="ep-title">{ep?.title ?? (err ? 'Episode' : 'Loading…')}</h1>
+
+      {err && <div className="card notice" role="alert"><p>{err}</p></div>}
+
+      {ep && (
+        <p className="status-line" role="status">
+          {processing && <span className="spinner" aria-hidden="true" />}
+          <span className={`status status-${ep.status}`}>
+            {statusWord(ep.status, ep.stage, data?.clips.length)}
+            {processing ? '…' : ''}
+          </span>
+        </p>
+      )}
+
+      {ep?.status === 'queued' && (
+        <p className="muted">Waiting for the clip computer to pick this up.</p>
+      )}
+
+      {ep?.status === 'failed' && (
+        <div className="card error-card" role="alert">
+          <h2>Something went wrong</h2>
+          <p>{ep.error || 'Processing failed.'}</p>
+        </div>
+      )}
+
+      {data && ep?.status === 'ready' && data.clips.length === 0 && (
+        <p className="muted">No clips were found in this video.</p>
+      )}
+
+      {data && data.clips.length > 0 && (
+        <div className="clips">
+          {data.clips.map((c) => (
+            <ClipCard key={c.id} clip={c} />
+          ))}
+        </div>
+      )}
+
+      {data && ep && (ep.status === 'ready' || ep.status === 'failed') && data.clips.length > 0 && (
+        <section className="card swap">
+          <p>Wrong person on screen?</p>
+          <button className="btn" onClick={swap} disabled={swapping}>
+            {swapping ? 'Swapping…' : 'Swap speakers'}
+          </button>
+        </section>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,87 @@
+export type Status = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed';
+export type Stage = 'downloading' | 'checking' | 'transcribing' | 'selecting' | 'rendering' | 'uploading';
+
+export interface EpisodeSummary {
+  id: string;
+  title: string;
+  status: Status;
+  stage: Stage | null;
+  error: string | null;
+  created_at: string;
+  clip_count: number;
+}
+
+export interface Episode {
+  id: string;
+  title: string;
+  file_name: string;
+  size_bytes: number;
+  status: Status;
+  stage: Stage | null;
+  error: string | null;
+  swap_speakers: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type Decision = 'approved' | 'rejected' | null;
+
+export interface Clip {
+  id: string;
+  key: string;
+  start_s: number;
+  end_s: number;
+  title: string;
+  hook: string;
+  caption: string;
+  decision: Decision;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new Error('Network error. Check your connection.');
+  }
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    /* no JSON body */
+  }
+  if (!res.ok) {
+    const msg = (body as { error?: string } | null)?.error;
+    throw new Error(msg || `Request failed (${res.status})`);
+  }
+  return body as T;
+}
+
+const json = (method: string, data?: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: data === undefined ? undefined : JSON.stringify(data),
+});
+
+export const createEpisode = (b: { title?: string; file_name: string; size_bytes: number }) =>
+  request<{ id: string; part_size: number; part_count: number }>('/api/episodes', json('POST', b));
+
+export const listParts = (id: string) =>
+  request<{ parts: number[] }>(`/api/episodes/${id}/parts`);
+
+export const completeEpisode = (id: string) =>
+  request<{ status: Status }>(`/api/episodes/${id}/complete`, json('POST'));
+
+export const listEpisodes = () =>
+  request<{ episodes: EpisodeSummary[] }>('/api/episodes').then((r) => r.episodes);
+
+export const getEpisode = (id: string) =>
+  request<{ episode: Episode; clips: Clip[] }>(`/api/episodes/${id}`);
+
+export const setDecision = (clipId: string, decision: Decision) =>
+  request<{ ok: true }>(`/api/clips/${clipId}/decision`, json('POST', { decision }));
+
+export const swapSpeakers = (id: string) =>
+  request<{ status: Status }>(`/api/episodes/${id}/swap`, json('POST'));
+
+export const clipVideoUrl = (clipId: string) => `/api/clips/${clipId}/video`;

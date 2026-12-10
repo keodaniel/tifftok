@@ -1,0 +1,13 @@
+services:
+  worker:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    env_file: .env
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+      - model-cache:/root/.cache   # Hugging Face + Whisper models, downloaded once
+
+volumes:
+  model-cache:
