@@ -108,3 +108,16 @@ export function timingSafeEqual(a: string, b: string): boolean {
   for (let i = 0; i < n; i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
   return diff === 0;
 }
+
+/** Email claim of the Access JWT, or null (local dev, no token). Call only after checkAccess passed. */
+export function accessEmail(req: Request): string | null {
+  const token = req.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(req, "CF_Authorization");
+  const parts = token?.split(".");
+  if (!parts || parts.length !== 3) return null;
+  try {
+    const e = parseJson(b64urlToBytes(parts[1])).email;
+    return typeof e === "string" && e ? e : null;
+  } catch {
+    return null;
+  }
+}

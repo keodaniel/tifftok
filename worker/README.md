@@ -40,3 +40,14 @@ The site answers 403 "Access is not configured" to everyone until the next step.
 ## Later deploys
 
 `cd web && npm run build && cd ../worker && npx wrangler deploy`. New migrations: `npx wrangler d1 migrations apply tifftok --remote`.
+
+## Notifications
+
+Push (Web Push, VAPID) and email when an episode is ready or fails; spec: `docs/tasks/05-notifications.md`.
+
+1. `node scripts/vapid.mjs` prints `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`.
+2. Put the public key in `wrangler.jsonc` vars (`VAPID_PUBLIC_KEY`), and store the private one as a secret: `npx wrangler secret put VAPID_PRIVATE_KEY`. Set `VAPID_SUBJECT` to a real `mailto:` address. For local dev put both keys in `.dev.vars`.
+3. Email (optional; push works without it): enable Email Routing on your domain (Cloudflare dashboard → Email → Email Routing), add each recipient under Destination addresses and click the verification link each receives (the `send_email` binding only delivers to verified addresses). Set `NOTIFY_EMAILS` (comma list), `NOTIFY_FROM` (an address on that domain) and `APP_URL`, then uncomment the `send_email` binding (`EMAIL`) in `wrangler.jsonc`.
+4. `npx wrangler d1 migrations apply tifftok --remote` (adds `push_subscriptions`), then `npx wrangler deploy`.
+
+Subscriptions are made from the web app (iPhone: from the Home Screen app, iOS 16.4+). Missing keys or binding are skipped silently.

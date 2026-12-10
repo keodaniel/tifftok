@@ -8,6 +8,7 @@ export default defineConfig(async () => {
       cloudflareTest({
         miniflare: {
           compatibilityDate: "2026-08-01",
+          compatibilityFlags: ["nodejs_compat"],
           d1Databases: { DB: "tifftok-test" },
           r2Buckets: ["BUCKET"],
           bindings: { WORKER_TOKEN: "test-token", PART_SIZE: "5242880", MIGRATIONS: migrations },

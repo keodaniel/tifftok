@@ -17,5 +17,16 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  "vars": { "ACCESS_TEAM_DOMAIN": "", "ACCESS_AUD": "" }
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    // Notifications (docs/tasks/05-notifications.md). VAPID_PRIVATE_KEY is a secret: `wrangler secret put VAPID_PRIVATE_KEY`.
+    "VAPID_PUBLIC_KEY": "",
+    "VAPID_SUBJECT": "mailto:CHANGE-ME@example.com",
+    "NOTIFY_EMAILS": "", // comma list of verified Email Routing destination addresses
+    "NOTIFY_FROM": "", // an address on the Email Routing domain, e.g. clips@yourdomain.com
+    "APP_URL": "" // e.g. https://clips.yourdomain.com (links in emails)
+  }
+  // After enabling Email Routing and verifying the destination addresses, uncomment:
+  // , "send_email": [{ "name": "EMAIL" }]
 }

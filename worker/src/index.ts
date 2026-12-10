@@ -1,4 +1,6 @@
-import { checkAccess, timingSafeEqual } from "./access";
+import { accessEmail, checkAccess, timingSafeEqual } from "./access";
+import { msgClipFailed, msgClipUpdated, msgFailed, msgReady, notifyAll, type Message, type NotifyEnv } from "./notify";
+import { b64uToBytes, pushConfigured, sendPush } from "./push";
 
 export interface Env {
   DB: D1Database;
@@ -9,6 +11,24 @@ export interface Env {
   WORKER_TOKEN?: string;
   /** Test-only override; default 50 MiB. */
   PART_SIZE?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  NOTIFY_EMAILS?: string;
+  NOTIFY_FROM?: string;
+  APP_URL?: string;
+  /** Email Routing send_email binding; optional until set up. */
+  EMAIL?: { send(message: unknown): Promise<void> };
+}
+
+/** Fire-and-forget: never changes the route's reply. */
+function notify(ctx: ExecutionContext, env: Env, msg: Message | null, email: boolean) {
+  if (!msg) return;
+  try {
+    ctx.waitUntil(notifyAll(env as NotifyEnv, msg, { email }).catch((e) => console.error("notify failed", e)));
+  } catch (e) {
+    console.error("notify failed", e);
+  }
 }
 
 const DEFAULT_PART_SIZE = 52428800;
@@ -66,7 +86,7 @@ async function getEpisode(env: Env, id: string): Promise<EpisodeRow> {
   return row;
 }
 
-type Handler = (req: Request, env: Env, p: string[]) => Promise<Response>;
+type Handler = (req: Request, env: Env, p: string[], ctx: ExecutionContext) => Promise<Response>;
 interface Route {
   method: string;
   re: RegExp;
@@ -320,6 +340,66 @@ route("POST", "/api/episodes/:id/swap", async (_req, env, [id]) => {
   return json({ status: "queued" });
 });
 
+route("GET", "/api/push/key", async (_req, env) => json({ publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : "" }));
+
+function parseSub(b: any): { endpoint: string; p256dh: string; auth: string } {
+  const endpoint = b.endpoint;
+  const p256dh = b.keys?.p256dh;
+  const auth = b.keys?.auth;
+  let ok = typeof endpoint === "string" && endpoint.length <= 2000;
+  if (ok) {
+    try {
+      ok = new URL(endpoint).protocol === "https:";
+    } catch {
+      ok = false;
+    }
+  }
+  if (!ok) throw new HttpError(400, "endpoint must be an https URL");
+  if (typeof p256dh !== "string" || typeof auth !== "string" || !p256dh || !auth) throw new HttpError(400, "keys.p256dh and keys.auth required");
+  try {
+    if (b64uToBytes(p256dh).length !== 65 || b64uToBytes(auth).length < 1) throw new Error();
+  } catch {
+    throw new HttpError(400, "Invalid keys");
+  }
+  return { endpoint, p256dh, auth };
+}
+
+route("POST", "/api/push/subscribe", async (req, env) => {
+  const s = parseSub(await body(req));
+  await env.DB.prepare(
+    `INSERT INTO push_subscriptions (endpoint,p256dh,auth,user_email,created_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth, user_email=excluded.user_email`,
+  ).bind(s.endpoint, s.p256dh, s.auth, accessEmail(req), now()).run();
+  return json({ ok: true });
+});
+
+route("POST", "/api/push/unsubscribe", async (req, env) => {
+  const b = await body(req);
+  if (typeof b.endpoint !== "string" || !b.endpoint) throw new HttpError(400, "endpoint required");
+  await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(b.endpoint).run();
+  return json({ ok: true });
+});
+
+route("POST", "/api/push/test", async (req, env) => {
+  const b = await body(req);
+  if (typeof b.endpoint !== "string" || !b.endpoint) throw new HttpError(400, "endpoint required");
+  const sub = await env.DB.prepare("SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint=?").bind(b.endpoint).first<{ endpoint: string; p256dh: string; auth: string }>();
+  if (!sub) throw new HttpError(404, "Subscription not found");
+  if (!pushConfigured(env)) throw new HttpError(503, "Push is not configured");
+  let status: number;
+  try {
+    ({ status } = await sendPush(sub, { title: "Notifications are on", body: "You'll hear from Tank Clips when clips are ready.", url: "/" }, env));
+  } catch (e) {
+    console.error("push test failed", e);
+    return json({ error: "Push service unreachable" }, 502);
+  }
+  if (status === 404 || status === 410) {
+    await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(sub.endpoint).run();
+  }
+  if (status >= 400) return json({ error: `Push service refused: ${status}`, status }, 502);
+  return json({ ok: true });
+});
+
 // ---------- worker routes ----------
 
 route("POST", "/api/worker/claim", async (_req, env) => {
@@ -370,22 +450,25 @@ route("PUT", "/api/worker/episodes/:id/transcript", async (req, env, [id]) => {
   return json({ ok: true });
 }, true);
 
-route("POST", "/api/worker/clips/:id/rendered", async (_req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key, version FROM clips WHERE id=?").bind(id).first<{ video_key: string; version: number }>();
+route("POST", "/api/worker/clips/:id/rendered", async (_req, env, [id], ctx) => {
+  const clip = await env.DB.prepare("SELECT video_key, version, title, episode_id FROM clips WHERE id=?").bind(id).first<{ video_key: string; version: number; title: string; episode_id: string }>();
   if (!clip) throw new HttpError(404, "Clip not found");
   if (!(await env.BUCKET.head(clip.video_key))) throw new HttpError(400, "Clip has no uploaded video");
   const version = clip.version + 1;
   await env.DB.prepare(
     "UPDATE clips SET version=?, render_status=NULL, render_error=NULL, render_claimed_at=NULL WHERE id=?",
   ).bind(version, id).run();
+  notify(ctx, env, msgClipUpdated(clip.episode_id, id, clip.title), false);
   return json({ version });
 }, true);
 
-route("POST", "/api/worker/clips/:id/fail", async (req, env, [id]) => {
+route("POST", "/api/worker/clips/:id/fail", async (req, env, [id], ctx) => {
   const b = await body(req);
   const error = String(b.error ?? "Unknown error").slice(0, 2000);
   const r = await env.DB.prepare("UPDATE clips SET render_status='failed', render_error=?, render_claimed_at=NULL WHERE id=?").bind(error, id).run();
   if (!r.meta.changes) throw new HttpError(404, "Clip not found");
+  const c = await env.DB.prepare("SELECT title, episode_id FROM clips WHERE id=?").bind(id).first<{ title: string; episode_id: string }>();
+  if (c) notify(ctx, env, msgClipFailed(c.episode_id, id, c.title), false);
   return json({ ok: true });
 }, true);
 
@@ -406,11 +489,12 @@ route("POST", "/api/worker/episodes/:id/stage", async (req, env, [id]) => {
   return json({ ok: true });
 }, true);
 
-route("POST", "/api/worker/episodes/:id/fail", async (req, env, [id]) => {
+route("POST", "/api/worker/episodes/:id/fail", async (req, env, [id], ctx) => {
   const b = await body(req);
   const error = String(b.error ?? "Unknown error").slice(0, 2000);
-  await getEpisode(env, id);
+  const ep = await getEpisode(env, id);
   await env.DB.prepare("UPDATE episodes SET status='failed', error=?, stage=NULL, updated_at=? WHERE id=?").bind(error, now(), id).run();
+  notify(ctx, env, msgFailed(id, ep.title, error), true);
   return json({ ok: true });
 }, true);
 
@@ -448,9 +532,9 @@ function clipFields(c: Record<string, unknown>) {
   };
 }
 
-route("POST", "/api/worker/episodes/:id/done", async (req, env, [id]) => {
+route("POST", "/api/worker/episodes/:id/done", async (req, env, [id], ctx) => {
   const b = await body(req);
-  await getEpisode(env, id);
+  const ep = await getEpisode(env, id);
   if (!Array.isArray(b.clips)) throw new HttpError(400, "clips array required");
   const t = now();
   const existing = await env.DB.prepare("SELECT key FROM clips WHERE episode_id=?").bind(id).all<{ key: string }>();
@@ -490,13 +574,14 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id]) => {
     env.DB.prepare("UPDATE episodes SET status='ready', stage=NULL, error=NULL, updated_at=? WHERE id=?").bind(t, id),
   );
   await env.DB.batch(stmts);
+  notify(ctx, env, msgReady(id, ep.title, keys.size), true);
   return json({ ok: true });
 }, true);
 
 // ---------- entry ----------
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/api/")) {
       if (env.ASSETS) return env.ASSETS.fetch(req);
@@ -521,7 +606,7 @@ export default {
           const denied = await checkAccess(req, env);
           if (denied) return denied;
         }
-        return await r.h(req, env, m.slice(1).map(decodeURIComponent));
+        return await r.h(req, env, m.slice(1).map(decodeURIComponent), ctx);
       }
       return json({ error: methodMismatch ? "Method not allowed" : "Not found" }, methodMismatch ? 405 : 404);
     } catch (e) {

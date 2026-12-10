@@ -7,8 +7,9 @@ const PS = 5 * 1024 * 1024;
 const L = "http://localhost";
 const auth = { Authorization: "Bearer test-token" };
 
+const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
 const call = (path: string, init: RequestInit = {}, base = L) =>
-  worker.fetch(new Request(base + path, init), E);
+  worker.fetch(new Request(base + path, init), E, ctx);
 const jpost = (path: string, body: unknown, headers: HeadersInit = {}, method = "POST") =>
   call(path, { method, headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
 
@@ -308,7 +309,7 @@ describe("tifftok API", () => {
       ...E,
       ACCESS_TEAM_DOMAIN: "https://t.cloudflareaccess.com",
       ACCESS_AUD: "aud",
-    });
+    }, ctx);
     expect(r.status).toBe(403);
   });
 });
