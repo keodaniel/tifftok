@@ -7,6 +7,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./data:/data
+      - ./brand:/brand:ro          # logo.png etc. (see README, Branding)
       - model-cache:/root/.cache   # Hugging Face + Whisper models, downloaded once
 
 volumes:

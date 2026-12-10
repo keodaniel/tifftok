@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { clipVideoUrl, setDecision, type Clip, type Decision } from '../api';
-import { mmss } from '../format';
+import { CATEGORY_NAMES, LAYOUT_NAMES, mmss } from '../format';
 
 export default function ClipCard({ clip }: { clip: Clip }) {
   const [decision, setDec] = useState<Decision>(clip.decision);
@@ -75,11 +75,23 @@ export default function ClipCard({ clip }: { clip: Clip }) {
         />
       </div>
       <div className="clip-body">
+        <div className="clip-tags">
+          {clip.score != null && (
+            <span className="badge score" aria-label={`Score ${clip.score} out of 100`}>
+              {clip.score}
+            </span>
+          )}
+          {clip.category && (
+            <span className="badge chip">{CATEGORY_NAMES[clip.category] ?? clip.category}</span>
+          )}
+        </div>
         <p className="clip-time muted small">
           {mmss(clip.start_s)}–{mmss(clip.end_s)}
+          {clip.layout && ` · ${LAYOUT_NAMES[clip.layout] ?? clip.layout}`}
         </p>
         <h2>{clip.title || clip.key}</h2>
         {clip.hook && <p className="hook">{clip.hook}</p>}
+        {clip.reason && <p className="reason muted small">Why: {clip.reason}</p>}
         {clip.caption && clip.caption !== clip.hook && <p className="caption">{clip.caption}</p>}
         <div className="btn-row">
           {clip.caption && (

@@ -156,6 +156,37 @@ describe("tifftok API", () => {
     expect(r.status).toBe(201);
   });
 
+  it("stores clip fields, normalises bad values, orders by score then start", async () => {
+    let r = await jpost("/api/episodes", { file_name: "x.mp4", size_bytes: 10 });
+    const { id } = (await r.json()) as any;
+    for (const k of ["a", "b", "c", "d"]) {
+      await call(`/api/worker/episodes/${id}/clips/${k}`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    }
+    r = await jpost(
+      `/api/worker/episodes/${id}/done`,
+      {
+        clips: [
+          { key: "a", start: 5, end: 30, title: "A", hook: "HA" },
+          { key: "b", start: 40, end: 70, title: "B", hook: "HB", caption: "CB", category: "Funny", score: 87.4, layout: "split", reason: "why" },
+          { key: "c", start: 80, end: 99, category: "nonsense", score: 500, layout: "diagonal" },
+          { key: "d", start: 1, end: 20, score: "40", layout: "wide", category: "story" },
+        ],
+      },
+      auth,
+    );
+    expect(r.status).toBe(200);
+    const clips = ((await (await call(`/api/episodes/${id}`)).json()) as any).clips;
+    expect(clips.map((c: any) => c.key)).toEqual(["c", "b", "a", "d"]);
+    expect(clips[0]).toMatchObject({ category: "other", score: 100, layout: "active_speaker", reason: "" });
+    expect(clips[1]).toMatchObject({ category: "funny", score: 87, layout: "split", reason: "why", caption: "CB" });
+    expect(clips[2]).toMatchObject({ category: "other", score: 50, layout: "active_speaker", caption: "HA" });
+    expect(clips[3]).toMatchObject({ category: "story", score: 40, layout: "wide" });
+    // old payload without fields
+    await jpost(`/api/worker/episodes/${id}/done`, { clips: [{ key: "a", start: 1, end: 2 }] }, auth);
+    const again = ((await (await call(`/api/episodes/${id}`)).json()) as any).clips;
+    expect(again[0]).toMatchObject({ category: "other", score: 50, layout: "active_speaker" });
+  });
+
   it("403 on non-local host without Access config, 404 on unknown route", async () => {
     const r = await call("/api/episodes", {}, "https://tifftok.example.com");
     expect(r.status).toBe(403);

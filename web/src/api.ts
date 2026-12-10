@@ -26,6 +26,9 @@ export interface Episode {
 
 export type Decision = 'approved' | 'rejected' | null;
 
+export type Category = 'coaching' | 'opinion' | 'story' | 'funny' | 'other';
+export type Layout = 'active_speaker' | 'split' | 'wide';
+
 export interface Clip {
   id: string;
   key: string;
@@ -34,6 +37,10 @@ export interface Clip {
   title: string;
   hook: string;
   caption: string;
+  category: Category;
+  score: number | null;
+  layout: Layout;
+  reason: string;
   decision: Decision;
 }
 

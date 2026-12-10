@@ -19,7 +19,8 @@ Episodes are kept in `./data/<episode-id>/` (source, `work/` transcript and clip
 
 - **Who is on screen:** `BOX_LEFT` / `BOX_RIGHT` are `x,y,width,height` as fractions of the frame. If a crop cuts off a head, move or widen the box, then re-run (session.yaml is rewritten on each job). Use "Swap speakers" in the web app when the wrong person is shown.
 - **Clips:** `CLIP_COUNT`, `CLIP_MIN`, `CLIP_MAX`. **Speed vs accuracy:** `WHISPER_MODEL` (`small`, `medium`, `large-v3`).
-- **Dry run:** `FAKE_PIPELINE=1` skips WhisperX and Claude (invented transcript, 20 s clips) but renders for real. Set it back to 0 afterwards.
+- **Dry run:** `FAKE_PIPELINE=1` skips WhisperX and Claude (invented transcript, 20 s clips cycling the three layouts) but renders for real. Set it back to 0 afterwards.
+- **Branding:** put your logo (transparent PNG) at `server/brand/logo.png`; compose mounts `./brand` read-only at `/brand`. In `.env` set `BRAND_LOGO=/brand/logo.png`, `BRAND_LOGO_CORNER` (`tl|tr|bl|br`), `BRAND_HOOK` (1 = show each clip's hook as a title over the first seconds, 0 = off) and `BRAND_END_TEXT` (text over the last seconds, e.g. "Follow @tanktiff for more"). They become the `brand:` section of session.yaml on each job. Leave `BRAND_LOGO` empty for no logo; a path that doesn't exist makes the render fail naming it.
 
 ## Without Docker
 

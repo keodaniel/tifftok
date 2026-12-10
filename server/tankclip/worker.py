@@ -50,7 +50,7 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
     left = parse_box(env.get("BOX_LEFT", "0.05,0.1,0.4,0.8"), frame_w, frame_h)
     right = parse_box(env.get("BOX_RIGHT", "0.55,0.1,0.4,0.8"), frame_w, frame_h)
     a, b = ("right", "left") if ep.get("swap_speakers") else ("left", "right")
-    return {
+    cfg = {
         "sources": {"wide": "source.mp4"},
         "speakers": {"left": {"source": "wide", "box": left}, "right": {"source": "wide", "box": right}},
         "audio_source": "wide",
@@ -61,6 +61,23 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
                       "max_len": float(env.get("CLIP_MAX", 60))},
         "transcription": {"model": env.get("WHISPER_MODEL", "medium"), "min_speakers": 1, "max_speakers": 2},
     }
+    brand = brand_config(env)
+    if brand:
+        cfg["brand"] = brand
+    return cfg
+
+
+def brand_config(env) -> dict:
+    """BRAND_* env -> session.yaml `brand:` (only keys that are set; hook_title defaults to true)."""
+    brand: dict = {}
+    if env.get("BRAND_LOGO"):
+        brand["logo"] = env["BRAND_LOGO"]
+    if env.get("BRAND_LOGO_CORNER"):
+        brand["logo_corner"] = env["BRAND_LOGO_CORNER"]
+    brand["hook_title"] = str(env.get("BRAND_HOOK", "1")).strip().lower() not in ("0", "false", "no", "off", "")
+    if env.get("BRAND_END_TEXT"):
+        brand["end_text"] = env["BRAND_END_TEXT"]
+    return brand
 
 
 def fake_transcript(duration: float, turn: float = 6.0) -> list[transcript.Word]:
@@ -79,6 +96,10 @@ def fake_transcript(duration: float, turn: float = 6.0) -> list[transcript.Word]
     return words
 
 
+FAKE_LAYOUTS = ("active_speaker", "split", "wide")
+FAKE_CATEGORIES = ("coaching", "opinion", "funny")
+
+
 def fake_clips(duration: float, count: int, length: float = 20.0) -> list[dict]:
     n = max(1, min(count, int(duration // length)))
     length = min(length, duration)
@@ -87,7 +108,10 @@ def fake_clips(duration: float, count: int, length: float = 20.0) -> list[dict]:
     for i in range(n):
         start = round(min(i * step + (step - length) / 2, duration - length), 3)
         clips.append({"id": f"clip{i + 1:02d}", "start": start, "end": round(start + length, 3),
-                      "title": f"Test clip {i + 1}", "hook": f"Test hook {i + 1}"})
+                      "title": f"Test clip {i + 1}", "hook": f"Test hook {i + 1}",
+                      "category": FAKE_CATEGORIES[i % len(FAKE_CATEGORIES)], "score": max(0, 90 - 7 * i),
+                      "layout": FAKE_LAYOUTS[i % len(FAKE_LAYOUTS)],
+                      "caption": f"Test caption {i + 1}. #test", "reason": f"Fake clip {i + 1} for a dry run"})
     return clips
 
 
@@ -218,7 +242,9 @@ def process(api: Api, ep: dict, env):
             raise JobError(f"Clip {c['id']} was not rendered")
         api.upload_clip(eid, c["id"], f)
         result.append({"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
-                       "hook": c.get("hook", ""), "caption": c.get("hook", "")})
+                       "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
+                       "category": c.get("category") or "other", "score": c.get("score", 50),
+                       "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or ""})
     api.done(eid, result)
     print(f"[{eid}] done: {len(result)} clips", flush=True)
 

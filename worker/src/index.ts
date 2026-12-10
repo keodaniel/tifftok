@@ -151,7 +151,7 @@ route("GET", "/api/episodes", async (_req, env) => {
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
   const episode = await getEpisode(env, id);
   const r = await env.DB.prepare(
-    "SELECT id,key,start_s,end_s,title,hook,caption,decision FROM clips WHERE episode_id=? ORDER BY start_s",
+    "SELECT id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s",
   ).bind(id).all();
   return json({ episode, clips: r.results });
 });
@@ -278,6 +278,23 @@ route("PUT", "/api/worker/episodes/:id/clips/:key", async (req, env, [id, key]) 
   return json({ video_key });
 }, true);
 
+const CATEGORIES = ["coaching", "opinion", "story", "funny", "other"];
+const LAYOUTS = ["active_speaker", "split", "wide"];
+
+function clipFields(c: Record<string, unknown>) {
+  const hook = String(c.hook ?? "");
+  const cat = typeof c.category === "string" ? c.category.trim().toLowerCase() : "";
+  const lay = typeof c.layout === "string" ? c.layout.trim().toLowerCase() : "";
+  const n = typeof c.score === "number" ? c.score : typeof c.score === "string" && c.score.trim() !== "" ? Number(c.score) : NaN;
+  return {
+    caption: String(c.caption ?? "") || hook,
+    category: CATEGORIES.includes(cat) ? cat : "other",
+    score: Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 50,
+    layout: LAYOUTS.includes(lay) ? lay : "active_speaker",
+    reason: String(c.reason ?? ""),
+  };
+}
+
 route("POST", "/api/worker/episodes/:id/done", async (req, env, [id]) => {
   const b = await body(req);
   await getEpisode(env, id);
@@ -289,10 +306,11 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id]) => {
     if (typeof c.start !== "number" || typeof c.end !== "number") throw new HttpError(400, `Clip ${c.key}: start and end must be numbers`);
     const vk = clipKey(id, c.key);
     if (!(await env.BUCKET.head(vk))) throw new HttpError(400, `Clip ${c.key} has no uploaded video`);
+    const f = clipFields(c);
     stmts.push(
       env.DB.prepare(
-        "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,video_key,decision,created_at) VALUES (?,?,?,?,?,?,?,?,?,NULL,?)",
-      ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), String(c.caption ?? ""), vk, t),
+        "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
+      ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, t),
     );
   }
   stmts.push(

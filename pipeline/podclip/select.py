@@ -22,8 +22,19 @@ Choose the {count} best moments for Instagram Reels. Each clip must:
 - end on a complete thought, not mid-argument.
 Clips must not overlap. {instructions}
 
-Reply with only a JSON array, no prose:
-[{{"start": <seconds>, "end": <seconds>, "title": "<short title>", "hook": "<why it works>"}}]
+Reply with only a JSON array, no prose. Every clip object has all of these fields:
+[{{"start": <seconds>, "end": <seconds>, "title": "<short internal name>", "hook": "<on-screen opening title>",
+  "category": "<coaching|opinion|story|funny|other>", "score": <0-100>, "layout": "<active_speaker|split|wide>",
+  "caption": "<Instagram caption>", "reason": "<one sentence: why this clip works>"}}]
+
+Field rules:
+- hook: shown on screen over the first seconds; at most 8 words, punchy, not a copy of the first sentence.
+- title: a short internal name for the clip.
+- category: coaching (advice, how-to), opinion (a take or argument), story (an anecdote), funny, or other.
+- score: integer 0-100, how likely this clip is to do well as a Reel (100 = very likely).
+- layout: "split" for a fast back-and-forth between the two speakers; "wide" when both are reacting, laughing, or a demo is shown; otherwise "active_speaker".
+- caption: 1-3 sentences plus up to 3 hashtags, no emojis unless spoken in the clip.
+- reason: one short sentence.
 
 TRANSCRIPT
 {transcript}
@@ -65,6 +76,21 @@ def parse(reply: str) -> list[dict]:
     return json.loads(m.group(0))
 
 
+CATEGORIES = ("coaching", "opinion", "story", "funny", "other")
+LAYOUTS = ("active_speaker", "split", "wide")
+
+
+def _score(v) -> int:
+    try:
+        return max(0, min(100, int(round(float(v)))))
+    except (TypeError, ValueError, OverflowError):
+        return 50
+
+
+def _text(v) -> str:
+    return "" if v is None else str(v).strip()
+
+
 def snap(raw: list[dict], sents: list[Sentence], min_len: float, max_len: float) -> list[dict]:
     """Move each clip's ends to the nearest sentence boundaries; drop bad or overlapping clips."""
     clips: list[dict] = []
@@ -82,8 +108,15 @@ def snap(raw: list[dict], sents: list[Sentence], min_len: float, max_len: float)
             continue
         if any(start < k["end"] and end > k["start"] for k in clips):
             continue
+        hook = _text(c.get("hook"))
+        category, layout = _text(c.get("category")).lower(), _text(c.get("layout")).lower().replace(" ", "_")
         clips.append({"start": round(max(0, start - 0.15), 3), "end": round(end + 0.35, 3),
-                      "title": str(c.get("title", "")), "hook": str(c.get("hook", ""))})
+                      "title": _text(c.get("title")), "hook": hook,
+                      "category": category if category in CATEGORIES else "other",
+                      "score": _score(c.get("score", 50)),
+                      "layout": layout if layout in LAYOUTS else "active_speaker",
+                      "caption": _text(c.get("caption")) or hook,
+                      "reason": _text(c.get("reason"))})
     clips.sort(key=lambda k: k["start"])
     for i, k in enumerate(clips, 1):
         k["id"] = f"clip{i:02d}"

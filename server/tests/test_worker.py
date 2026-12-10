@@ -129,7 +129,9 @@ def test_job_flow(stub_env, tmp_path):
     assert res.stdout.strip() == "1080,1920"
     done = [b for w, b in stub.events if w == "done"]
     assert len(done) == 1 and done[0]["clips"][0]["key"] == "clip01"
-    assert done[0]["clips"][0]["caption"] == done[0]["clips"][0]["hook"]
+    c0 = done[0]["clips"][0]
+    assert c0["caption"] == "Test caption 1. #test" and c0["category"] == "coaching"
+    assert c0["score"] == 90 and c0["layout"] == "active_speaker" and c0["reason"]
     assert not [1 for w, _ in stub.events if w == "fail"]
     assert stub.auth == {"Bearer tok"}
     assert worker.run_once(env) is False
@@ -143,3 +145,17 @@ def test_check_failure_reports_fail(stub_env, monkeypatch):
     assert len(fails) == 1 and "Most Compatible" in fails[0]["error"]
     assert stub.stages() == ["downloading", "checking"]
     assert not stub.clips and not [1 for w, _ in stub.events if w == "done"]
+
+
+def test_fake_clips_cycle_layouts_and_fields():
+    cs = fake_clips(120, 4)
+    assert [c["layout"] for c in cs] == ["active_speaker", "split", "wide", "active_speaker"]
+    assert all(c["caption"] and c["reason"] and 0 <= c["score"] <= 100 and c["category"] for c in cs)
+
+
+def test_brand_config():
+    assert worker.brand_config({}) == {"hook_title": True}
+    b = worker.brand_config({"BRAND_LOGO": "/brand/logo.png", "BRAND_LOGO_CORNER": "bl", "BRAND_HOOK": "0",
+                             "BRAND_END_TEXT": "Follow"})
+    assert b == {"logo": "/brand/logo.png", "logo_corner": "bl", "hook_title": False, "end_text": "Follow"}
+    assert session_config({}, 1920, 1080, {"BRAND_HOOK": "1"})["brand"] == {"hook_title": True}

@@ -97,6 +97,12 @@ input.sr-only:focus-visible + label { outline: 3px solid #fff; outline-offset: 2
 .video-box video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .clip-body { padding: 12px 16px 16px; }
 .clip-body h2 { margin: 0 0 4px; }
+.clip-tags { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.clip-tags:empty { display: none; }
+.badge { display: inline-block; border-radius: 999px; font-size: 0.75rem; line-height: 1; padding: 4px 9px; font-weight: 600; }
+.badge.score { background: var(--accent); color: #fff; min-width: 2.2em; text-align: center; }
+.badge.chip { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.reason { margin: 4px 0 8px; }
 .hook { font-weight: 600; }
 .caption { color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .clip.is-rejected .video-box { opacity: 0.45; }

@@ -41,3 +41,17 @@ export function sizeLabel(sent: number, total: number): string {
   const f = (n: number) => (n / div).toFixed(1);
   return `${f(sent)} / ${f(total)} ${unit}`;
 }
+
+export const LAYOUT_NAMES: Record<string, string> = {
+  active_speaker: 'Active speaker',
+  split: 'Split screen',
+  wide: 'Wide',
+};
+
+export const CATEGORY_NAMES: Record<string, string> = {
+  coaching: 'Coaching',
+  opinion: 'Opinion',
+  story: 'Story',
+  funny: 'Funny',
+  other: 'Other',
+};
