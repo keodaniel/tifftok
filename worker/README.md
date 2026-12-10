@@ -22,6 +22,9 @@ Needs `npx wrangler login` (or `CLOUDFLARE_API_TOKEN` with Workers, D1 and R2 ed
 ```bash
 npx wrangler d1 create tifftok                      # paste the printed database_id into wrangler.jsonc
 npx wrangler r2 bucket create tifftok
+# If either command offers to add the binding to wrangler.jsonc for you, answer No:
+# the config already binds them as DB and BUCKET, and an added "tifftok" binding
+# collides ("Bindings must have unique names").
 npx wrangler d1 migrations apply tifftok --remote
 openssl rand -hex 32                                # the worker token; also goes in server/.env
 npx wrangler secret put WORKER_TOKEN
