@@ -1,6 +1,6 @@
 # 01 · MVP for Tiff's first test
 
-Status: building (2026-12-10). Supersedes the milestone-1 rule "nothing in web/worker before the gate": the user asked for a thin end-to-end slice so Tiff can test with a short upload.
+Status: built and checked locally end to end (2026-12-10); not deployed. Supersedes the milestone-1 rule "nothing in web/worker before the gate": the user asked for a thin end-to-end slice so Tiff can test with a short upload.
 
 ## Goal
 
@@ -152,3 +152,10 @@ Loop: claim → stage `downloading` (skip when `DATA_DIR/<id>/source.mp4` alread
 | One voice detected | podclip default speaker; clips still render |
 | LLM returns 0 usable clips | `fail`: "No clips found in this video" |
 | Swap speakers | Re-plan + re-render only; old clip rows replaced |
+
+## Results (2026-12-10)
+
+- Tests: pipeline 19, server 7, web 5, worker 4, all passing; worker typecheck clean.
+- End to end locally: `wrangler dev` + the web page at 375px (Playwright) uploaded a 90 s 1080p `testsrc2` H.264 file (67 MB, 2 parts) → `python -m tankclip.worker --once` with `FAKE_PIPELINE=1` → 2 clips, 1080×1920 H.264 + AAC, played in the page (range requests, 206), Keep saved, Swap speakers requeued.
+- As built, differs from above: `PART_SIZE` env override (tests use 5 MiB); `compatibility_date` 2026-08-01 (local workerd limit); back link "← All videos"; Swap only shows once an episode has clips; a caption equal to the hook isn't shown twice; the server checks downloaded bytes against `size_bytes` and sends a `User-Agent`.
+- Not checked: real WhisperX and Claude selection (need `HF_TOKEN`, `ANTHROPIC_API_KEY` on the OptiPlex), the server Docker build, the Access JWT path against a real team, upload of a multi-GB file from iPhone Safari, Save/Share on iOS, deploy.

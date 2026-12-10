@@ -1,0 +1,110 @@
+export interface AccessEnv {
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+}
+
+interface Jwk extends JsonWebKey {
+  kid?: string;
+}
+
+let keyCache: { at: number; domain: string; keys: Jwk[] } | null = null;
+const KEY_TTL_MS = 3600_000;
+
+function b64urlToBytes(s: string): Uint8Array {
+  const b = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b + "=".repeat((4 - (b.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+function parseJson(bytes: Uint8Array): any {
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function getKeys(domain: string, force = false): Promise<Jwk[]> {
+  const now = Date.now();
+  if (!force && keyCache && keyCache.domain === domain && now - keyCache.at < KEY_TTL_MS) {
+    return keyCache.keys;
+  }
+  const res = await fetch(`${domain}/cdn-cgi/access/certs`);
+  if (!res.ok) throw new Error(`certs fetch failed: ${res.status}`);
+  const body = (await res.json()) as { keys: Jwk[] };
+  keyCache = { at: now, domain, keys: body.keys };
+  return body.keys;
+}
+
+function cookie(req: Request, name: string): string | null {
+  const h = req.headers.get("Cookie");
+  if (!h) return null;
+  for (const part of h.split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return null;
+}
+
+async function verifyJwt(token: string, domain: string, aud: string): Promise<boolean> {
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const header = parseJson(b64urlToBytes(parts[0]));
+  if (header.alg !== "RS256") return false;
+  let keys = await getKeys(domain);
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    keys = await getKeys(domain, true);
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) return false;
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const ok = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    b64urlToBytes(parts[2]),
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  if (!ok) return false;
+  const p = parseJson(b64urlToBytes(parts[1]));
+  const auds: string[] = Array.isArray(p.aud) ? p.aud : [p.aud];
+  if (!auds.includes(aud)) return false;
+  if (p.iss !== domain.replace(/\/$/, "") && p.iss !== domain) return false;
+  if (typeof p.exp !== "number" || p.exp * 1000 <= Date.now()) return false;
+  return true;
+}
+
+/** Returns null when allowed, else an error Response. */
+export async function checkAccess(req: Request, env: AccessEnv): Promise<Response | null> {
+  const domain = env.ACCESS_TEAM_DOMAIN;
+  const aud = env.ACCESS_AUD;
+  const deny = (error: string) =>
+    new Response(JSON.stringify({ error }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  if (domain && aud) {
+    const token = req.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(req, "CF_Authorization");
+    if (!token) return deny("Forbidden");
+    try {
+      if (await verifyJwt(token, domain.replace(/\/$/, ""), aud)) return null;
+    } catch {
+      /* fall through */
+    }
+    return deny("Forbidden");
+  }
+  const host = new URL(req.url).hostname;
+  if (host === "localhost" || host === "127.0.0.1") return null;
+  return deny("Access is not configured");
+}
+
+export function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  const n = Math.max(ea.length, eb.length);
+  for (let i = 0; i < n; i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}

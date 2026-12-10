@@ -10,19 +10,24 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 - **Pipeline**: `pipeline/` (podclip). Each stage writes a file, so a failed stage never repeats earlier ones.
 
 ## Repo layout
-- `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
-- `web/`, `worker/`, `server/`: not created yet (milestone 3+).
-- `docs/spec.md`: MVP spec v0.2.
+- `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: input check (`probe.py`, `podclip check`), transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
+- `worker/`: Cloudflare Worker (TS, no framework): API on D1 + R2 and serves `web/dist`. Deploy + Access steps: `worker/README.md`.
+- `web/`: React + TS + Vite app: upload (resumable 50 MiB parts through the Worker) and clip review.
+- `server/`: `tankclip` worker for the OptiPlex (Docker Compose): polls the API, runs podclip, uploads clips. Setup: `server/README.md`.
+- `docs/spec.md`: MVP spec v0.2. `docs/tasks/01-mvp-test.md`: the thin end-to-end slice for Tiff's first test (API contract, D1 schema).
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 9 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 19 tests
+cd server && pip install -e . && pytest -q            # 7 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 5 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 4 tests
 podclip run session.yaml                              # see pipeline/README.md
 ```
 
 ## Current milestone: 1, prove the clips
-Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. Nothing in web/worker gets built before this gate. Tasks, in order:
-1. **Input check.** Source is H.264 SDR (no tone mapping). ffprobe the file and stop with a clear message if it isn't: codec not `h264`, or HDR (`color_transfer` arib-std-b67/smpte2084, 10-bit). The message names the iPhone fix (Camera → Formats → Most Compatible, HDR Video off).
+Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. A thin web/worker/server slice was built early (2026-12-10, user request) so Tiff can test with a short upload: task 01. Not deployed yet: the user adds Cloudflare Access, API keys and the OptiPlex `.env`. Tasks, in order:
+1. ✓ **Input check** (`podclip/probe.py`, 2026-12-10). Source is H.264 SDR (no tone mapping). ffprobe the file and stop with a clear message if it isn't: codec not `h264`, or HDR (`color_transfer` arib-std-b67/smpte2084, 10-bit). The message names the iPhone fix (Camera → Formats → Most Compatible, HDR Video off).
 2. **Wide layout.** Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
 3. **Clip selection output.** 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
 4. **Branding template.** Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.

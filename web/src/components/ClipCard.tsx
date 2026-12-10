@@ -80,7 +80,7 @@ export default function ClipCard({ clip }: { clip: Clip }) {
         </p>
         <h2>{clip.title || clip.key}</h2>
         {clip.hook && <p className="hook">{clip.hook}</p>}
-        {clip.caption && <p className="caption">{clip.caption}</p>}
+        {clip.caption && clip.caption !== clip.hook && <p className="caption">{clip.caption}</p>}
         <div className="btn-row">
           {clip.caption && (
             <button className="btn" onClick={copy}>
