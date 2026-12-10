@@ -1,0 +1,37 @@
+# tifftok (TankTiff Clipper)
+
+Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K HDR) into publication-ready 1080×1920 Instagram Reels. Goal: replace most of her CapCut work. Full spec: `docs/spec.md`; read the section you need, not the whole file.
+
+## Architecture (decided)
+- **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export. No native app unless the Safari upload test fails.
+- **API**: Cloudflare Worker (TS) + D1. Signs R2 multipart part URLs; hands out jobs.
+- **Storage**: R2. The phone uploads parts directly to R2, never through the proxy (100 MB request limit).
+- **Processing**: Python worker on the home server (OptiPlex, Docker Compose). It polls the API and connects outbound only; nothing is exposed.
+- **Pipeline**: `pipeline/` (podclip). Each stage writes a file, so a failed stage never repeats earlier ones.
+
+## Repo layout
+- `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
+- `web/`, `worker/`, `server/`: not created yet (milestone 3+).
+- `docs/spec.md`: MVP spec v0.2.
+
+## Commands
+```bash
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 9 tests
+podclip run session.yaml                              # see pipeline/README.md
+```
+
+## Current milestone: 1, prove the clips
+Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. Nothing in web/worker gets built before this gate. Tasks, in order:
+1. **HDR tone mapping.** Detect HLG/PQ via ffprobe (`color_transfer` arib-std-b67/smpte2084) and tone-map to BT.709 SDR before the crop (`zscale` + `tonemap=hable`, or `libplacebo` if available). Test on a real iPhone clip, frame-compare with SDR.
+2. **Wide layout.** Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
+3. **Clip selection output.** 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
+4. **Branding template.** Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.
+5. **Captions independent of shots.** A subtitle fix regenerates only the `.ass`; hand-edited shot plans are kept (today `plan` rewrites both).
+6. **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`).
+7. Render both framings (switching vs split for the whole clip) so Tiff can pick a default.
+
+## Conventions
+- Minimal dependencies (core is stdlib + PyYAML; WhisperX is an optional extra).
+- Pure functions for decisions (`shots.py`, `captions.py`), with tests; ffmpeg only in `render.py`.
+- Tests: synthetic footage via `ffmpeg -f lavfi testsrc2`, never committed media.
+- Output check on every render: 1080×1920, 30 fps, H.264 + AAC, SDR, -14 LUFS.

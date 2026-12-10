@@ -1,0 +1,78 @@
+# podclip session config — one file per recording. Relative paths resolve from this file's folder.
+
+# --- Footage -------------------------------------------------------------
+# Option A: one wide shot of everyone. Give each speaker a box around their head and shoulders;
+# podclip grows it to 9:16 (single) or 9:8 (split screen) around its center.
+sources:
+  wide: raw/ep12_wide.mp4
+speakers:
+  host:  {source: wide, box: [300, 120, 640, 700]}    # [x, y, w, h] in source pixels
+  guest: {source: wide, box: [1000, 140, 620, 680]}
+
+# Option B: one camera per person (comment out Option A). `offset` syncs a camera to the
+# audio source: source_time = master_time + offset. If the guest cam started recording 2.0 s
+# after the host cam, the guest cam's offset is -2.0.
+# sources:
+#   host:  raw/ep12_camA.mp4
+#   guest: {path: raw/ep12_camB.mp4, offset: -2.0}
+# speakers:
+#   host:  {source: host}            # no box = full frame, center-cropped
+#   guest: {source: guest, box: [400, 0, 1100, 1080]}
+
+audio_source: wide        # file whose audio is transcribed and used in the clips (default: first source)
+
+# Fill this in after `podclip speakers` shows who SPEAKER_00 / SPEAKER_01 are.
+speaker_map:
+  SPEAKER_00: host
+  SPEAKER_01: guest
+
+work_dir: work/ep12
+out_dir: out/ep12
+
+# --- Everything below is optional; values shown are the defaults --------
+transcription:
+  model: large-v3          # on CPU, `medium` is ~2-3x faster
+  device: cpu              # cuda if you have an NVIDIA GPU
+  compute_type: int8       # float16 on GPU
+  min_speakers: 2
+  max_speakers: 2
+  hf_token_env: HF_TOKEN
+
+selection:
+  provider: anthropic      # or: openai  (any OpenAI-compatible API, e.g. Ollama)
+  model: claude-sonnet-5-5
+  api_key_env: ANTHROPIC_API_KEY
+  # provider: openai
+  # base_url: http://localhost:11434/v1
+  # model: qwen3:14b
+  count: 5
+  min_len: 25
+  max_len: 60
+  instructions: ""         # e.g. "Prefer practical training advice over banter."
+
+rules:
+  min_shot: 1.5
+  backchannel_max: 0.8
+  backchannel_words: 2
+  lead: 0.2
+  turn_gap: 0.6
+  dual_window: 5.0
+  dual_switches: 3
+  dual_min: 3.0
+
+captions:
+  enabled: true
+  font: DejaVu Sans
+  size: 80
+  max_words: 4
+  uppercase: true
+  color: FFFFFF
+  highlight: FFD400
+  margin_v: 560
+
+output:
+  width: 1080
+  height: 1920
+  fps: 30
+  crf: 20
+  loudness: -14

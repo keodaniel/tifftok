@@ -1,0 +1,155 @@
+"""Config loading. One YAML file describes a recording session."""
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+
+@dataclass
+class Source:
+    path: str
+    offset: float = 0.0  # source_time = master_time + offset (master = audio source timeline)
+
+
+@dataclass
+class Speaker:
+    source: str
+    box: list[int] | None = None  # [x, y, w, h] in source pixels; None = whole frame
+
+
+@dataclass
+class Rules:
+    min_shot: float = 1.5         # never hold a shot shorter than this
+    backchannel_max: float = 0.8  # turns shorter than this...
+    backchannel_words: int = 2    # ...with at most this many words don't trigger a cut
+    lead: float = 0.2             # cut this long before the new speaker starts
+    turn_gap: float = 0.6         # same-speaker words closer than this are one turn
+    dual_window: float = 5.0      # this many speaker changes inside this window...
+    dual_switches: int = 3        # ...switches to the split-screen layout
+    dual_min: float = 3.0         # minimum length of a split-screen section
+
+
+@dataclass
+class Captions:
+    enabled: bool = True
+    font: str = "DejaVu Sans"
+    size: int = 80
+    max_words: int = 4
+    max_chars: int = 22
+    uppercase: bool = True
+    color: str = "FFFFFF"       # RGB hex
+    highlight: str = "FFD400"   # RGB hex, the word being spoken
+    outline: int = 6
+    margin_v: int = 560         # px from bottom; keeps clear of Instagram's UI
+
+
+@dataclass
+class Output:
+    width: int = 1080
+    height: int = 1920
+    fps: int = 30
+    crf: int = 20
+    preset: str = "veryfast"
+    loudness: float = -14.0     # LUFS
+
+
+@dataclass
+class Selection:
+    provider: str = "anthropic"          # anthropic | openai (any OpenAI-compatible API, e.g. Ollama)
+    model: str = "claude-sonnet-5-5"
+    base_url: str = ""                   # e.g. http://localhost:11434/v1 for Ollama
+    api_key_env: str = "ANTHROPIC_API_KEY"
+    count: int = 5
+    min_len: float = 25.0
+    max_len: float = 60.0
+    instructions: str = ""               # extra guidance, e.g. "favor coaching takeaways"
+
+
+@dataclass
+class Transcription:
+    model: str = "large-v3"
+    device: str = "cpu"                  # cpu | cuda
+    compute_type: str = "int8"           # int8 on CPU, float16 on GPU
+    batch_size: int = 8
+    language: str | None = None
+    min_speakers: int | None = None
+    max_speakers: int | None = None
+    hf_token_env: str = "HF_TOKEN"       # pyannote diarization needs a Hugging Face token
+
+
+@dataclass
+class Config:
+    sources: dict[str, Source]
+    speakers: dict[str, Speaker]
+    speaker_map: dict[str, str] = field(default_factory=dict)  # diarization label -> speaker name
+    audio_source: str | None = None
+    work_dir: str = "work"
+    out_dir: str = "out"
+    rules: Rules = field(default_factory=Rules)
+    captions: Captions = field(default_factory=Captions)
+    output: Output = field(default_factory=Output)
+    selection: Selection = field(default_factory=Selection)
+    transcription: Transcription = field(default_factory=Transcription)
+    base_dir: Path = Path(".")
+
+    # --- resolved paths -------------------------------------------------
+    def path(self, p: str) -> Path:
+        q = Path(p).expanduser()
+        return q if q.is_absolute() else (self.base_dir / q)
+
+    @property
+    def work(self) -> Path:
+        return self.path(self.work_dir)
+
+    @property
+    def out(self) -> Path:
+        return self.path(self.out_dir)
+
+    @property
+    def audio(self) -> str:
+        return self.audio_source or next(iter(self.sources))
+
+    def speaker_of(self, label: str | None) -> str | None:
+        """Map a diarization label (SPEAKER_00) to a configured speaker name."""
+        if label is None:
+            return None
+        name = self.speaker_map.get(label, label)
+        return name if name in self.speakers else None
+
+
+def _build(cls, data: Any, where: str):
+    if data is None:
+        return cls()
+    if not isinstance(data, dict):
+        raise ValueError(f"{where}: expected a mapping")
+    names = {f.name for f in dataclasses.fields(cls)}
+    unknown = set(data) - names
+    if unknown:
+        raise ValueError(f"{where}: unknown keys {sorted(unknown)}; allowed: {sorted(names)}")
+    return cls(**data)
+
+
+def load(path: str | Path) -> Config:
+    path = Path(path)
+    raw = yaml.safe_load(path.read_text()) or {}
+    if "sources" not in raw or "speakers" not in raw:
+        raise ValueError("config needs 'sources' and 'speakers'")
+    sources = {k: (_build(Source, {"path": v} if isinstance(v, str) else v, f"sources.{k}"))
+               for k, v in raw.pop("sources").items()}
+    speakers = {k: _build(Speaker, v, f"speakers.{k}") for k, v in raw.pop("speakers").items()}
+    for name, sp in speakers.items():
+        if sp.source not in sources:
+            raise ValueError(f"speakers.{name}.source '{sp.source}' is not in sources")
+        if sp.box is not None and len(sp.box) != 4:
+            raise ValueError(f"speakers.{name}.box must be [x, y, w, h]")
+    sections = {"rules": Rules, "captions": Captions, "output": Output,
+                "selection": Selection, "transcription": Transcription}
+    kwargs = {k: _build(c, raw.pop(k, None), k) for k, c in sections.items()}
+    cfg = Config(sources=sources, speakers=speakers, base_dir=path.parent.resolve(), **kwargs, **raw)
+    if cfg.audio not in cfg.sources:
+        raise ValueError(f"audio_source '{cfg.audio}' is not in sources")
+    return cfg
