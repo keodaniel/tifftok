@@ -1,6 +1,6 @@
 # tifftok (TankTiff Clipper)
 
-Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K HDR) into publication-ready 1080×1920 Instagram Reels. Goal: replace most of her CapCut work. Full spec: `docs/spec.md`; read the section you need, not the whole file.
+Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels. Goal: replace most of her CapCut work. Full spec: `docs/spec.md`; read the section you need, not the whole file.
 
 ## Architecture (decided)
 - **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export. No native app unless the Safari upload test fails.
@@ -22,7 +22,7 @@ podclip run session.yaml                              # see pipeline/README.md
 
 ## Current milestone: 1, prove the clips
 Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. Nothing in web/worker gets built before this gate. Tasks, in order:
-1. **HDR tone mapping.** Detect HLG/PQ via ffprobe (`color_transfer` arib-std-b67/smpte2084) and tone-map to BT.709 SDR before the crop (`zscale` + `tonemap=hable`, or `libplacebo` if available). Test on a real iPhone clip, frame-compare with SDR.
+1. **Input check.** Source is H.264 SDR (no tone mapping). ffprobe the file and stop with a clear message if it isn't: codec not `h264`, or HDR (`color_transfer` arib-std-b67/smpte2084, 10-bit). The message names the iPhone fix (Camera → Formats → Most Compatible, HDR Video off).
 2. **Wide layout.** Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
 3. **Clip selection output.** 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
 4. **Branding template.** Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.

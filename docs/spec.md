@@ -9,13 +9,13 @@ Tiff records a podcast on one iPhone, picks the file, and gets back 5–15 publi
 Two risks decide whether this works, and the plan tackles them in this order:
 
 1. **Output quality.** If the clips aren't good enough, Tiff reopens CapCut and nothing else matters. Milestone 1 proves this on one existing recording before anything else is built.
-2. **Reliable ingestion.** Multi-gigabyte HDR files have to get from her camera roll to storage without failed transfers. Safari uploads them straight to Cloudflare R2 in resumable parts; a test with her real files confirms Safari sends the original.
+2. **Reliable ingestion.** Multi-gigabyte video files have to get from her camera roll to storage without failed transfers. Safari uploads them straight to Cloudflare R2 in resumable parts; a test with her real files confirms Safari sends the original.
 
 Tiff uses one web app and installs nothing: upload, review and export all happen in Safari. Cloudflare is the front door (R2, Pages, Access). Processing runs on the home server (the OptiPlex), which pulls work from Cloudflare and accepts no inbound connections. A native iOS uploader is a fallback, built only if leaving Safari open during uploads proves too painful.
 
 ## User workflow
 
-1. **Record.** Same setup as today: one iPhone, landscape, both hosts, HDR on.
+1. **Record.** Same setup as today: one iPhone, landscape, both hosts, H.264 SDR (Camera → Formats → Most Compatible, HDR Video off).
 2. **Import.** Open the web app in Safari (saved to the home screen) and pick the recording from Photos. Plug in, Auto-Lock off, Safari open until the upload finishes (about 2 hours for 20 GB at 20 Mbps). After a drop she picks the same file again and it resumes.
 3. **Generate.** The home server transcribes, finds highlights and renders clips. Notification when ready.
 4. **Review.** Watch, approve or reject, nudge start/end, fix a subtitle word, switch layout.
@@ -30,7 +30,7 @@ Tiff uses one web app and installs nothing: upload, review and export all happen
 | FR-03 | Uploads need no attention while Safari stays open and the phone is plugged in | Critical |
 | FR-04 | Transcript with word-level timestamps and speaker labels | Critical |
 | FR-05 | Automatic highlight selection: 5–15 clips of 30–90 s per episode | Critical |
-| FR-06 | HDR-to-SDR tone mapping of iPhone footage | Critical |
+| FR-06 | Accept H.264 SDR footage; reject HEVC or HDR with a clear fix | Critical |
 | FR-07 | Landscape-to-vertical conversion at 1080×1920 | Critical |
 | FR-08 | Speaker-aware framing: active speaker, split screen and wide layouts | Critical |
 | FR-09 | Styled subtitles with the spoken word highlighted | Critical |
@@ -48,7 +48,7 @@ Tiff uses one web app and installs nothing: upload, review and export all happen
 
 ## Source footage
 
-**HDR.** Tiff's iPhone records HDR (10-bit HEVC, HLG). Re-encoding to H.264 without tone mapping looks washed out. The renderer detects HDR and tone-maps to SDR BT.709 before cropping (ffmpeg `zscale` + `tonemap`). Output clips are SDR. Fallback: she turns off Settings → Camera → Record Video → HDR Video. Milestone 1 compares tone-mapped frames with her CapCut exports.
+**Format.** Recordings are H.264 SDR (BT.709): Settings → Camera → Formats → Most Compatible, and Record Video → HDR Video off. No tone mapping: the renderer crops and re-encodes as is. Validation rejects HEVC or HDR files (10-bit, `color_transfer` arib-std-b67/smpte2084) with a message naming those two settings. Milestone 1 compares frames with her CapCut exports.
 
 **Resolution.** A 9:16 crop of one host from a landscape two-shot uses under a third of the frame width.
 
@@ -57,7 +57,7 @@ Tiff uses one web app and installs nothing: upload, review and export all happen
 | 4K (3840×2160) | about 1,215 px | Sharp |
 | 1080p (1920×1080) | about 607 px | Soft, 1.8× upscale |
 
-Record 4K at 30 fps; never compress on the phone. Roughly 10 GB per hour.
+Record 4K at 30 fps; never compress on the phone. H.264 at 4K is larger than HEVC: roughly 20 GB per hour.
 
 ## Reliable ingestion
 
@@ -70,8 +70,8 @@ Safari uploads straight to R2 with a resumable multipart upload. Milestone 1 nee
 - **Limit:** iOS suspends off-screen pages, so Safari stays open, plugged in, Auto-Lock off.
 - **Check:** home server verifies byte count and full-duration decode with ffprobe.
 
-Upload test (pass if all succeed with a real 20 GB HDR recording):
-- [ ] File arrives as the original: same size, 4K, HDR metadata intact
+Upload test (pass if all succeed with a real 20 GB recording):
+- [ ] File arrives as the original: same size, 4K, still H.264
 - [ ] Recording stored only in iCloud (Optimize Storage) downloads and uploads
 - [ ] Wi-Fi to cellular, then airplane mode 2 minutes: resumes without resending parts
 - [ ] Safari tab reloaded mid-upload: resumes after re-picking
@@ -105,13 +105,13 @@ OptiPlex worker ──jobs (outbound)──▶ Worker API
 
 ## Processing pipeline
 
-1. **Validate:** ffprobe duration, resolution, rotation, HDR metadata; reject files that don't decode end to end.
+1. **Validate:** ffprobe duration, resolution, rotation, codec (H.264) and colour (SDR); reject HEVC, HDR, or files that don't decode end to end.
 2. **Extract audio:** 16 kHz mono WAV.
 3. **Transcribe + label speakers:** WhisperX + pyannote.
 4. **Speaker setup (per episode, < 30 s):** dashboard shows a frame with last episode's crop boxes and a sample line per voice; Tiff confirms or adjusts.
 5. **Select highlights:** LLM returns JSON clip instructions; edges snap to sentence boundaries.
 6. **Plan framing:** shot rules below.
-7. **Render:** one ffmpeg pass per clip: tone map, crop, layout, subtitles, branding, loudness. 1080×1920, 30 fps, H.264 + AAC.
+7. **Render:** one ffmpeg pass per clip: crop, layout, subtitles, branding, loudness. 1080×1920, 30 fps, H.264 + AAC.
 
 Highlight criteria: hook in the first sentence; standalone; coaching value, strong opinion, personal story or funny exchange; ends on a complete thought. Output:
 
@@ -181,8 +181,8 @@ Worker-only (Access service token): claim next job, report stage status, signed 
 
 ## Roadmap
 
-1. **Prove the clips:** one existing episode via AirDrop/cable; five clips with tone mapping, three layouts, branding; Tiff compares with CapCut.
-2. **Upload test** (in parallel, 1 week): real 20 GB HDR file, checklist above. Pass → Safari to R2; fail → native uploader.
+1. **Prove the clips:** one existing episode via AirDrop/cable; five clips with three layouts, branding; Tiff compares with CapCut.
+2. **Upload test** (in parallel, 1 week): real 20 GB file, checklist above. Pass → Safari to R2; fail → native uploader.
    - Gate: Tiff accepts the clip style; upload path chosen.
 3. **End-to-end processing:** web upload to R2, Cloudflare API, OptiPlex worker; no manual file transfer.
    - Gate: one real episode runs through untouched.
@@ -199,7 +199,7 @@ Worker-only (Access service token): claim next job, report stage status, signed 
 | Editing labor vs CapCut | ≥ 80% less per episode |
 | Turnaround | Clips ready within 2× episode length after upload |
 | Clips per episode | 5–15, 30–90 s each |
-| Picture | Colors match CapCut exports; HDR never washed out |
+| Picture | Colors match CapCut exports |
 | Output | 1080×1920, 30 fps, H.264 + AAC, SDR, -14 LUFS |
 | Source limits | 120 min, 50 GB |
 | Upload recovery | Resumes without resending completed data |
@@ -224,7 +224,7 @@ Worker-only (Access service token): claim next job, report stage status, signed 
 | Risk | Mitigation |
 | --- | --- |
 | Safari compresses the video, or Tiff won't leave it open | Upload test; native uploader fallback |
-| Tone-mapped HDR looks dull | Side-by-side in milestone 1; HDR off as fallback |
+| A recording arrives as HEVC or HDR | Validation rejects it with the settings to change; re-record or convert |
 | CPU transcription too slow | Hosted transcription of audio only |
 | Speaker labels confuse voices | Per-episode voice confirmation; layout switch in editor |
 | LLM picks weak moments | Tune from ClipEvent log; add clip by timestamp |
