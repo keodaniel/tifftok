@@ -15,6 +15,10 @@ Polls the Tank Clips Worker for uploaded episodes, runs the podclip pipeline (ch
 
 Episodes are kept in `./data/<episode-id>/` (source, `work/` transcript and clip choices, `out/` clips). A retried job skips stages whose files exist.
 
+## Clip re-render jobs
+
+Besides episodes, the worker also claims clip jobs: Tiff edits a clip in the web app (start/end, layout, on-screen title, subtitle fixes) and the Worker queues a re-render. The job reuses `data/<episode-id>/` (re-downloading `source.mp4` if it is gone), rewrites `session.yaml`, saves the edits into that clip's entry in `work/clips.json` (so a later "Swap speakers" keeps them), runs `podclip plan --force --clip <key>` + `podclip render --clip <key>`, uploads the video to the same key and reports it rendered. It needs `work/transcript.json` from the earlier episode run; if that is missing the clip fails with "Transcript missing: re-run the episode". Episode jobs upload the transcript (`PUT /api/worker/episodes/:id/transcript`) so the editor can show subtitles.
+
 ## Tuning
 
 - **Who is on screen:** `BOX_LEFT` / `BOX_RIGHT` are `x,y,width,height` as fractions of the frame. If a crop cuts off a head, move or widen the box, then re-run (session.yaml is rewritten on each job). Use "Swap speakers" in the web app when the wrong person is shown.

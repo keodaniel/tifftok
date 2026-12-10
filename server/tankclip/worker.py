@@ -138,8 +138,17 @@ class Api:
             return None if r.status == 204 or not raw else json.loads(raw)
 
     def claim(self):
-        r = self.json("POST", "/api/worker/claim")
-        return r["episode"] if r else None
+        """The raw claim reply: {"episode": ...}, {"clip": ...} or None."""
+        return self.json("POST", "/api/worker/claim")
+
+    def put_transcript(self, eid, words):
+        self.json("PUT", f"/api/worker/episodes/{eid}/transcript", {"words": words})
+
+    def rendered(self, cid):
+        self.json("POST", f"/api/worker/clips/{cid}/rendered")
+
+    def fail_clip(self, cid, msg):
+        self.json("POST", f"/api/worker/clips/{cid}/fail", {"error": msg[:2000]})
 
     def stage(self, eid, stage):
         print(f"[{eid}] stage: {stage}", flush=True)
@@ -171,8 +180,8 @@ class Api:
 
 # --- job --------------------------------------------------------------------
 
-def podclip_run(stage: str, session: Path):
-    p = subprocess.run([sys.executable, "-m", "podclip", stage, str(session)],
+def podclip_run(stage: str, session: Path, *extra: str):
+    p = subprocess.run([sys.executable, "-m", "podclip", stage, str(session), *extra],
                        stderr=subprocess.PIPE, text=True)
     if p.stderr:
         sys.stderr.write(p.stderr)
@@ -235,6 +244,8 @@ def process(api: Api, ep: dict, env):
     podclip_run("render", session)
 
     api.stage(eid, "uploading")
+    api.put_transcript(eid, [[w.start, w.end, w.text, w.speaker]
+                             for w in transcript.load(work / "transcript.json")])
     result = []
     for c in clips:
         f = out / f"{c['id']}.mp4"
@@ -244,9 +255,56 @@ def process(api: Api, ep: dict, env):
         result.append({"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
                        "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
                        "category": c.get("category") or "other", "score": c.get("score", 50),
-                       "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or ""})
+                       "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
+                       "subtitle_overrides": c.get("subtitle_overrides") or {}})
     api.done(eid, result)
     print(f"[{eid}] done: {len(result)} clips", flush=True)
+
+
+def process_clip(api: Api, clip: dict, env):
+    """Re-render one clip with new start/end/layout/hook/subtitle edits, then replace its video."""
+    eid, key = clip["episode_id"], clip["key"]
+    ep = clip["episode"]
+    d = Path(env.get("DATA_DIR", "/data")) / eid
+    d.mkdir(parents=True, exist_ok=True)
+    src = d / "source.mp4"
+    session = d / "session.yaml"
+    work, out = d / "work", d / "out"
+    print(f"[{eid}] re-render {key}", flush=True)
+
+    if not (src.exists() and src.stat().st_size == ep["size_bytes"]):
+        got = api.download(eid, src)
+        if got != ep["size_bytes"]:
+            src.unlink(missing_ok=True)
+            raise JobError(f"Downloaded {got} bytes but expected {ep['size_bytes']}")
+    if not (work / "transcript.json").exists():
+        raise JobError("Transcript missing: re-run the episode")
+    clips_path = work / "clips.json"
+    if not clips_path.exists():
+        raise JobError("Clip data missing: re-run the episode")
+
+    info = probe(src)
+    fw, fh = frame_size(info)
+    session.write_text(yaml.safe_dump(session_config(ep, fw, fh, env), sort_keys=False))
+
+    clips = json.loads(clips_path.read_text())
+    entry = next((c for c in clips if c.get("id") == key), None)
+    if entry is None:
+        entry = {"id": key}
+        clips.append(entry)
+    entry.update({"start": clip["start"], "end": clip["end"], "layout": clip["layout"],
+                  "hook": clip.get("hook") or "", "subtitle_overrides": clip.get("subtitle_overrides") or {}})
+    clips_path.write_text(json.dumps(clips, indent=2))
+
+    f = out / f"{key}.mp4"
+    f.unlink(missing_ok=True)
+    podclip_run("plan", session, "--force", "--clip", key)
+    podclip_run("render", session, "--clip", key)
+    if not f.exists():
+        raise JobError(f"Clip {key} was not rendered")
+    api.upload_clip(eid, key, f)
+    api.rendered(clip["id"])
+    print(f"[{eid}] re-rendered {key}", flush=True)
 
 
 def describe(e: Exception) -> str:
@@ -265,9 +323,21 @@ def run_once(env=None) -> bool:
     """Claim and process at most one episode. True if a job was claimed."""
     env = os.environ if env is None else env
     api = Api(env)
-    ep = api.claim()
-    if not ep:
+    job = api.claim()
+    if not job:
         return False
+    if job.get("clip"):
+        clip = job["clip"]
+        try:
+            process_clip(api, clip, env)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                api.fail_clip(clip["id"], describe(e))
+            except Exception:
+                traceback.print_exc()
+        return True
+    ep = job["episode"]
     try:
         process(api, ep, env)
     except Exception as e:  # noqa: BLE001 - every failure is reported to the user

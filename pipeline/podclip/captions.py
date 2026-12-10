@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from .config import Brand, Captions
 from .transcript import Word
@@ -45,8 +46,23 @@ def lines(words: list[Word], c: Captions, max_gap: float = 0.8) -> list[list[Wor
     return out
 
 
-def build(words: list[Word], cs: float, ce: float, c: Captions, width: int, height: int) -> str:
-    ws = [w for w in words if w.end > cs and w.start < ce]
+def apply_overrides(words: list[Word], overrides: dict | None) -> list[Word]:
+    """Word i takes overrides[str(i)] as its text; "" drops it. Bad keys/values are ignored."""
+    if not overrides:
+        return list(words)
+    out = []
+    for i, w in enumerate(words):
+        t = overrides.get(str(i))
+        if t is None or not isinstance(t, str):
+            out.append(w)
+        elif t.strip():
+            out.append(replace(w, text=t.strip()))
+    return out
+
+
+def build(words: list[Word], cs: float, ce: float, c: Captions, width: int, height: int,
+          overrides: dict | None = None) -> str:
+    ws = [w for w in apply_overrides(words, overrides) if w.end > cs and w.start < ce]
     hi = _ass_color(c.highlight)
     hi_tag = "&H" + hi[4:] + "&"  # override tags use &HBBGGRR&
     head = f"""[Script Info]

@@ -56,7 +56,8 @@ def test_fake_clips():
 
 class Stub:
     def __init__(self, source: bytes):
-        self.queue = [{"id": "ep1", "title": "T", "size_bytes": len(source), "swap_speakers": 0}]
+        self.episode = {"id": "ep1", "title": "T", "size_bytes": len(source), "swap_speakers": 0}
+        self.queue = [{"episode": self.episode}]
         self.source = source
         self.events = []
         self.clips = {}
@@ -80,8 +81,13 @@ class Stub:
                 stub.auth.add(self.headers.get("Authorization"))
                 path = self.path
                 if path == "/api/worker/claim":
-                    return self.reply(200, json.dumps({"episode": stub.queue.pop(0)}).encode()) if stub.queue else self.reply(204)
+                    return self.reply(200, json.dumps(stub.queue.pop(0)).encode()) if stub.queue else self.reply(204)
                 parts = path.split("/")  # '', api, worker, episodes, id, what[, key]
+                if parts[3] == "clips":  # /api/worker/clips/<id>/rendered|fail
+                    data = self.body()
+                    stub.events.append((f"clip_{parts[5]}", json.loads(data) if data else {}))
+                    stub.events[-1][1]["_id"] = parts[4]
+                    return self.reply(200, b'{"ok":true}')
                 what = parts[5]
                 if what == "source":
                     return self.reply(200, stub.source, "video/mp4")
@@ -132,7 +138,12 @@ def test_job_flow(stub_env, tmp_path):
     c0 = done[0]["clips"][0]
     assert c0["caption"] == "Test caption 1. #test" and c0["category"] == "coaching"
     assert c0["score"] == 90 and c0["layout"] == "active_speaker" and c0["reason"]
+    assert c0["subtitle_overrides"] == {}
     assert not [1 for w, _ in stub.events if w == "fail"]
+    names = [w for w, _ in stub.events]
+    assert names.index("transcript") < names.index("done")
+    tr = next(b for w, b in stub.events if w == "transcript")["words"]
+    assert tr and len(tr[0]) == 4 and tr[0][0] == 0 and tr[0][2] == "word0" and tr[0][3] == "SPEAKER_00"
     assert stub.auth == {"Bearer tok"}
     assert worker.run_once(env) is False
 
@@ -159,3 +170,50 @@ def test_brand_config():
                              "BRAND_END_TEXT": "Follow"})
     assert b == {"logo": "/brand/logo.png", "logo_corner": "bl", "hook_title": False, "end_text": "Follow"}
     assert session_config({}, 1920, 1080, {"BRAND_HOOK": "1"})["brand"] == {"hook_title": True}
+
+
+def clip_job(stub, **over):
+    clip = {"id": "c-db-id", "episode_id": "ep1", "key": "clip01", "start": 8.0, "end": 20.0,
+            "layout": "wide", "hook": "New hook", "subtitle_overrides": {"17": "", "18": "fixed"},
+            "episode": stub.episode}
+    clip.update(over)
+    stub.queue.append({"clip": clip})
+
+
+def duration(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True, check=True)
+    return float(r.stdout)
+
+
+def test_clip_job_rerenders(stub_env, tmp_path):
+    stub, env = stub_env
+    assert worker.run_once(env) is True  # episode first, so source + transcript exist
+    stub.events.clear()
+    stub.clips.clear()
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert [w for w, _ in stub.events] == ["clip_rendered"]
+    assert stub.events[0][1]["_id"] == "c-db-id"
+    out = tmp_path / "new.mp4"
+    out.write_bytes(stub.clips["clip01"])
+    assert abs(duration(out) - 12.0) < 0.2
+    d = tmp_path / "data" / "ep1"
+    entry = json.loads((d / "work" / "clips.json").read_text())[0]
+    assert (entry["start"], entry["end"], entry["layout"], entry["hook"]) == (8.0, 20.0, "wide", "New hook")
+    assert entry["subtitle_overrides"] == {"17": "", "18": "fixed"}
+    assert entry["caption"] == "Test caption 1. #test"  # other fields kept
+    assert "FIXED" in (d / "work" / "plans" / "clip01.ass").read_text()
+    assert worker.run_once(env) is False
+
+
+def test_clip_job_transcript_missing_fails(stub_env, tmp_path):
+    stub, env = stub_env
+    clip_job(stub)
+    stub.queue.reverse()  # only the clip job claim matters; drop the episode
+    stub.queue[:] = [q for q in stub.queue if "clip" in q]
+    assert worker.run_once(env) is True
+    fails = [b for w, b in stub.events if w == "clip_fail"]
+    assert len(fails) == 1 and fails[0]["_id"] == "c-db-id"
+    assert "Transcript missing: re-run the episode" in fails[0]["error"]
+    assert not stub.clips and not [1 for w, _ in stub.events if w == "clip_rendered"]

@@ -1,6 +1,6 @@
 # 03 · Clip editor
 
-Status: building (2026-12-10). From docs/spec.md, Review and export: "Clip editor (0.5 s nudges snapping to word edges, subtitle fixes, layout, re-render). Re-render < 1 min for a 60 s clip; subtitle fixes keep trims and layout." Builds on tasks 01 and 02.
+Status: built and checked locally end to end (2026-12-10). From docs/spec.md, Review and export: "Clip editor (0.5 s nudges snapping to word edges, subtitle fixes, layout, re-render). Re-render < 1 min for a 60 s clip; subtitle fixes keep trims and layout." Builds on tasks 01 and 02.
 
 ## What Tiff can do
 
@@ -104,3 +104,10 @@ Worker routes:
 | Render fails | Card and editor show "Re-render failed: <error>" with Try again (POST render) |
 | Transcript not uploaded (episodes processed before this task) | Editor shows trims as times only, subtitles section says "Not available for this video"; layout/title still work |
 | Two tabs edit the same clip | Last PATCH wins (acceptable for one user) |
+
+## Results (2026-12-10)
+
+- Tests: pipeline 45, server 11, worker 6 (+ typecheck), web 12 (+ build).
+- End to end locally (wrangler dev, fake transcript): in the page at 375px, Edit → start +0.5 ×4 (12.5 → 14.5 s), layout Wide, title "Edited title", one word hidden → Save and re-render → `tankclip.worker --once` ran the clip job → version 2, 18.0 s, wide, new title, the hidden word missing from the burned subtitles.
+- As built: PATCH only stores; rendering is an explicit POST. Editor picks words by midpoint inside start/end; speaker changes show as S1/S2 tags; Back and page unload warn on unsaved render changes; a clip key missing from clips.json is appended by the server; `done` clears pending re-renders.
+- Not checked: real footage; polling across a long render on a phone; the no-transcript fallback in a browser.

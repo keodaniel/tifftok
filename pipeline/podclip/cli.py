@@ -72,6 +72,8 @@ def _clips(cfg, only):
         if only and c["id"] not in only:
             continue
         c.setdefault("hook", "")
+        if not isinstance(c.get("subtitle_overrides"), dict):
+            c["subtitle_overrides"] = {}
         if c.get("layout") not in shots.LAYOUTS:  # hand-written clips may leave fields out
             c["layout"] = "active_speaker"
         out.append(c)
@@ -93,7 +95,8 @@ def _shots(cfg, named, c, layout):
 
 def _write_ass(cfg, raw, c, d):
     o = cfg.output
-    (d / f"{c['id']}.ass").write_text(captions.build(raw, c["start"], c["end"], cfg.captions, o.width, o.height))
+    (d / f"{c['id']}.ass").write_text(captions.build(
+        raw, c["start"], c["end"], cfg.captions, o.width, o.height, c.get("subtitle_overrides")))
     (d / f"{c['id']}.brand.ass").write_text(
         captions.brand(c, cfg.brand, o.width, o.height, c["end"] - c["start"]))
 
