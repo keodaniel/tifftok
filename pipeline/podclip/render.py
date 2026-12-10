@@ -44,8 +44,13 @@ def fit(box: list[int] | None, aspect: float, fw: int, fh: int) -> tuple[int, in
     return w, h, _even(x) if x > 1 else 0, _even(y) if y > 1 else 0
 
 
-def command(cfg: Config, plan: dict, captions: Path | None, out: Path, preview: bool = False) -> list[str]:
+def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: bool = False) -> list[str]:
+    """`captions`: ASS files burned in order (captions, then brand); the logo goes on top of them."""
     o = cfg.output
+    b = cfg.brand
+    logo = cfg.path(b.logo).resolve() if b.logo else None
+    if logo and not logo.is_file():
+        raise FileNotFoundError(f"brand.logo not found: {logo}")
     cs, ce = plan["start"], plan["end"]
     dur = ce - cs
     W, H = (o.width, o.height) if not preview else (_even(o.width / 2), _even(o.height / 2))
@@ -67,6 +72,8 @@ def command(cfg: Config, plan: dict, captions: Path | None, out: Path, preview: 
             raise ValueError(f"source '{src}' starts after this clip (offset {s.offset})")
         args += ["-ss", f"{start:.3f}", "-t", f"{dur + 0.5:.3f}", "-i", str(cfg.path(s.path))]
     idx = {src: i for i, src in enumerate(order)}
+    if logo:
+        args += ["-loop", "1", "-t", f"{dur + 0.5:.3f}", "-i", str(logo)]
 
     def view(spk: str, a: float, b: float, w: int, h: int) -> str:
         sp = cfg.speakers[spk]
@@ -77,23 +84,42 @@ def command(cfg: Config, plan: dict, captions: Path | None, out: Path, preview: 
 
     chains, labels = [], []
     for i, sh in enumerate(plan["shots"]):
-        a, b = sh["start"] - cs, sh["end"] - cs
+        a, z = sh["start"] - cs, sh["end"] - cs
         if sh["layout"] == "dual":
             top, bot = sh["speakers"]
             hh = _even(H / 2)
-            chains.append(f"{view(top, a, b, W, hh)}[t{i}]")
-            chains.append(f"{view(bot, a, b, W, H - hh)}[b{i}]")
+            chains.append(f"{view(top, a, z, W, hh)}[t{i}]")
+            chains.append(f"{view(bot, a, z, W, H - hh)}[b{i}]")
             chains.append(f"[t{i}][b{i}]vstack=inputs=2[v{i}]")
+        elif sh["layout"] == "wide":
+            # whole frame at full width, centred over a blurred, darkened, cropped copy of itself
+            chains.append(
+                f"[{idx[cfg.audio]}:v]trim=start={a:.3f}:end={z:.3f},setpts=PTS-STARTPTS,fps={o.fps},"
+                f"split=2[wa{i}][wb{i}]")
+            chains.append(f"[wa{i}]scale={W}:-2:flags=lanczos,setsar=1[wf{i}]")
+            chains.append(
+                f"[wb{i}]crop='trunc(min(iw,ih*{W}/{H})/2)*2':'trunc(min(ih,iw*{H}/{W})/2)*2',"
+                f"scale={W}:{H},gblur=sigma=30,eq=brightness=-0.15,setsar=1[wg{i}]")
+            chains.append(f"[wg{i}][wf{i}]overlay=(W-w)/2:(H-h)/2[v{i}]")
         else:
-            chains.append(f"{view(sh['speakers'][0], a, b, W, H)}[v{i}]")
+            chains.append(f"{view(sh['speakers'][0], a, z, W, H)}[v{i}]")
         labels.append(f"[v{i}]")
     n = len(labels)
     chains.append(f"{''.join(labels)}concat=n={n}:v=1:a=0[vc]")
     vout = "[vc]"
-    if captions:
+    for k, ass in enumerate(captions):
         # run ffmpeg from the captions' folder so the filter needs no path escaping
-        chains.append(f"[vc]ass={captions.name}[vs]")
-        vout = "[vs]"
+        chains.append(f"{vout}ass={ass.name}[vs{k}]")
+        vout = f"[vs{k}]"
+    if logo:
+        sc = W / 1080  # logo sizes are given at 1080 wide
+        lw, m = _even(b.logo_width * sc), round(b.logo_margin * sc)
+        top = round(max(b.logo_margin, 120) * sc)  # clear Instagram's top bar
+        x = f"W-w-{m}" if b.logo_corner[1] == "r" else str(m)
+        y = str(top) if b.logo_corner[0] == "t" else f"H-h-{m}"
+        chains.append(f"[{len(order)}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa={b.logo_opacity}[lg]")
+        chains.append(f"{vout}[lg]overlay={x}:{y}:shortest=1[vl]")
+        vout = "[vl]"
     chains.append(f"[{idx[cfg.audio]}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
                   f"loudnorm=I={o.loudness}:TP=-1.5:LRA=11,aresample=48000[aout]")
 
@@ -105,10 +131,17 @@ def command(cfg: Config, plan: dict, captions: Path | None, out: Path, preview: 
     return args
 
 
-def render(cfg: Config, plan_path: Path, out: Path, preview: bool = False) -> Path:
-    plan = json.loads(plan_path.read_text())
+def render(cfg: Config, plan_path: Path, out: Path, preview: bool = False, plan: dict | None = None) -> Path:
+    """Render one clip. `plan` overrides the shots read from plan_path (used for --layout); the
+    .ass files are always the ones next to plan_path."""
+    plan = plan or json.loads(plan_path.read_text())
     ass = plan_path.with_suffix(".ass")
-    captions = ass if (cfg.captions.enabled and ass.exists()) else None
+    brand = plan_path.with_suffix(".brand.ass")
+    files = []
+    if cfg.captions.enabled and ass.exists():
+        files.append(ass)
+    if brand.exists() and "Dialogue:" in brand.read_text():
+        files.append(brand)
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(command(cfg, plan, captions, out, preview), check=True, cwd=plan_path.parent)
+    subprocess.run(command(cfg, plan, files, out, preview), check=True, cwd=plan_path.parent)
     return out

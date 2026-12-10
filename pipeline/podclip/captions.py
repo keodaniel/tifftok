@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .config import Captions
+from .config import Brand, Captions
 from .transcript import Word
 
 
@@ -79,4 +79,74 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 (f"{{\\c{hi_tag}}}{_clean(x.text, c.uppercase)}{{\\r}}" if j == k else _clean(x.text, c.uppercase))
                 for j, x in enumerate(g))
             events.append(f"Dialogue: 0,{_ts(s - cs)},{_ts(e - cs)},Default,,0,0,0,,{text}")
+    return head + "\n".join(events) + "\n"
+
+
+def wrap(text: str, max_chars: int, max_lines: int = 2) -> list[str]:
+    """Greedy word wrap to at most `max_lines` lines; what doesn't fit is cut and ends with an ellipsis."""
+    words = text.split()
+    lines: list[str] = []
+    cur = ""
+    for i, w in enumerate(words):
+        trial = f"{cur} {w}".strip()
+        if len(trial) <= max_chars or not cur:
+            cur = trial
+            continue
+        lines.append(cur)
+        cur = w
+        if len(lines) == max_lines:
+            break
+    else:
+        if cur:
+            lines.append(cur)
+        cur = ""
+    if cur or len(lines) > max_lines:  # ran out of lines with words left over
+        lines = lines[:max_lines]
+        last = lines[-1].rstrip(".,;:!?-")
+        if len(last) + 1 > max_chars:
+            last = last[: max_chars - 1].rstrip()
+        lines[-1] = last + "\u2026"
+    return lines
+
+
+def brand(clip: dict, b: Brand, width: int, height: int, duration: float) -> str:
+    """Hook title over the first `hook_seconds` and optional end text over the last `end_seconds`."""
+    hook = str(clip.get("hook") or "").strip()
+    box = bool(b.hook_box)
+    hook_style = (f"Style: Hook,DejaVu Sans,{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
+                  f"{_ass_color(b.hook_box) if box else '&H00000000'},"
+                  f"{_ass_color(b.hook_box) if box else '&H80000000'},"
+                  f"-1,0,0,0,100,100,0,0,{3 if box else 1},{18 if box else 6},0,8,60,60,{b.hook_margin_v},1")
+    end_style = hook_style.replace("Style: Hook", "Style: End")
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+{hook_style}
+{end_style}
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    # about 0.62 em per bold uppercase letter, inside 60 px side margins and the box padding
+    max_chars = max(8, int((width - 120 - (36 if box else 0)) / (b.hook_size * 0.62)))
+
+    def event(style: str, text: str, start: float, end: float) -> str:
+        t = "\\N".join(_clean(x, True) for x in wrap(text, max_chars))
+        return f"Dialogue: 1,{_ts(start)},{_ts(end)},{style},,0,0,0,,{{\\fad(200,200)}}{t}"
+
+    events = []
+    hook_end = 0.0
+    if b.hook_title and hook:
+        hook_end = min(b.hook_seconds, duration)
+        events.append(event("Hook", hook, 0.0, hook_end))
+    if b.end_text.strip():
+        start = max(duration - b.end_seconds, hook_end)
+        if duration - start >= 1.0:  # a clip too short for both: the hook wins
+            events.append(event("End", b.end_text.strip(), start, duration))
     return head + "\n".join(events) + "\n"

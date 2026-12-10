@@ -23,8 +23,8 @@ class Turn:
 class Shot:
     start: float
     end: float
-    layout: str              # "single" | "dual"
-    speakers: list[str]      # 1 for single, 2 for dual (top, bottom)
+    layout: str              # "single" | "dual" | "wide"
+    speakers: list[str]      # 1 for single, 2 for dual (top, bottom), none for wide
 
     @property
     def dur(self) -> float:
@@ -157,3 +157,30 @@ def plan(words: list[Word], cs: float, ce: float, r: Rules, default: str) -> lis
     for sh in shots:
         sh.start, sh.end = round(sh.start, 3), round(sh.end, 3)
     return shots
+
+
+LAYOUTS = ("active_speaker", "split", "wide")
+
+
+def apply_layout(shots: list[Shot], layout: str, cs: float, ce: float, speakers: list[str]) -> list[Shot]:
+    """Per-clip layout override. `shots` is the switching plan; `speakers` the configured names in order.
+
+    active_speaker: unchanged. split: one split-screen shot of the two speakers on screen longest
+    (one speaker configured: a single shot). wide: one full-frame shot with a blurred fill.
+    """
+    if layout == "wide":
+        return [Shot(cs, ce, "wide", [])]
+    if layout != "split":
+        return shots
+    if len(speakers) < 2:
+        return [Shot(cs, ce, "single", list(speakers[:1]) or (shots[0].speakers[:1] if shots else []))]
+    weight = {s: 0.0 for s in speakers}
+    first: dict[str, float] = {}
+    for sh in shots:
+        for s in sh.speakers:
+            if s in weight:
+                weight[s] += sh.dur
+                first.setdefault(s, sh.start)
+    ranked = sorted(speakers, key=lambda s: (-weight[s], speakers.index(s)))[:2]
+    ranked.sort(key=lambda s: (first.get(s, float("inf")), speakers.index(s)))  # first on screen on top
+    return [Shot(cs, ce, "dual", ranked)]

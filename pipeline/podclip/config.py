@@ -48,6 +48,23 @@ class Captions:
 
 
 @dataclass
+class Brand:
+    logo: str = ""              # PNG path (transparent); "" = no logo
+    logo_corner: str = "tr"     # tl | tr | bl | br
+    logo_width: int = 180       # px at 1080 wide (scaled with preview)
+    logo_margin: int = 48       # px from both edges; top corners also clear 120 px (Instagram's top bar)
+    logo_opacity: float = 0.9
+    hook_title: bool = True     # show the clip's hook over the first hook_seconds
+    hook_seconds: float = 2.5
+    hook_size: int = 76
+    hook_color: str = "FFFFFF"
+    hook_box: str = "CC0000"    # colour of the box behind the hook; "" = outline only
+    hook_margin_v: int = 300    # px from the top
+    end_text: str = ""          # e.g. "Follow @tanktiff for more"; shown over the last end_seconds
+    end_seconds: float = 2.0
+
+
+@dataclass
 class Output:
     width: int = 1080
     height: int = 1920
@@ -92,6 +109,7 @@ class Config:
     rules: Rules = field(default_factory=Rules)
     captions: Captions = field(default_factory=Captions)
     output: Output = field(default_factory=Output)
+    brand: Brand = field(default_factory=Brand)
     selection: Selection = field(default_factory=Selection)
     transcription: Transcription = field(default_factory=Transcription)
     base_dir: Path = Path(".")
@@ -146,10 +164,12 @@ def load(path: str | Path) -> Config:
             raise ValueError(f"speakers.{name}.source '{sp.source}' is not in sources")
         if sp.box is not None and len(sp.box) != 4:
             raise ValueError(f"speakers.{name}.box must be [x, y, w, h]")
-    sections = {"rules": Rules, "captions": Captions, "output": Output,
+    sections = {"rules": Rules, "captions": Captions, "output": Output, "brand": Brand,
                 "selection": Selection, "transcription": Transcription}
     kwargs = {k: _build(c, raw.pop(k, None), k) for k, c in sections.items()}
     cfg = Config(sources=sources, speakers=speakers, base_dir=path.parent.resolve(), **kwargs, **raw)
+    if cfg.brand.logo_corner not in ("tl", "tr", "bl", "br"):
+        raise ValueError("brand.logo_corner must be tl, tr, bl or br")
     if cfg.audio not in cfg.sources:
         raise ValueError(f"audio_source '{cfg.audio}' is not in sources")
     return cfg

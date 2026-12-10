@@ -18,22 +18,22 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 19 tests
-cd server && pip install -e . && pytest -q            # 7 tests (needs pipeline installed)
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 38 tests
+cd server && pip install -e . && pytest -q            # 9 tests (needs pipeline installed)
 cd web && npm install && npm test && npm run build    # 5 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 4 tests
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 5 tests
 podclip run session.yaml                              # see pipeline/README.md
 ```
 
 ## Current milestone: 1, prove the clips
 Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. A thin web/worker/server slice was built early (2026-12-10, user request) so Tiff can test with a short upload: task 01. Not deployed yet: the user adds Cloudflare Access, API keys and the OptiPlex `.env`. Tasks, in order:
 1. ✓ **Input check** (`podclip/probe.py`, 2026-12-10). Source is H.264 SDR (no tone mapping). ffprobe the file and stop with a clear message if it isn't: codec not `h264`, or HDR (`color_transfer` arib-std-b67/smpte2084, 10-bit). The message names the iPhone fix (Camera → Formats → Most Compatible, HDR Video off).
-2. **Wide layout.** Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
-3. **Clip selection output.** 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
-4. **Branding template.** Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.
-5. **Captions independent of shots.** A subtitle fix regenerates only the `.ass`; hand-edited shot plans are kept (today `plan` rewrites both).
+2. ✓ **Wide layout** (task 02). Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
+3. ✓ **Clip selection output** (task 02). 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
+4. ✓ **Branding template** (task 02). Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.
+5. ✓ **Captions independent of shots** (task 02: `plan --force`, `podclip captions`). A subtitle fix regenerates only the `.ass`; hand-edited shot plans are kept (today `plan` rewrites both).
 6. **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`).
-7. Render both framings (switching vs split for the whole clip) so Tiff can pick a default.
+7. ✓ Render both framings (`podclip render --layout split --layout active_speaker`) (switching vs split for the whole clip) so Tiff can pick a default.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):

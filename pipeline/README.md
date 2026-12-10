@@ -35,9 +35,11 @@ cp config.example.yaml ep12.yaml    # point it at your footage, set speaker boxe
 podclip transcribe ep12.yaml        # slowest step; runs once per episode
 podclip speakers ep12.yaml          # shows sample lines for SPEAKER_00/01 -> fill speaker_map
 podclip select ep12.yaml            # LLM proposes clips (or write work/.../clips.json yourself)
-podclip plan ep12.yaml              # shot lists + captions
+podclip plan ep12.yaml              # shot lists + captions (keeps plans you already edited; --force rewrites)
+podclip captions ep12.yaml          # rewrite only the .ass files after a transcript/caption/brand fix
 podclip render ep12.yaml --preview  # half-res, fast: check the cuts
 podclip render ep12.yaml            # final
+podclip render ep12.yaml --layout split --layout wide   # other framings -> out/<id>.split.mp4, out/<id>.wide.mp4
 podclip run ep12.yaml               # all steps, skipping any whose output already exists
 ```
 
@@ -48,6 +50,33 @@ A hand-written `clips.json` only needs this:
 ```json
 [{"start": 812.4, "end": 861.0, "title": "Why we stopped deadlifting heavy"}]
 ```
+
+Optional clip fields: `hook` (on-screen opening title; empty = none) and `layout` (below; unknown or missing = `active_speaker`).
+
+## Layouts
+
+| Layout | What you get |
+| --- | --- |
+| `active_speaker` | Follows whoever talks, with an automatic split screen for rapid exchanges (default). |
+| `split` | Split screen for the whole clip, with the two speakers who talk most (one speaker configured: single shot). |
+| `wide` | The whole frame at full width, centred over a blurred, darkened, cropped copy of itself. Uses the audio source's camera. |
+
+The clip's `layout` is applied when `plan` writes `plans/<id>.json`. A hand-edited plan may also use `"layout": "wide"` in a single shot (`"speakers": []`).
+To compare framings without touching the plan, use `podclip render --layout ...` (repeatable): it rebuilds the shots from the transcript and writes `out/<id>.<layout>.mp4`.
+
+`plan` never overwrites an existing `plans/<id>.json` (so hand-edited cuts survive); pass `--force` to regenerate it. The `.ass` files are always rewritten, and `podclip captions` rewrites only those.
+
+## Branding (`brand:`)
+
+All optional. The hook title and end text go in `plans/<id>.brand.ass`, burned in after the captions; the logo is overlaid last.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `logo` | "" | Transparent PNG. Empty = no logo. A missing file stops the render and names the path. |
+| `logo_corner` / `logo_width` / `logo_margin` / `logo_opacity` | tr / 180 / 48 / 0.9 | Corner, width and margin in px at 1080 wide (scaled in preview). Top corners sit at least 120 px down, clear of Instagram's top bar. |
+| `hook_title` / `hook_seconds` | true / 2.5 | Show the clip's `hook` over the first seconds, uppercase, at most 2 lines (longer is cut with …). |
+| `hook_size` / `hook_color` / `hook_box` / `hook_margin_v` | 76 / FFFFFF / CC0000 / 300 | Look and distance from the top. `hook_box: ""` = outline only. |
+| `end_text` / `end_seconds` | "" / 2.0 | Optional closing line, e.g. "Follow @tanktiff for more". Skipped if the clip is too short to show it after the hook. |
 
 ## Camera setups
 

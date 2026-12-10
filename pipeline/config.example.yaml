@@ -70,6 +70,21 @@ captions:
   highlight: FFD400
   margin_v: 560
 
+# brand:                    # logo + hook title + end text (all optional)
+#   logo: brand/logo.png     # transparent PNG; "" = no logo
+#   logo_corner: tr          # tl | tr | bl | br
+#   logo_width: 180          # px at 1080 wide
+#   logo_margin: 48
+#   logo_opacity: 0.9
+#   hook_title: true         # the clip's "hook" over the first hook_seconds
+#   hook_seconds: 2.5
+#   hook_size: 76
+#   hook_color: FFFFFF
+#   hook_box: CC0000         # "" = outline only
+#   hook_margin_v: 300
+#   end_text: "Follow @tanktiff for more"
+#   end_seconds: 2.0
+
 output:
   width: 1080
   height: 1920

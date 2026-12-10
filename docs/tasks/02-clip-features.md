@@ -1,6 +1,6 @@
 # 02 · Clip features: layouts, selection output, branding, caption edits
 
-Status: building (2026-12-10). Milestone 1 tasks 2, 3, 4, 5 and 7 (CLAUDE.md). Task 6 (WhisperX on real audio) waits for the OptiPlex and its Hugging Face token.
+Status: built and checked locally end to end (2026-12-10). Milestone 1 tasks 2, 3, 4, 5 and 7 (CLAUDE.md). Task 6 (WhisperX on real audio) waits for the OptiPlex and its Hugging Face token.
 
 ## Parts and file ownership
 
@@ -79,3 +79,10 @@ Hook title and end text are ASS events in a second file `plans/<id>.brand.ass` (
 | Logo path set but missing | render fails naming the path |
 | Hook longer than 2 lines | wrapped, then truncated with "…" |
 | Clip shorter than hook_seconds + end_seconds | hook shows; end text starts after the hook ends or is skipped |
+
+## Results (2026-12-10)
+
+- Tests: pipeline 38, server 9, worker 5 (+ typecheck), web 5 (+ build).
+- End to end locally (wrangler dev, fake transcript): 3 clips cycling active_speaker / split / wide, with logo, hook title and end text "Follow @tanktiff"; all 1080×1920, played in the page; cards sorted by score with category, layout and reason.
+- As built: `render --layout X` reuses the plan's shots when X is the plan's layout, else re-plans from the transcript; preview names `<id>.<layout>_preview.mp4`; split puts the first-seen speaker on top; top-corner logo clears 120 px; end text needs ≥ 1 s after the hook; a numeric-string score is accepted.
+- Not checked: real Claude output against the new prompt; real footage crops for split/wide; the look with Tiff's real logo.

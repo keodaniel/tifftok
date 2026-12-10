@@ -3,8 +3,11 @@
   podclip transcribe session.yaml   WhisperX -> work/transcript.json
   podclip speakers   session.yaml   show sample lines per diarization label (to fill speaker_map)
   podclip select     session.yaml   LLM picks clips -> work/clips.json (or write it by hand)
-  podclip plan       session.yaml   shot lists + captions -> work/plans/<id>.json/.ass (edit freely)
-  podclip render     session.yaml   -> out/<id>.mp4      (--preview: half-res, fast)
+  podclip plan       session.yaml   shot lists + captions -> work/plans/<id>.json/.ass/.brand.ass
+                                    (keeps an existing <id>.json unless --force; always rewrites the .ass files)
+  podclip captions   session.yaml   rewrite only the .ass files (captions + hook/end text)
+  podclip render     session.yaml   -> out/<id>.mp4      (--preview: half-res, fast;
+                                    --layout active_speaker|split|wide, repeatable -> out/<id>.<layout>.mp4)
   podclip check      session.yaml   is the audio source H.264 SDR, short enough, with sound? (exit 1 if not)
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 """
@@ -64,35 +67,81 @@ def _clips(cfg, only):
     clips = json.loads(p.read_text())
     for i, c in enumerate(clips, 1):
         c.setdefault("id", f"clip{i:02d}")
-    return [c for c in clips if not only or c["id"] in only]
+    out = []
+    for c in clips:
+        if only and c["id"] not in only:
+            continue
+        c.setdefault("hook", "")
+        if c.get("layout") not in shots.LAYOUTS:  # hand-written clips may leave fields out
+            c["layout"] = "active_speaker"
+        out.append(c)
+    return out
+
+
+def _named(cfg, raw):
+    named = [replace(w, speaker=cfg.speaker_of(w.speaker)) for w in raw]
+    if not any(w.speaker for w in named):
+        sys.exit("No transcript speakers match the config. Run `podclip speakers` and set speaker_map.")
+    return named
+
+
+def _shots(cfg, named, c, layout):
+    """Switching plan for the clip, then the layout override applied on top."""
+    sl = shots.plan(named, c["start"], c["end"], cfg.rules, next(iter(cfg.speakers)))
+    return shots.apply_layout(sl, layout, c["start"], c["end"], list(cfg.speakers))
+
+
+def _write_ass(cfg, raw, c, d):
+    o = cfg.output
+    (d / f"{c['id']}.ass").write_text(captions.build(raw, c["start"], c["end"], cfg.captions, o.width, o.height))
+    (d / f"{c['id']}.brand.ass").write_text(
+        captions.brand(c, cfg.brand, o.width, o.height, c["end"] - c["start"]))
 
 
 def cmd_plan(cfg, a):
     raw = _words(cfg)
-    named = [replace(w, speaker=cfg.speaker_of(w.speaker)) for w in raw]
-    if not any(w.speaker for w in named):
-        sys.exit("No transcript speakers match the config. Run `podclip speakers` and set speaker_map.")
-    default = next(iter(cfg.speakers))
+    named = _named(cfg, raw)
     d = cfg.work / "plans"
     d.mkdir(parents=True, exist_ok=True)
     for c in _clips(cfg, a.clip):
-        sl = shots.plan(named, c["start"], c["end"], cfg.rules, default)
-        plan = {**c, "shots": [s.to_dict() for s in sl]}
-        (d / f"{c['id']}.json").write_text(json.dumps(plan, indent=2))
-        (d / f"{c['id']}.ass").write_text(
-            captions.build(raw, c["start"], c["end"], cfg.captions, cfg.output.width, cfg.output.height))
-        duals = sum(s.layout == "dual" for s in sl)
-        print(f"{c['id']}: {len(sl)} shots ({duals} split-screen)")
+        p = d / f"{c['id']}.json"
+        if p.exists() and not getattr(a, "force", False):
+            note = "kept existing plan (--force to rewrite)"
+        else:
+            sl = _shots(cfg, named, c, c["layout"])
+            p.write_text(json.dumps({**c, "shots": [s.to_dict() for s in sl]}, indent=2))
+            note = f"{len(sl)} shots ({sum(s.layout == 'dual' for s in sl)} split-screen), layout {c['layout']}"
+        _write_ass(cfg, raw, c, d)
+        print(f"{c['id']}: {note}")
+
+
+def cmd_captions(cfg, a):
+    raw = _words(cfg)
+    d = cfg.work / "plans"
+    d.mkdir(parents=True, exist_ok=True)
+    for c in _clips(cfg, a.clip):
+        _write_ass(cfg, raw, c, d)
+        print(f"{c['id']}: captions rewritten")
 
 
 def cmd_render(cfg, a):
+    named = None
     for c in _clips(cfg, a.clip):
         p = cfg.work / "plans" / f"{c['id']}.json"
         if not p.exists():
             sys.exit(f"{p} not found: run `podclip plan` first")
-        out = cfg.out / f"{c['id']}{'_preview' if a.preview else ''}.mp4"
-        print(f"rendering {out}")
-        render.render(cfg, p, out, a.preview)
+        plan = json.loads(p.read_text())
+        base = plan.get("layout", c["layout"])
+        suffix = "_preview" if a.preview else ""
+        for layout in a.layout or [None]:
+            override = None
+            if layout and layout != base:  # other framing: rebuild the shots from the transcript
+                named = named or _named(cfg, _words(cfg))
+                override = {**plan, "layout": layout,
+                            "shots": [s.to_dict() for s in _shots(cfg, named, plan, layout)]}
+            out = cfg.out / (f"{c['id']}.{layout}{suffix}.mp4" if layout else f"{c['id']}{suffix}.mp4")
+            print(f"rendering {out}")
+            render.render(cfg, p, out, a.preview, override)
 
 
 def cmd_run(cfg, a):
@@ -119,11 +168,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="podclip", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "transcribe", "speakers", "select", "plan", "render", "run"):
+    for name in ("check", "transcribe", "speakers", "select", "plan", "captions", "render", "run"):
         p = sub.add_parser(name)
         p.add_argument("config")
         p.add_argument("--clip", action="append", help="only this clip id (repeatable)")
         p.add_argument("--preview", action="store_true", help="half resolution, fast encode")
+        if name in ("plan", "run"):
+            p.add_argument("--force", action="store_true", help="rewrite existing plans/<id>.json")
+        if name in ("render", "run"):
+            p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
+                           help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
     a = ap.parse_args(argv)
     cfg = config.load(a.config)
     cfg.work.mkdir(parents=True, exist_ok=True)
