@@ -87,13 +87,17 @@ export async function checkAccess(req: Request, env: AccessEnv): Promise<Respons
     });
   if (domain && aud) {
     const token = req.headers.get("Cf-Access-Jwt-Assertion") ?? cookie(req, "CF_Authorization");
-    if (!token) return deny("Forbidden");
+    if (!token) {
+      return deny("Forbidden: no Access login on this request (is the Access application on this exact hostname?)");
+    }
+    let why = "check ACCESS_AUD and ACCESS_TEAM_DOMAIN";
     try {
       if (await verifyJwt(token, domain.replace(/\/$/, ""), aud)) return null;
-    } catch {
-      /* fall through */
+    } catch (e) {
+      why = `${e instanceof Error ? e.message : e}; check ACCESS_TEAM_DOMAIN`;
     }
-    return deny("Forbidden");
+    console.warn(`Access token rejected: ${why}`);
+    return deny(`Forbidden: Access login rejected (${why})`);
   }
   const host = new URL(req.url).hostname;
   if (host === "localhost" || host === "127.0.0.1") return null;

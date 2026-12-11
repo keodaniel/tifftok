@@ -180,6 +180,8 @@ Milestone 1 is done when she accepts the style on five clips from one real episo
 | --- | --- |
 | `Access is not configured` | Part B step 6 not deployed yet |
 | Login page loops, or the app says 403 after login | `ACCESS_AUD` / `ACCESS_TEAM_DOMAIN` don't match the Access application; copy them again and deploy |
+| `Forbidden: no Access login on this request` | Access isn't in front of the URL you opened: the Access application's domain must be exactly the hostname in the address bar (workers.dev vs custom domain, `www.` or not) |
+| `Forbidden: Access login rejected (...)` | `ACCESS_AUD` / `ACCESS_TEAM_DOMAIN` wrong: AUD from *this* application, domain as `https://<team>.cloudflareaccess.com` with no path; deploy again |
 | Episode stuck on **Waiting** | OptiPlex not running or can't reach the site: `docker compose ps`, `docker compose logs --tail 50` |
 | Log: `poll failed: HTTP 401` | `WORKER_TOKEN` in `.env` ≠ the Worker secret; set both again |
 | Log: `poll failed: HTTP 403` / HTML in the error | Service token wrong, or Policy 2 (Service Auth) missing |
