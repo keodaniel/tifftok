@@ -78,7 +78,9 @@ async function verifyJwt(token: string, domain: string, aud: string): Promise<bo
 
 /** Returns null when allowed, else an error Response. */
 export async function checkAccess(req: Request, env: AccessEnv): Promise<Response | null> {
-  const domain = env.ACCESS_TEAM_DOMAIN;
+  // Accept "team.cloudflareaccess.com" as well as "https://team.cloudflareaccess.com/".
+  const raw = env.ACCESS_TEAM_DOMAIN?.trim().replace(/\/+$/, "");
+  const domain = raw && !/^https?:\/\//.test(raw) ? `https://${raw}` : raw;
   const aud = env.ACCESS_AUD;
   const deny = (error: string) =>
     new Response(JSON.stringify({ error }), {
