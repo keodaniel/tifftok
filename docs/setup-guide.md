@@ -95,7 +95,7 @@ Keep a scratch note of the values marked 📝; later steps need them.
    | `ANTHROPIC_API_KEY` | your Anthropic key |
    | `FAKE_PIPELINE` | **`1` for now** (dry run in Part F test 1) |
    Leave the rest as they are.
-3. On Hugging Face, logged in as the token's owner, open both pages and accept the terms: <https://huggingface.co/pyannote/speaker-diarization-3.1> and <https://huggingface.co/pyannote/segmentation-3.0>. Without this, transcription fails with a 401/403.
+3. On Hugging Face, logged in as the token's owner, open these pages and accept the terms on each: <https://huggingface.co/pyannote/speaker-diarization-community-1> (the model current WhisperX uses), <https://huggingface.co/pyannote/speaker-diarization-3.1> and <https://huggingface.co/pyannote/segmentation-3.0> (older WhisperX). Without this, transcription fails with a 401/403.
 4. Optional branding: put Tiff's logo (transparent PNG, ideally ~600 px wide) at `server/brand/logo.png`, then in `.env` set `BRAND_LOGO=/brand/logo.png` and `BRAND_END_TEXT=Follow @tanktiff` (or empty). Leave `BRAND_LOGO` empty if there's no file: a path to a missing file makes every render fail.
 5. Start it:
    ```bash
@@ -185,7 +185,7 @@ Milestone 1 is done when she accepts the style on five clips from one real episo
 | Episode stuck on **Waiting** | OptiPlex not running or can't reach the site: `docker compose ps`, `docker compose logs --tail 50` |
 | Log: `poll failed: HTTP 401` | `WORKER_TOKEN` in `.env` ≠ the Worker secret; set both again |
 | Log: `poll failed: HTTP 403` / HTML in the error | Service token wrong, or Policy 2 (Service Auth) missing |
-| Failed at Transcribing with 401/403 | Hugging Face terms not accepted (Part C step 3) or a bad `HF_TOKEN` |
+| Failed at Transcribing with 401/403, or `GatedRepoError` | Hugging Face terms not accepted for the model the log names (Part C step 3), or a bad `HF_TOKEN` |
 | Failed at Picking clips | `ANTHROPIC_API_KEY` missing or out of credit; "No clips found" means the video was too short or had no usable moment |
 | Failed at Rendering clips naming `/brand/logo.png` | `BRAND_LOGO` set but the file isn't in `server/brand/` |
 | Wrong person on screen | **Swap speakers** on the episode page |

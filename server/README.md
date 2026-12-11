@@ -9,7 +9,7 @@ Polls the Tank Clips Worker for uploaded episodes, runs the podclip pipeline (ch
    - `API_URL` and `WORKER_TOKEN` (the same value as the Worker's `WORKER_TOKEN` secret);
    - `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` if the site is behind Cloudflare Access (a service token the policy allows);
    - `HF_TOKEN` (Hugging Face) and `ANTHROPIC_API_KEY`.
-3. On Hugging Face, while logged in as the token's owner, accept the terms of `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`. Without this, transcription fails with a 401/403.
+3. On Hugging Face, while logged in as the token's owner, accept the terms of `pyannote/speaker-diarization-community-1` (current WhisperX), `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0` (older WhisperX). Without this, transcription fails with a 401/403.
 4. `docker compose up -d --build` (the first build is long: it installs PyTorch and WhisperX; the first job also downloads the models).
 5. `docker compose logs -f` to watch jobs. Each stage is logged as `[episode-id] stage: ...`.
 

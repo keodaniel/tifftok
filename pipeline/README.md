@@ -25,7 +25,7 @@ pip install -e '.[transcribe]'      # + WhisperX
 
 Diarization uses pyannote. To set it up:
 1. Create a Hugging Face token.
-2. Accept the terms for `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`.
+2. Accept the terms for `pyannote/speaker-diarization-community-1` (current WhisperX), `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0` (older WhisperX).
 3. `export HF_TOKEN=...`
 
 ## Use

@@ -101,7 +101,7 @@ def transcribe(cfg) -> list[Word]:
     token = os.environ.get(t.hf_token_env)
     if not token:
         raise SystemExit(f"Set ${t.hf_token_env} to a Hugging Face token with access to "
-                         "pyannote/speaker-diarization-3.1")
+                         "its pyannote diarization model (accept the terms on Hugging Face)")
     # The diarization class has moved between WhisperX releases.
     Pipeline = getattr(getattr(whisperx, "diarize", whisperx), "DiarizationPipeline", None) \
         or getattr(whisperx, "DiarizationPipeline")
