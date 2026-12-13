@@ -96,6 +96,8 @@ class Transcription:
     min_speakers: int | None = None
     max_speakers: int | None = None
     hf_token_env: str = "HF_TOKEN"       # pyannote diarization needs a Hugging Face token
+    # Seeds Whisper so it writes hesitations instead of cleaning them up ("" turns it off).
+    initial_prompt: str = "Um, uh, so, like, you know, I mean, um, yeah."
 
 
 @dataclass
