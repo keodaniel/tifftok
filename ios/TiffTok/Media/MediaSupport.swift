@@ -1,0 +1,117 @@
+import AVFoundation
+import CoreGraphics
+import Foundation
+import Photos
+
+/// Friendly failures of the on-phone media work. Every case reads fine on the Home card.
+enum MediaError: LocalizedError {
+    case photosAccess
+    case assetMissing
+    case noAudio
+    case noVideo
+    case fileGone
+    case readFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .photosAccess:
+            return "TiffTok needs access to your videos. Allow it in Settings > TiffTok > Photos, then try again."
+        case .assetMissing:
+            return "TiffTok couldn't open that video. If it lives in iCloud, make sure you're online and try again."
+        case .noAudio:
+            return "This video has no sound, so there is nothing to upload."
+        case .noVideo:
+            return "This file doesn't look like a video."
+        case .fileGone:
+            return "The prepared audio is gone. Pick the video again."
+        case .readFailed:
+            return "TiffTok couldn't read this video. Try again, or pick it again."
+        }
+    }
+}
+
+/// What the phone needs to know about the video track. Sizes are the display size (after the
+/// track's preferred transform); `transform` maps natural buffer coordinates to display coordinates.
+struct VideoInfo: Sendable {
+    var duration: Double
+    var naturalWidth: Double
+    var naturalHeight: Double
+    var displayWidth: Double
+    var displayHeight: Double
+    var fps: Double
+    var transform: CGAffineTransform
+
+    /// A display-space rectangle expressed in the natural (unrotated) buffer space.
+    func naturalRect(fromDisplay r: CGRect) -> CGRect {
+        r.applying(transform.inverted())
+    }
+}
+
+/// Lets a callback-style API resume a continuation exactly once.
+final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func fire() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if fired { return false }
+        fired = true
+        return true
+    }
+}
+
+enum VideoLoader {
+    static func ensureAccess() async throws {
+        var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined {
+            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        guard status == .authorized || status == .limited else { throw MediaError.photosAccess }
+    }
+
+    private static func phAsset(_ localId: String) -> PHAsset? {
+        PHAsset.fetchAssets(withLocalIdentifiers: [localId], options: nil).firstObject
+    }
+
+    static func creationDate(localId: String) -> Date? {
+        phAsset(localId)?.creationDate
+    }
+
+    /// The video as an AVAsset. Downloads it from iCloud when needed.
+    static func requestAsset(localId: String) async throws -> AVAsset {
+        guard let asset = phAsset(localId) else { throw MediaError.assetMissing }
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        let once = OnceFlag()
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<AVAsset, Error>) in
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+                guard once.fire() else { return }
+                if let avAsset {
+                    cont.resume(returning: avAsset)
+                } else {
+                    cont.resume(throwing: MediaError.assetMissing)
+                }
+            }
+        }
+    }
+
+    static func info(_ asset: AVAsset) async throws -> VideoInfo {
+        let duration = try await asset.load(.duration).seconds
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        guard let track = tracks.first else { throw MediaError.noVideo }
+        let (size, transform, rate) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        guard duration.isFinite, duration > 0, size.width > 0, size.height > 0 else { throw MediaError.noVideo }
+        let display = CGRect(origin: .zero, size: size).applying(transform)
+        let w = abs(display.width).rounded()
+        let h = abs(display.height).rounded()
+        return VideoInfo(
+            duration: duration,
+            naturalWidth: Double(size.width), naturalHeight: Double(size.height),
+            displayWidth: w > 0 ? Double(w) : Double(size.width),
+            displayHeight: h > 0 ? Double(h) : Double(size.height),
+            fps: rate > 0 ? Double(rate) : 30,
+            transform: transform)
+    }
+}

@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Cloudflare Access login in a web view. Tiff types her email code once; we keep the cookie.
+/// Cloudflare Access login in a web view. The user types their email code once; we keep the cookie.
 struct SignInView: View {
     @EnvironmentObject var auth: AuthStore
 

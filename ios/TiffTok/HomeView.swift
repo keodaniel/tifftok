@@ -31,16 +31,13 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                PhotosPicker(selection: $picked, matching: .videos) {
+                PhotosPicker(selection: $picked, matching: .videos, photoLibrary: .shared()) {
                     Label("New episode", systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(PrimaryButtonStyle())
+                .disabled(uploads.state.isBusy)
 
-                if case .preparing(let text) = uploads.state {
-                    HStack(spacing: 10) { ProgressView(); Text(text).foregroundStyle(Theme.secondaryText) }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .card()
-                }
+                UploadCard(uploads: uploads)
 
                 if let message = model.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
@@ -59,7 +56,14 @@ struct HomeView: View {
             .padding(16)
         }
         .refreshable { await model.load(auth: auth) }
-        .task { await model.load(auth: auth) }
+        .task {
+            uploads.attach(auth)
+            await auth.loadHosts()
+            await model.load(auth: auth)
+        }
+        .onChange(of: uploads.state) { _, new in
+            if case .done = new { Task { await model.load(auth: auth) } }
+        }
         .navigationTitle("Episodes")
         .navigationDestination(for: EpisodeSummary.self) { EpisodeView(summary: $0) }
         .toolbar {
@@ -72,8 +76,69 @@ struct HomeView: View {
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
-            Task { await uploads.start(item) }
+            if let id = item.itemIdentifier {
+                uploads.start(assetId: id)
+            } else {
+                uploads.fail("TiffTok couldn't open that video. Allow access to your videos in Settings, then try again.")
+            }
         }
+    }
+}
+
+/// Progress of the episode being prepared and uploaded, with Try again when something fails.
+struct UploadCard: View {
+    @ObservedObject var uploads: UploadCoordinator
+
+    var body: some View {
+        switch uploads.state {
+        case .idle:
+            EmptyView()
+        case .preparingAudio(let p):
+            progress("Preparing audio", p)
+        case .findingHosts(let p):
+            progress("Finding the hosts", p)
+        case .measuring(let p):
+            progress("Listening for who talks when", p)
+        case .uploading(let p):
+            progress("Uploading \(Int((p * 100).rounded()))%", p)
+        case .done:
+            HStack(spacing: 12) {
+                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Uploaded").font(.headline)
+                    Text("TiffTok is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                }
+                Spacer(minLength: 0)
+                Button("OK") { uploads.dismiss() }.font(.subheadline.weight(.semibold))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text(message).font(.subheadline)
+                }
+                HStack(spacing: 16) {
+                    Button("Try again") { uploads.retry() }.font(.subheadline.weight(.semibold))
+                    Button("Dismiss") { uploads.dismiss() }.font(.subheadline).foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        }
+    }
+
+    private func progress(_ title: String, _ value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text(title).font(.subheadline.weight(.semibold))
+            }
+            ProgressView(value: min(1, max(0, value))).tint(Theme.highlight)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 }
 

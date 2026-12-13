@@ -6,6 +6,8 @@ final class EpisodeModel: ObservableObject {
     @Published var detail: EpisodeDetail?
     @Published var bundle: EditBundle?
     @Published var errorMessage: String?
+    /// The server answered 404: the OptiPlex has not finished this audio episode yet.
+    @Published var bundleNotReady = false
 
     func load(id: String, auth: AuthStore) async {
         let api = auth.makeClient()
@@ -19,7 +21,19 @@ final class EpisodeModel: ObservableObject {
             errorMessage = error.localizedDescription
         }
         // The bundle only exists for audio episodes once the OptiPlex has finished (404 before).
-        bundle = try? await api.bundle(id)
+        do {
+            bundle = try await api.bundle(id)
+            bundleNotReady = false
+        } catch let error as APIError {
+            if case .server(let status, _) = error, status == 404 {
+                bundle = nil
+                bundleNotReady = true
+            } else {
+                auth.handle(error)
+            }
+        } catch {
+            // Offline or cancelled: keep what is on screen.
+        }
     }
 }
 
@@ -30,29 +44,91 @@ struct EpisodeView: View {
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model = EpisodeModel()
     @State private var tab: Tab = .clips
+    @State private var showSetup = false
+
+    private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
+    private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
+    private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
+
+    private var assetId: String? { LocalStore.shared.assetId(forEpisode: summary.id) }
+
+    /// Audio episodes with clips and the original video on this phone get the full-height paging feed.
+    private var feedMode: Bool {
+        guard tab == .clips, isAudio, model.bundle != nil, assetId != nil else { return false }
+        let clips = model.detail?.clips ?? model.bundle?.clips ?? []
+        return !clips.isEmpty
+    }
+
+    private var tabPicker: some View {
+        Picker("View", selection: $tab) {
+            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+    }
+
+    @ViewBuilder private var speakerCheck: some View {
+        if needsSpeakerCheck {
+            Button { showSetup = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.2.crop.square.stack").font(.title3).foregroundStyle(Theme.highlight)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Check speakers").font(.headline)
+                        Text("Make sure \(auth.hosts.left) and \(auth.hosts.right) are on the right sides.")
+                            .font(.caption).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.secondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+            }
+            .buttonStyle(.plain)
+        }
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                Picker("View", selection: $tab) {
-                    ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        Group {
+            if feedMode, let bundle = model.bundle, let assetId {
+                VStack(alignment: .leading, spacing: 12) {
+                    header
+                    tabPicker
+                    if let message = model.errorMessage {
+                        Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                    }
+                    speakerCheck
+                    ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
+                                 serverClips: model.detail?.clips ?? [])
+                        .id(summary.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .pickerStyle(.segmented)
-
-                if let message = model.errorMessage {
-                    Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                .padding(16)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header
+                        tabPicker
+                        if let message = model.errorMessage {
+                            Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                        }
+                        speakerCheck
+                        switch tab {
+                        case .clips: clipsGrid
+                        case .full: FullEpisodeSection(meta: model.bundle?.meta)
+                        }
+                    }
+                    .padding(16)
                 }
-                switch tab {
-                case .clips: clipsGrid
-                case .full: FullEpisodeSection(meta: model.bundle?.meta)
-                }
+                .refreshable { await model.load(id: summary.id, auth: auth) }
             }
-            .padding(16)
         }
-        .refreshable { await model.load(id: summary.id, auth: auth) }
         .task { await model.load(id: summary.id, auth: auth) }
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showSetup) {
+            SetupSheet(episodeId: summary.id) {
+                Task { await model.load(id: summary.id, auth: auth) }
+            }
+            .environmentObject(auth)
+        }
     }
 
     private var header: some View {
@@ -69,15 +145,22 @@ struct EpisodeView: View {
     }
 
     @ViewBuilder private var clipsGrid: some View {
-        let clips = model.detail?.clips ?? []
-        if clips.isEmpty {
-            EmptyState(icon: "scissors", title: "No clips yet",
-                       message: "Clips show up here as soon as the episode finishes processing.")
+        let clips = (isAudio ? model.bundle?.clips : nil) ?? model.detail?.clips ?? []
+        if isAudio && model.bundle != nil && !clips.isEmpty && assetId == nil {
+            EmptyState(icon: "iphone.slash", title: "The original video isn't on this phone",
+                       message: "Clips are previewed and exported from the video you picked when you uploaded this episode. Open this episode on the phone that has it.")
+        } else if clips.isEmpty {
+            if isAudio && model.bundleNotReady {
+                EmptyState(icon: "waveform", title: "Your clips are on the way",
+                           message: "TiffTok is listening to the episode. Pull down to refresh in a few minutes.")
+            } else {
+                EmptyState(icon: "scissors", title: "No clips yet",
+                           message: "Clips show up here as soon as the episode finishes processing.")
+            }
         } else {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(clips) { ClipCard(clip: $0) }
             }
-            // M3: tap a clip to open the live-preview editor (trim by words, layout, captions)
         }
     }
 }
