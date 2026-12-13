@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EditCut } from './api';
 import {
   changedCount, chapterErrors, clock, cutLabel, descriptionText, groupCuts, initialRestored, parseClock,
-  seekTarget, sortRows, stageLabel, stageStep, summaryLine, toEdited, hashtags,
+  seekTarget, sortRows, transcriptWithCuts, paragraphs, savedText, cutTotals, speakerLabel, stageLabel, stageStep, summaryLine, toEdited, hashtags,
 } from './fullEpisode';
 
 const cut = (id: string, start: number, end: number, kind: 'pause' | 'filler' = 'pause', restored = false, text = ''): EditCut => ({
@@ -107,5 +107,65 @@ describe('stages', () => {
     expect(stageLabel('queued', null)).toMatch(/Waiting/);
     expect(stageStep('rendering')).toEqual({ step: 4, total: 6 });
     expect(stageStep(null).step).toBe(0);
+  });
+});
+
+describe('transcriptWithCuts', () => {
+  const W = (s: number, e: number, t: string, sp: string | null = 'A') => [s, e, t, sp] as [number, number, string, string | null];
+  const words = [W(0, 0.4, 'so'), W(0.5, 0.8, 'um'), W(0.9, 1.3, 'yes'), W(3.4, 3.8, 'ok')];
+  const cuts = [cut('f1', 0.45, 0.85, 'filler', false, 'um'), cut('p1', 1.3, 3.3, 'pause')];
+
+  it('marks words inside a filler cut and leaves the rest', () => {
+    const t = transcriptWithCuts(words, cuts, new Set());
+    const w = t.filter((x) => x.type === 'word');
+    expect(w.map((x) => x.type === 'word' && x.cut)).toEqual([false, true, false, false]);
+    expect(w[1]).toMatchObject({ cutId: 'f1' });
+    expect(w[0]).not.toHaveProperty('cutId');
+  });
+  it('uses the midpoint', () => {
+    const t = transcriptWithCuts([W(0.8, 1.2, 'x')], [cut('f', 0.5, 0.9, 'filler')], new Set());
+    expect(t[0]).toMatchObject({ cut: false });
+  });
+  it('restored clears cut', () => {
+    const t = transcriptWithCuts(words, cuts, new Set(['f1', 'p1']));
+    expect(t.every((x) => !x.cut)).toBe(true);
+    expect(t.find((x) => x.type === 'word' && x.i === 1)).toMatchObject({ cutId: 'f1', cut: false });
+  });
+  it('places a pause at its start between words', () => {
+    const t = transcriptWithCuts(words, cuts, new Set());
+    expect(t.map((x) => x.type === 'word' ? x.text : 'PAUSE')).toEqual(['so', 'um', 'yes', 'PAUSE', 'ok']);
+    expect(t[3]).toMatchObject({ type: 'pause', cutId: 'p1', cut: true });
+    expect((t[3] as { seconds: number }).seconds).toBeCloseTo(2);
+  });
+  it('keeps trailing pauses and handles empty inputs', () => {
+    const t = transcriptWithCuts([W(0, 1, 'a')], [cut('p', 5, 6)], new Set());
+    expect(t.map((x) => x.type)).toEqual(['word', 'pause']);
+    expect(transcriptWithCuts([], [], new Set())).toEqual([]);
+    expect(transcriptWithCuts(words, [], new Set()).every((x) => !x.cut)).toBe(true);
+    expect(paragraphs([])).toEqual([]);
+  });
+  it('breaks paragraphs on speaker change and long gaps', () => {
+    const ws = [W(0, 1, 'a', 'A'), W(1.2, 2, 'b', 'A'), W(2.1, 3, 'c', 'B'), W(5, 6, 'd', 'B'), W(6.1, 7, 'e', null)];
+    const ps = paragraphs(transcriptWithCuts(ws, [], new Set()));
+    expect(ps.map((p) => [p.speaker, p.tokens.length])).toEqual([['A', 2], ['B', 1], ['B', 2]]);
+  });
+  it('keeps a pause inside the paragraph it follows', () => {
+    const ps = paragraphs(transcriptWithCuts([W(0, 1, 'a'), W(1.5, 2, 'b')], [cut('p', 1, 1.5)], new Set()));
+    expect(ps).toHaveLength(1);
+    expect(ps[0].tokens.map((x) => x.type)).toEqual(['word', 'pause', 'word']);
+  });
+});
+
+describe('transcript helpers', () => {
+  it('formats saved time and speakers', () => {
+    expect(savedText(372)).toBe('6 min 12 s');
+    expect(savedText(45.4)).toBe('45 s');
+    expect(speakerLabel('SPEAKER_00')).toBe('Speaker 1');
+    expect(speakerLabel('Tiff')).toBe('Tiff');
+    expect(speakerLabel(null)).toBe('');
+  });
+  it('totals live cuts', () => {
+    const cs = [cut('a', 0, 2), cut('b', 5, 5.5, 'filler'), cut('c', 9, 10)];
+    expect(cutTotals(cs, new Set(['c']))).toEqual({ fillers: 1, pauses: 1, saved: 2.5 });
   });
 });
