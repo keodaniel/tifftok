@@ -6,7 +6,8 @@ Last updated: 2026-12-13.
 
 ## Now
 - **Milestone 1, prove the clips:** only task 6 (WhisperX on real audio) is left, and it needs the OptiPlex.
-- **Next to build:** task 06 (speaker setup), then task 07 (full episode).
+- **Task 06 (speaker setup) built** (2026-12-13), not yet tried on real footage: face detection, voice matching and the setup screen need one real episode on the OptiPlex.
+- **Next to build:** task 07 (full episode).
 - **Not deployed yet:** the user adds Cloudflare Access, API keys and the OptiPlex `.env` (`worker/README.md`, `server/README.md`).
 
 ## Milestones (spec, Roadmap)
@@ -16,7 +17,7 @@ Last updated: 2026-12-13.
 | 1 | Prove the clips | In progress | Tiff compares five clips from one real episode with her CapCut versions and accepts the style |
 | 2 | Upload test | Not started | Real 20 GB file passes the spec checklist; upload path chosen |
 | 3 | End-to-end processing | Slice built (task 01), not deployed | One real episode runs through untouched |
-| 3b | Full episode | Specced (tasks 06, 07) | Tiff publishes one full episode with ≤ 10 minutes of fixes |
+| 3b | Full episode | Task 06 built, 07 specced | Tiff publishes one full episode with ≤ 10 minutes of fixes |
 | 4 | Review and export | Mostly built (tasks 03, 05) | Spec targets met on two episodes in a row |
 | 5 | After the MVP | — | — |
 
@@ -38,7 +39,7 @@ Last updated: 2026-12-13.
 | [03](tasks/03-clip-editor.md) | Clip editor | Built (2026-12-10) |
 | [04](tasks/04-app-polish.md) | Home Screen app | Built (2026-12-10) |
 | [05](tasks/05-notifications.md) | Push notifications and email | Built; real push untested (2026-12-10) |
-| [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Spec (2026-12-13) |
+| [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built (2026-12-13); real-footage check and D1 migration 0005 pending |
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 and milestone task 6 |
 
 ## Small items (no task spec)

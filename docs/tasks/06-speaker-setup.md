@@ -1,6 +1,6 @@
 # 06 · Speaker setup before rendering
 
-Status: building (2026-12-13). Spec: `docs/spec.md` FR-24, Processing pipeline steps 2, 5 and 7.
+Status: built (2026-12-13); not yet run on real footage. Spec: `docs/spec.md` FR-24, Processing pipeline steps 2, 5 and 7.
 
 ## Goal
 
@@ -106,3 +106,13 @@ Decided so the three parts can be built in parallel. Where this and the sections
 
 ## Open
 - Hosts change seats mid-episode (spec risk): out of scope here; `seen` < 0.7 for a host flags it.
+
+## Notes from building (2026-12-13)
+
+- Host boxes are 9:16 (about 4.5 face heights tall, 0.5–0.8 of the frame height, face a third from the top), tighter than the old 0.4w × 0.8h default. Change `faces.host_boxes` if the framing looks too close.
+- `setup.json` also carries `found` (both hosts seen in ≥ 50% of samples) and `preview_at` (a time where both faces were seen; `podclip preview` uses it).
+- `podclip setup` exits 2 when the hosts are not found; the server then sets `needs_tiff`.
+- `voice_confidence` = difference of the two voices' (right − left)/(right + left) mouth scores, / 0.8, capped at 1. The 0.8 and the server's `VOICE_MIN` 0.6 are guesses: tune on the first real episode.
+- New worker stages `setup` and `voices`. `wait_setup` queues the episode instead when the setup was confirmed meanwhile. Swap from the setup screen works during processing (flag only).
+- A `setup_preview` job that fails is only logged (there is no fail route for it); the old stills stay.
+- Not checked yet: YuNet on a real photo (`PODCLIP_FACE_PHOTO=... pytest`), the real setup/voices path on the OptiPlex, the setup screen on an iPhone, the Docker build.

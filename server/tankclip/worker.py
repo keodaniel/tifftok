@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 
 import yaml
-from podclip import transcript
+from podclip import faces, transcript
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
 
 CHUNK = 1 << 20
@@ -170,6 +170,24 @@ class Api:
         part.rename(dest)
         return n
 
+    def put_setup_file(self, eid, name, path: Path):
+        ctype = "audio/mp4" if name.endswith(".m4a") else "image/jpeg"
+        with open(path, "rb") as f:
+            with self.request("PUT", f"/api/worker/episodes/{eid}/setup/files/{name}", f,
+                              {"Content-Type": ctype, "Content-Length": str(path.stat().st_size)}) as r:
+                r.read()
+
+    def put_setup(self, eid, setup, status, source):
+        self.json("PUT", f"/api/worker/episodes/{eid}/setup", {"setup": setup, "status": status, "source": source})
+
+    def get_setup(self, eid):
+        """{status, source, setup, swap_speakers}"""
+        return self.json("GET", f"/api/worker/episodes/{eid}/setup")
+
+    def wait_setup(self, eid):
+        """Release the job until setup is confirmed. {ok, status}; status 'queued' if it was confirmed meanwhile."""
+        return self.json("POST", f"/api/worker/episodes/{eid}/wait_setup")
+
     def upload_clip(self, eid, key, path: Path):
         with open(path, "rb") as f:
             with self.request("PUT", f"/api/worker/episodes/{eid}/clips/{key}", f,
@@ -178,16 +196,166 @@ class Api:
                 r.read()
 
 
+# --- speaker setup helpers --------------------------------------------------
+
+NOT_FOUND_EXIT = 2  # podclip setup: both hosts not found
+SETUP_FILE_KEYS = ("previews", "samples")
+
+
+def decide_setup_status(setup: dict, last_setup: dict | None) -> tuple[str, str]:
+    """(status, source) for a freshly found setup: hosts not found -> Tiff; same as the last confirmed
+    episode -> confirmed by itself; else proposed."""
+    if not setup.get("found", True):
+        return "needs_tiff", "auto"
+    if last_setup and faces.same_setup(setup, last_setup):
+        return "confirmed", "previous"
+    return "proposed", "auto"
+
+
+def voices_status(confidence, current: str, voice_min: float) -> str:
+    """Status after voices are matched: low (or missing) confidence asks Tiff, else keep what the API has."""
+    if confidence is None or confidence < voice_min:
+        return "needs_tiff"
+    return current if current in ("proposed", "needs_tiff", "confirmed") else "proposed"
+
+
+def swap_voices(voices: dict | None) -> dict:
+    """Exchange left and right in a label -> side mapping."""
+    flip = {"left": "right", "right": "left"}
+    return {k: flip.get(v, v) for k, v in (voices or {}).items()}
+
+
+def confirmed_setup(reply: dict) -> dict:
+    """work/setup.json content from a GET setup reply: status confirmed, voices swapped when asked."""
+    setup = json.loads(json.dumps(reply["setup"]))
+    setup["status"] = "confirmed"
+    if reply.get("source"):
+        setup["source"] = reply["source"]
+    if reply.get("swap_speakers"):
+        setup["voices"] = swap_voices(setup.get("voices"))
+    return setup
+
+
+def setup_files(setup: dict) -> dict[str, str]:
+    """API file name (lower-case basename) -> path relative to work/, for previews and voice samples."""
+    out = {}
+    for key in SETUP_FILE_KEYS:
+        for rel in (setup.get(key) or {}).values():
+            out[Path(rel).name.lower()] = rel
+    return out
+
+
+def fake_setup(frame_w: int, frame_h: int, env) -> dict:
+    left = parse_box(env.get("BOX_LEFT", "0.05,0.1,0.4,0.8"), frame_w, frame_h)
+    right = parse_box(env.get("BOX_RIGHT", "0.55,0.1,0.4,0.8"), frame_w, frame_h)
+    return {"frame": [frame_w, frame_h],
+            "hosts": {"left": {"box": left, "face": None, "seen": 1.0},
+                      "right": {"box": right, "face": None, "seen": 1.0}},
+            "voices": {}, "voice_confidence": None, "status": "proposed", "source": "auto",
+            "found": True, "previews": {}}
+
+
+def read_setup(work: Path) -> dict | None:
+    p = work / "setup.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def write_setup(work: Path, setup: dict):
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "setup.json").write_text(json.dumps(setup, indent=2))
+
+
+def upload_setup_files(api: Api, eid: str, work: Path, setup: dict):
+    for name, rel in setup_files(setup).items():
+        f = work / rel
+        if f.exists():
+            api.put_setup_file(eid, name, f)
+
+
 # --- job --------------------------------------------------------------------
 
-def podclip_run(stage: str, session: Path, *extra: str):
+class _NotFound(Exception):
+    """podclip setup exited 2: both hosts were not found (setup.json is still written)."""
+
+
+def podclip_run(stage: str, session: Path, *extra: str, allow_exit: tuple = ()):
     p = subprocess.run([sys.executable, "-m", "podclip", stage, str(session), *extra],
                        stderr=subprocess.PIPE, text=True)
     if p.stderr:
         sys.stderr.write(p.stderr)
+    if p.returncode in allow_exit:
+        raise _NotFound()
     if p.returncode:
         tail = "\n".join(p.stderr.strip().splitlines()[-15:])
         raise JobError(f"podclip {stage} failed (exit {p.returncode}):\n{tail}")
+
+
+def ensure_source(api: Api, eid: str, src: Path, size: int):
+    if not (src.exists() and src.stat().st_size == size):
+        got = api.download(eid, src)
+        if got != size:
+            src.unlink(missing_ok=True)
+            raise JobError(f"Downloaded {got} bytes but expected {size}")
+
+
+def phase_setup(api: Api, ep: dict, env, session: Path, work: Path, info: dict, fake: bool):
+    """Find the hosts, upload previews, decide the status. Skips what is already done."""
+    eid = ep["id"]
+    api.stage(eid, "setup")
+    setup = read_setup(work)
+    if setup is None:
+        if fake:
+            fw, fh = frame_size(info)
+            write_setup(work, fake_setup(fw, fh, env))
+            podclip_run("preview", session)
+        else:
+            try:
+                podclip_run("setup", session, allow_exit=(NOT_FOUND_EXIT,))
+            except _NotFound:
+                pass
+        setup = read_setup(work)
+        if setup is None:
+            raise JobError("podclip setup wrote no setup.json")
+    if (ep.get("setup_status") or "none") == "none":
+        status, source = decide_setup_status(setup, ep.get("last_setup"))
+        upload_setup_files(api, eid, work, setup)
+        setup["status"], setup["source"] = status, source
+        api.put_setup(eid, setup, status, source)
+        print(f"[{eid}] setup {status} ({source})", flush=True)
+
+
+def phase_voices(api: Api, ep: dict, env, session: Path, work: Path, fake: bool):
+    """After transcription: match voices to hosts, upload samples, ask Tiff when unsure."""
+    eid = ep["id"]
+    setup = read_setup(work) or {}
+    if not setup.get("voices"):
+        api.stage(eid, "voices")
+        if fake:
+            setup["voices"] = {"SPEAKER_00": "left", "SPEAKER_01": "right"}
+            setup["voice_confidence"] = float(env.get("FAKE_VOICE_CONFIDENCE", 0.9))
+            write_setup(work, setup)
+        else:
+            podclip_run("voices", session)
+            setup = read_setup(work) or setup
+    cur = api.get_setup(eid)
+    if (cur.get("setup") or {}).get("voices"):
+        return  # already uploaded (resume)
+    status = voices_status(setup.get("voice_confidence"), cur.get("status") or "proposed",
+                           float(env.get("VOICE_MIN", 0.6)))
+    source = cur.get("source") if cur.get("source") in ("auto", "previous") else "auto"
+    upload_setup_files(api, eid, work, setup)
+    setup["status"] = status
+    api.put_setup(eid, setup, status, source)
+    print(f"[{eid}] voices {setup.get('voices')} confidence {setup.get('voice_confidence')} -> {status}", flush=True)
+
+
+def write_confirmed(api: Api, eid: str, work: Path) -> bool:
+    """Write work/setup.json from the API's confirmed setup. False if it is not confirmed."""
+    reply = api.get_setup(eid)
+    if reply.get("status") != "confirmed" or not reply.get("setup"):
+        return False
+    write_setup(work, confirmed_setup(reply))
+    return True
 
 
 def process(api: Api, ep: dict, env):
@@ -199,11 +367,7 @@ def process(api: Api, ep: dict, env):
     work, out = d / "work", d / "out"
 
     api.stage(eid, "downloading")
-    if not (src.exists() and src.stat().st_size == ep["size_bytes"]):
-        got = api.download(eid, src)
-        if got != ep["size_bytes"]:
-            src.unlink(missing_ok=True)
-            raise JobError(f"Downloaded {got} bytes but expected {ep['size_bytes']}")
+    ensure_source(api, eid, src, ep["size_bytes"])
 
     api.stage(eid, "checking")
     info = probe(src)
@@ -215,6 +379,9 @@ def process(api: Api, ep: dict, env):
     fake = env.get("FAKE_PIPELINE", "0") == "1"
     count = int(env.get("CLIP_COUNT", 3))
 
+    # Phase 1: everything that does not need the confirmed framing.
+    phase_setup(api, ep, env, session, work, info, fake)
+
     api.stage(eid, "transcribing")
     if not (work / "transcript.json").exists():
         if fake:
@@ -222,6 +389,8 @@ def process(api: Api, ep: dict, env):
             transcript.save(fake_transcript(info["duration"]), work / "transcript.json")
         else:
             podclip_run("transcribe", session)
+
+    phase_voices(api, ep, env, session, work, fake)
 
     api.stage(eid, "selecting")
     clips_path = work / "clips.json"
@@ -236,6 +405,13 @@ def process(api: Api, ep: dict, env):
         raise JobError("No clips found in this video")
     for i, c in enumerate(clips, 1):
         c.setdefault("id", f"clip{i:02d}")
+
+    # Phase 2: planning and rendering wait for a confirmed setup.
+    if not write_confirmed(api, eid, work):
+        api.stage(eid, "waiting_setup")
+        res = api.wait_setup(eid)
+        print(f"[{eid}] waiting for setup ({(res or {}).get('status')})", flush=True)
+        return
 
     api.stage(eid, "rendering")
     shutil.rmtree(work / "plans", ignore_errors=True)
@@ -261,6 +437,32 @@ def process(api: Api, ep: dict, env):
     print(f"[{eid}] done: {len(result)} clips", flush=True)
 
 
+def process_setup_preview(api: Api, job: dict, env):
+    """Adjust moved the boxes: re-render the preview stills with them and upload."""
+    eid = job["id"]
+    d = Path(env.get("DATA_DIR", "/data")) / eid
+    d.mkdir(parents=True, exist_ok=True)
+    src, session, work = d / "source.mp4", d / "session.yaml", d / "work"
+    print(f"[{eid}] setup preview", flush=True)
+    ensure_source(api, eid, src, job["size_bytes"])
+    info = probe(src)
+    fw, fh = frame_size(info)
+    session.write_text(yaml.safe_dump(session_config(job, fw, fh, env), sort_keys=False))
+    setup = json.loads(json.dumps(job.get("setup") or {}))
+    if not setup.get("hosts"):
+        raise JobError("Setup has no hosts to preview")
+    setup["status"], setup["previews"] = "confirmed", {}  # confirmed so config.load applies the boxes
+    write_setup(work, setup)
+    podclip_run("preview", session)
+    setup = read_setup(work)
+    cur = api.get_setup(eid)
+    status = cur.get("status") if cur.get("status") in ("proposed", "needs_tiff", "confirmed") else "proposed"
+    upload_setup_files(api, eid, work, setup)
+    setup["status"] = status
+    api.put_setup(eid, setup, status, "auto")
+    print(f"[{eid}] setup preview uploaded ({status})", flush=True)
+
+
 def process_clip(api: Api, clip: dict, env):
     """Re-render one clip with new start/end/layout/hook/subtitle edits, then replace its video."""
     eid, key = clip["episode_id"], clip["key"]
@@ -272,11 +474,7 @@ def process_clip(api: Api, clip: dict, env):
     work, out = d / "work", d / "out"
     print(f"[{eid}] re-render {key}", flush=True)
 
-    if not (src.exists() and src.stat().st_size == ep["size_bytes"]):
-        got = api.download(eid, src)
-        if got != ep["size_bytes"]:
-            src.unlink(missing_ok=True)
-            raise JobError(f"Downloaded {got} bytes but expected {ep['size_bytes']}")
+    ensure_source(api, eid, src, ep["size_bytes"])
     if not (work / "transcript.json").exists():
         raise JobError("Transcript missing: re-run the episode")
     clips_path = work / "clips.json"
@@ -286,6 +484,7 @@ def process_clip(api: Api, clip: dict, env):
     info = probe(src)
     fw, fh = frame_size(info)
     session.write_text(yaml.safe_dump(session_config(ep, fw, fh, env), sort_keys=False))
+    write_confirmed(api, eid, work)  # re-renders use the confirmed boxes and voices
 
     clips = json.loads(clips_path.read_text())
     entry = next((c for c in clips if c.get("id") == key), None)
@@ -336,6 +535,13 @@ def run_once(env=None) -> bool:
                 api.fail_clip(clip["id"], describe(e))
             except Exception:
                 traceback.print_exc()
+        return True
+    if job.get("setup_preview"):
+        sp = job["setup_preview"]
+        try:
+            process_setup_preview(api, sp, env)
+        except Exception:  # noqa: BLE001 - the stills simply stay as they were
+            traceback.print_exc()
         return True
     ep = job["episode"]
     try:

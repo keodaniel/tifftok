@@ -1,6 +1,6 @@
 export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'ready' | 'failed';
 export type SetupStatus = 'none' | 'proposed' | 'needs_tiff' | 'confirmed';
-export type Stage = 'downloading' | 'checking' | 'transcribing' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup';
+export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup';
 
 export interface EpisodeSummary {
   id: string;

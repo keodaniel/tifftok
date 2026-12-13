@@ -10,7 +10,7 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 - **Pipeline**: `pipeline/` (podclip). Each stage writes a file, so a failed stage never repeats earlier ones.
 
 ## Repo layout
-- `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: input check (`probe.py`, `podclip check`), transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
+- `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: input check (`probe.py`, `podclip check`), speaker setup (`faces.py`: `podclip setup|voices|preview`), transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
 - `worker/`: Cloudflare Worker (TS, no framework): API on D1 + R2 and serves `web/dist`. Deploy + Access steps: `worker/README.md`.
 - `web/`: React + TS + Vite app: upload (resumable 50 MiB parts through the Worker), clip review, and the clip editor (`#/e/<id>/c/<clipId>`: trims snapped to words, layout, on-screen title, per-word subtitle fixes, caption; re-renders one clip on the OptiPlex), Home Screen app (manifest, icons) and push notifications (`public/sw.js`: push only, no caching). Specs: `docs/tasks/0N-*.md`.
 - `server/`: `tankclip` worker for the OptiPlex (Docker Compose): polls the API, runs podclip, uploads clips. Setup: `server/README.md`.
@@ -18,15 +18,15 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 49 tests
-cd server && pip install -e . && pytest -q            # 11 tests (needs pipeline installed)
-cd web && npm install && npm test && npm run build    # 28 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 13 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 68 tests (1 skipped without a face photo)
+cd server && pip install -e . && pytest -q            # 19 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 40 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 23 tests
 podclip run session.yaml                              # see pipeline/README.md
 ```
 
 ## Status
-Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) waits only on verifying WhisperX on real audio; next to build are task 06 (speaker setup) and task 07 (full episode). Not deployed yet.
+Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) waits only on verifying WhisperX on real audio; task 06 (speaker setup) is built and needs a real-footage check; next to build is task 07 (full episode). Not deployed yet.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):

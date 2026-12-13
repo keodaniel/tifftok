@@ -3,7 +3,9 @@ import type { Stage, Status } from './api';
 const STAGE_WORDS: Record<Stage, string> = {
   downloading: 'Downloading',
   checking: 'Checking video',
+  setup: 'Finding the hosts',
   transcribing: 'Transcribing',
+  voices: 'Matching voices',
   selecting: 'Picking clips',
   rendering: 'Rendering clips',
   uploading: 'Saving clips',

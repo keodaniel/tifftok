@@ -62,6 +62,8 @@ class Stub:
         self.events = []
         self.clips = {}
         self.auth = set()
+        self.setup = {"status": "none", "source": None, "setup": None, "swap_speakers": 0}
+        self.setup_files = {}
         stub = self
 
         class H(BaseHTTPRequestHandler):
@@ -89,6 +91,24 @@ class Stub:
                     stub.events[-1][1]["_id"] = parts[4]
                     return self.reply(200, b'{"ok":true}')
                 what = parts[5]
+                if what == "setup":
+                    if len(parts) > 7 and parts[6] == "files":
+                        stub.setup_files[parts[7]] = self.body()
+                        stub.events.append(("setup_file", {"name": parts[7]}))
+                        return self.reply(200, b'{"ok":true}')
+                    if self.command == "GET":
+                        return self.reply(200, json.dumps(stub.setup).encode())
+                    b = json.loads(self.body())
+                    status = b["status"]
+                    if stub.setup["status"] == "confirmed" and status == "proposed":
+                        status = "confirmed"
+                    stub.setup.update(status=status, source=b["source"], setup=b["setup"])
+                    stub.events.append(("setup", b))
+                    return self.reply(200, b'{"ok":true}')
+                if what == "wait_setup":
+                    stub.events.append(("wait_setup", {}))
+                    status = "queued" if stub.setup["status"] == "confirmed" else "waiting_setup"
+                    return self.reply(200, json.dumps({"ok": True, "status": status}).encode())
                 if what == "source":
                     return self.reply(200, stub.source, "video/mp4")
                 data = self.body()
@@ -107,6 +127,13 @@ class Stub:
     def stages(self):
         return [b["stage"] for w, b in self.events if w == "stage"]
 
+    def confirm(self, **ep_over):
+        """Tiff confirms: setup status flips and the API queues the episode again."""
+        self.setup["status"] = "confirmed"
+        self.setup["source"] = "tiff"
+        self.episode.update(setup_status="confirmed", **ep_over)
+        self.queue.append({"episode": self.episode})
+
 
 @pytest.fixture
 def stub_env(tmp_path, monkeypatch):
@@ -123,10 +150,17 @@ def stub_env(tmp_path, monkeypatch):
     stub.httpd.shutdown()
 
 
+def auto_confirm(stub):
+    """The last confirmed episode framed the same hosts: this episode's setup confirms itself."""
+    stub.episode["last_setup"] = worker.fake_setup(640, 360, {})
+
+
 def test_job_flow(stub_env, tmp_path):
     stub, env = stub_env
+    auto_confirm(stub)
     assert worker.run_once(env) is True
-    assert stub.stages() == ["downloading", "checking", "transcribing", "selecting", "rendering", "uploading"]
+    assert stub.stages() == ["downloading", "checking", "setup", "transcribing", "voices", "selecting",
+                             "rendering", "uploading"]
     assert list(stub.clips) == ["clip01"]
     out = tmp_path / "up.mp4"
     out.write_bytes(stub.clips["clip01"])
@@ -188,6 +222,7 @@ def duration(path):
 
 def test_clip_job_rerenders(stub_env, tmp_path):
     stub, env = stub_env
+    auto_confirm(stub)
     assert worker.run_once(env) is True  # episode first, so source + transcript exist
     stub.events.clear()
     stub.clips.clear()
@@ -217,3 +252,122 @@ def test_clip_job_transcript_missing_fails(stub_env, tmp_path):
     assert len(fails) == 1 and fails[0]["_id"] == "c-db-id"
     assert "Transcript missing: re-run the episode" in fails[0]["error"]
     assert not stub.clips and not [1 for w, _ in stub.events if w == "clip_rendered"]
+
+
+# --- speaker setup flow -------------------------------------------------------
+
+def test_pure_setup_helpers():
+    a = worker.fake_setup(1920, 1080, {})
+    b = json.loads(json.dumps(a))
+    assert worker.decide_setup_status(a, b) == ("confirmed", "previous")
+    assert worker.decide_setup_status(a, None) == ("proposed", "auto")
+    b["hosts"]["left"]["box"][0] += 500  # moved far more than 5% of the width
+    assert worker.decide_setup_status(a, b) == ("proposed", "auto")
+    assert worker.decide_setup_status({**a, "found": False}, a) == ("needs_tiff", "auto")
+    assert worker.voices_status(0.9, "proposed", 0.6) == "proposed"
+    assert worker.voices_status(0.9, "confirmed", 0.6) == "confirmed"
+    assert worker.voices_status(0.5, "confirmed", 0.6) == "needs_tiff"
+    assert worker.voices_status(None, "proposed", 0.6) == "needs_tiff"
+    assert worker.swap_voices({"SPEAKER_00": "left", "SPEAKER_01": "right"}) == {"SPEAKER_00": "right", "SPEAKER_01": "left"}
+    assert worker.swap_voices(None) == {}
+    reply = {"status": "confirmed", "source": "tiff", "swap_speakers": 1,
+             "setup": {"voices": {"SPEAKER_00": "left"}, "status": "proposed", "source": "auto"}}
+    c = worker.confirmed_setup(reply)
+    assert c["voices"] == {"SPEAKER_00": "right"} and c["status"] == "confirmed" and c["source"] == "tiff"
+    assert reply["setup"]["voices"] == {"SPEAKER_00": "left"}  # input untouched
+    assert worker.setup_files({"previews": {"a": "previews/Active_Left.jpg"},
+                               "samples": {"SPEAKER_00": "previews/voice_SPEAKER_00.m4a"}}) == {
+        "active_left.jpg": "previews/Active_Left.jpg", "voice_speaker_00.m4a": "previews/voice_SPEAKER_00.m4a"}
+
+
+def test_first_run_waits_for_setup_then_finishes(stub_env, tmp_path):
+    stub, env = stub_env
+    assert worker.run_once(env) is True
+    assert stub.stages()[-1] == "waiting_setup"
+    names = [w for w, _ in stub.events]
+    assert names.count("wait_setup") == 1 and "done" not in names and "fail" not in names
+    assert stub.setup["status"] == "proposed" and stub.setup["source"] == "auto"
+    assert "active_left.jpg" in stub.setup_files and stub.setup_files["wide.jpg"][:2] == b"\xff\xd8"
+    assert stub.setup["setup"]["voices"] == {"SPEAKER_00": "left", "SPEAKER_01": "right"}
+    assert not stub.clips
+    tr = tmp_path / "data" / "ep1" / "work" / "transcript.json"
+    mtime = tr.stat().st_mtime_ns
+
+    stub.confirm()
+    stub.events.clear()
+    assert worker.run_once(env) is True
+    names = [w for w, _ in stub.events]
+    assert "done" in names and "wait_setup" not in names and "setup" not in names  # nothing uploaded twice
+    assert tr.stat().st_mtime_ns == mtime
+    assert "transcribing" in stub.stages() and "voices" not in stub.stages()
+    assert list(stub.clips) == ["clip01"]
+    saved = json.loads((tmp_path / "data" / "ep1" / "work" / "setup.json").read_text())
+    assert saved["status"] == "confirmed" and saved["voices"] == {"SPEAKER_00": "left", "SPEAKER_01": "right"}
+
+
+def test_auto_confirm_goes_straight_through(stub_env):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    names = [w for w, _ in stub.events]
+    assert "done" in names and "wait_setup" not in names
+    first_put = next(b for w, b in stub.events if w == "setup")
+    assert first_put["status"] == "confirmed" and first_put["source"] == "previous"
+    assert stub.setup["status"] == "confirmed"
+
+
+def test_low_voice_confidence_needs_tiff(stub_env):
+    stub, env = stub_env
+    env["FAKE_VOICE_CONFIDENCE"] = "0.4"
+    assert worker.run_once(env) is True
+    puts = [b for w, b in stub.events if w == "setup"]
+    assert [p["status"] for p in puts] == ["proposed", "needs_tiff"]
+    assert stub.setup["status"] == "needs_tiff"
+    assert [w for w, _ in stub.events].count("wait_setup") == 1
+
+
+def test_low_voice_confidence_respects_voice_min(stub_env):
+    stub, env = stub_env
+    env.update(FAKE_VOICE_CONFIDENCE="0.4", VOICE_MIN="0.3")
+    assert worker.run_once(env) is True
+    assert stub.setup["status"] == "proposed"
+
+
+def test_swap_speakers_exchanges_voices(stub_env, tmp_path):
+    stub, env = stub_env
+    assert worker.run_once(env) is True
+    stub.setup["swap_speakers"] = 1
+    stub.confirm(swap_speakers=1)
+    assert worker.run_once(env) is True
+    saved = json.loads((tmp_path / "data" / "ep1" / "work" / "setup.json").read_text())
+    assert saved["voices"] == {"SPEAKER_00": "right", "SPEAKER_01": "left"} and saved["status"] == "confirmed"
+    assert [w for w, _ in stub.events].count("done") == 1
+
+
+def test_clip_rerender_writes_confirmed_setup(stub_env, tmp_path):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    stub.setup["swap_speakers"] = 1
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    saved = json.loads((tmp_path / "data" / "ep1" / "work" / "setup.json").read_text())
+    assert saved["voices"]["SPEAKER_00"] == "right"
+
+
+def test_setup_preview_claim_uploads_stills(stub_env, tmp_path):
+    stub, env = stub_env
+    setup = worker.fake_setup(640, 360, {})
+    setup["hosts"]["left"]["box"] = [20, 30, 200, 300]
+    setup["voices"] = {"SPEAKER_00": "left", "SPEAKER_01": "right"}
+    stub.queue[:] = [{"setup_preview": {"id": "ep1", "title": "T", "size_bytes": len(stub.source),
+                                         "swap_speakers": 0, "setup": setup}}]
+    stub.setup.update(status="proposed", source="tiff")
+    assert worker.run_once(env) is True
+    assert {"active_left.jpg", "active_right.jpg", "split.jpg", "wide.jpg", "land_wide.jpg"} <= set(stub.setup_files)
+    put = [b for w, b in stub.events if w == "setup"]
+    assert len(put) == 1 and put[0]["status"] == "proposed" and put[0]["source"] == "auto"
+    assert put[0]["setup"]["hosts"]["left"]["box"] == [20, 30, 200, 300]
+    assert put[0]["setup"]["previews"]["wide"] == "previews/wide.jpg"
+    assert not [1 for w, _ in stub.events if w in ("fail", "done")]
+    assert worker.run_once(env) is False
