@@ -123,13 +123,22 @@ public enum HostFinder {
     public static func faceOf(box: [Double], face: [Double]?) -> [Double] {
         if let face, face.count >= 4 { return face }
         guard box.count >= 4 else { return [0, 0, 0, 0] }
-        return [box[0] + box[2] * 0.3, box[1] + box[3] * 0.1, box[2] * 0.4, box[3] * 0.3]
+        let x: Double = box[0] + box[2] * 0.3
+        let y: Double = box[1] + box[3] * 0.1
+        let w: Double = box[2] * 0.4
+        let h: Double = box[3] * 0.3
+        return [x, y, w, h]
     }
 
     /// Seat boxes used when Vision cannot find both hosts (fractions 0.05,0.1,0.4,0.8 and 0.55,0.1,0.4,0.8).
     public static func defaultBoxes(frameWidth fw: Double, frameHeight fh: Double) -> Boxes {
         func px(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> [Int] {
-            [Int((x * fw).rounded()), Int((y * fh).rounded()), Int((w * fw).rounded()), Int((h * fh).rounded())]
+            func r(_ v: Double) -> Int { Int(v.rounded()) }
+            let left: Int = r(x * fw)
+            let top: Int = r(y * fh)
+            let width: Int = r(w * fw)
+            let height: Int = r(h * fh)
+            return [left, top, width, height]
         }
         return Boxes(left: px(0.05, 0.1, 0.4, 0.8), right: px(0.55, 0.1, 0.4, 0.8))
     }
@@ -162,9 +171,14 @@ public enum HostFinder {
     /// Times (seconds) of the frames to scan: `count` points from 5% to 95% of the duration.
     public static func sampleTimes(duration: Double, count: Int = 40) -> [Double] {
         let n = max(2, count)
-        return (0..<n).map { i in
-            ((duration * (0.05 + 0.9 * Double(i) / Double(n - 1))) * 100).rounded() / 100
+        let last = Double(n - 1)
+        var out: [Double] = []
+        for i in 0..<n {
+            let share: Double = 0.05 + 0.9 * Double(i) / last
+            let t: Double = duration * share
+            out.append((t * 100).rounded() / 100)
         }
+        return out
     }
 
     /// The sampled time at which both hosts' faces were found, nearest the middle, else nil.
