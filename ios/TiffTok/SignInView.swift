@@ -8,7 +8,7 @@ struct SignInView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
-                Text("TiffTok").font(.largeTitle.bold())
+                Text(AppInfo.name).font(.largeTitle.bold())
                 Text("Sign in with your email code to continue.")
                     .font(.subheadline).foregroundStyle(Theme.secondaryText)
             }
