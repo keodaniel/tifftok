@@ -60,7 +60,7 @@ class Brand:
     hook_seconds: float = 2.5
     hook_font: str = "Anton"
     hook_bold: bool = False
-    hook_italic: bool = True    # slanted, like the P2P lettering
+    hook_italic: bool = False   # libass sizes the box on upright glyphs: italic text overhangs its right edge
     hook_size: int = 96
     hook_color: str = "FFFFFF"
     hook_box: str = "7A12D4"    # colour of the box behind the hook (P2P purple); "" = outline only
