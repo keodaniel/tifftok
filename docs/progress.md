@@ -48,5 +48,8 @@ Last updated: 2026-12-13.
 
 - P2P branding (2026-12-13): default logo `server/brand/logo.png`, cut from the cover art (`server/brand/cover.jpg`, kept for episode thumbnails) by `server/brand/make_logo.py`; the worker uses it when `BRAND_LOGO` is empty. Captions and hook title restyled to match: Anton (OFL, bundled in `podclip/fonts`), white with P2P purple highlight and hook box, italic hook. Checked on synthetic stills only; still to check on real footage.
 
+## UI/UX backlog
+Prioritized list from the 2026-12-13 review, with screenshots: [backlog.md](backlog.md).
+
 ## Open decisions
 In `docs/spec.md`, Open decisions.
