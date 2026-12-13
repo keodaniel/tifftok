@@ -58,3 +58,7 @@ Subscriptions are made from the web app (iPhone: from the Home Screen app, iOS 1
 ## Full episode edit
 
 Task 07 adds columns `edit_*` on `episodes` (migration `0007_full_edit.sql`; apply it with `npx wrangler d1 migrations apply tifftok --remote` before deploying the code). User routes: `POST|GET|PATCH /api/episodes/:id/edit`, `GET .../edit/video` (Range) and `.../edit/srt`. Worker routes under `/api/worker/episodes/:id/edit/` (`stage`, `fail`, `upload`, `upload/:n`, `upload/complete`, `srt`, `done`); `/api/worker/claim` returns `{edit: {...}}` after setup previews, episodes and clip renders. R2 keys: `episodes/<id>/edit/<generation>/episode.mp4|srt`.
+
+## Script review
+
+Task 11 adds `script_json`, `script_status` (`none | writing | proposed | approved`), `script_feedback` and `want_full` on `episodes` (migration `0009_script.sql`; apply it before deploying the code). Worker: `PUT /api/worker/episodes/:id/script` parks the episode at `waiting_review` and pushes "Script ready to review"; the claim's `episode` (and the edit claim) carries the approved `script`, plus `script_feedback` and, while revising, `script_draft`. User: `GET|PATCH /api/episodes/:id/script`, `POST .../script/revise`, `.../script/approve` (`{full?}` queues the edit too) and `.../script/reels` (`{ids}`, queues one clip render per Reel; the clip key is the Reel id). Spec: `docs/tasks/11-script-review.md`.

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SetupData } from './api';
 import {
   askWhoIsThis, boxToFraction, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl, hostFractions, needsTiff, sameBoxes,
-  voiceFor, voiceName,
+  stillLabel, voiceFor, voiceName, voiceStatus,
 } from './setup';
 
 const SETUP: SetupData = {
@@ -91,5 +91,20 @@ describe('files and status', () => {
     expect(needsTiff('needs_tiff')).toBe(true);
     expect(needsTiff('confirmed')).toBe(false);
     expect(needsTiff('none')).toBe(false);
+  });
+});
+
+describe('host names', () => {
+  const H = { left: 'Wes', right: 'Tiff' };
+  it('labels stills', () => {
+    expect(stillLabel('active_left', H)).toBe('Wes (left)');
+    expect(stillLabel('active_right', H)).toBe('Tiff (right)');
+    expect(stillLabel('split', H)).toBe('Split screen');
+  });
+  it('writes the voice status line', () => {
+    const eff = effectiveVoices(SETUP.voices, 0);
+    expect(voiceStatus(eff, SETUP.voices, H)).toBe('Wes: Voice 2 · Tiff: Voice 1');
+    expect(voiceStatus(effectiveVoices(SETUP.voices, 1), SETUP.voices, H)).toBe('Wes: Voice 1 · Tiff: Voice 2');
+    expect(voiceStatus({}, undefined, H)).toBe('Wes: unknown · Tiff: unknown');
   });
 });

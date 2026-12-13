@@ -164,3 +164,13 @@ Split screen stays on for `min_shot` into the last turn of an exchange, then cut
 ```bash
 pip install pytest && pytest -q
 ```
+
+## Episode script (task 11)
+
+`podclip script session.yaml` makes one LLM pass over the whole transcript and writes `work/script.json`:
+off-topic "tangents" to cut, Reel suggestions, title, summary, chapters and tags (times are source seconds on
+sentence boundaries; ids are stable so Tiff's decisions survive a revision). `--feedback "text"` revises the
+existing script with her notes and decisions. After she approves it (`"status": "approved"`),
+`podclip script session.yaml --clips` writes `work/clips.json` from the Reels marked `make`; `podclip tighten`
+cuts the tangents marked `cut` (kind `tangent`); `podclip summarize` builds `out/episode.json` from it with no
+second LLM call. Without a script everything works as before (`select`, `summarize`).

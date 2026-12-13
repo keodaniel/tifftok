@@ -131,6 +131,24 @@ def summarize(cfg, words: list[Word], edit: dict) -> dict:
         return out
 
 
+def from_script(script: dict, words: list[Word], edit: dict) -> dict:
+    """Episode metadata from an approved script (task 11): no LLM call. Chapters go source -> edited time."""
+    sents = edited_sentences(words, edit)
+    dur = Timeline(edit["keep"]).duration
+    tl = Timeline(edit["keep"])
+    base = fallback(words, edit) if not str(script.get("title") or "").strip() else None
+    chapters = [{"at": tl.to_edited(float(c["at"])), "title": c.get("title", "")}
+                for c in script.get("chapters") or [] if isinstance(c, dict) and "at" in c]
+    out = {"title": (base or script)["title"].strip(),
+           "alternatives": [str(a).strip() for a in script.get("alternatives") or [] if str(a).strip()][:4],
+           "summary": str(script.get("summary") or "").strip(),
+           "chapters": validate_chapters(chapters, dur, [s[0] for s in sents]),
+           "tags": [str(t).strip().lstrip("#").replace(" ", "") for t in script.get("tags") or [] if str(t).strip()][:8]}
+    if script.get("warning"):
+        out["warning"] = script["warning"]
+    return out
+
+
 def description(meta: dict) -> str:
     """Summary, blank line, `0:00 Intro` chapter lines, blank line, hashtags."""
     parts = []

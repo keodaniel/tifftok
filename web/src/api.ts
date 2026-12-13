@@ -1,7 +1,8 @@
-export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'ready' | 'failed';
+export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'waiting_review' | 'ready' | 'failed';
 export type SetupStatus = 'none' | 'proposed' | 'needs_tiff' | 'confirmed';
+export type ScriptStatus = 'none' | 'writing' | 'proposed' | 'approved';
 export type EditStatus = 'none' | 'queued' | 'processing' | 'ready' | 'failed';
-export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup';
+export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup' | 'scripting' | 'waiting_review';
 
 export interface EpisodeSummary {
   id: string;
@@ -14,6 +15,7 @@ export interface EpisodeSummary {
   source_kind?: 'video' | 'audio';
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
+  script_status?: ScriptStatus;
 }
 
 export type ReprocessMode = 'render' | 'clips' | 'full';
@@ -32,6 +34,7 @@ export interface Episode {
   asset?: Record<string, unknown> | null;
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
+  script_status?: ScriptStatus;
   edit_stage?: string | null;
   reprocess?: ReprocessMode | null;
   generation?: number;
@@ -61,6 +64,8 @@ export interface Clip {
   render_status: RenderStatus;
   render_error: string | null;
   version: number;
+  /** A poster JPEG exists (task 10). */
+  has_poster?: boolean;
 }
 
 export type RenderStatus = 'queued' | 'rendering' | 'failed' | null;
@@ -197,7 +202,8 @@ export interface EditCut {
   id: string;
   start: number;
   end: number;
-  kind: 'filler' | 'pause';
+  /** 'tangent': an off-topic stretch the AI script cut (text = its reason; task 11). */
+  kind: 'filler' | 'pause' | 'tangent';
   text: string;
   restored: boolean;
 }
@@ -244,3 +250,42 @@ export const editVideoUrl = (id: string, generation?: number, download = false) 
   `/api/episodes/${id}/edit/video?${download ? 'download=1&' : ''}v=${generation ?? 0}`;
 
 export const editSrtUrl = (id: string) => `/api/episodes/${id}/edit/srt`;
+
+import type { Script, ScriptDecision } from './script';
+
+export interface ScriptInfo {
+  status: ScriptStatus;
+  script: Script | null;
+}
+
+export const getScript = (id: string) => request<ScriptInfo>(`/api/episodes/${id}/script`);
+
+export const patchScript = (
+  id: string,
+  body: { decisions?: Record<string, ScriptDecision>; title?: string; chapters?: { at: number; title: string }[] },
+) => request<unknown>(`/api/episodes/${id}/script`, json('PATCH', body));
+
+export const reviseScript = (id: string, feedback: string) =>
+  request<unknown>(`/api/episodes/${id}/script/revise`, json('POST', { feedback }));
+
+export const approveScript = (id: string, full?: boolean) =>
+  request<unknown>(`/api/episodes/${id}/script/approve`, json('POST', full === undefined ? {} : { full }));
+
+export const makeReels = (id: string, ids: string[]) =>
+  request<{ clips: Clip[] }>(`/api/episodes/${id}/script/reels`, json('POST', { ids }));
+// Task 10: posters, rename and delete, settings.
+export const clipPosterUrl = (clipId: string, version?: number) =>
+  `/api/clips/${clipId}/poster${version ? `?v=${version}` : ''}`;
+
+export const renameEpisode = (id: string, title: string) =>
+  request<{ episode: Episode }>(`/api/episodes/${id}`, json('PATCH', { title })).then((r) => r.episode);
+
+export const deleteEpisode = (id: string) =>
+  request<{ ok: true }>(`/api/episodes/${id}`, { method: 'DELETE' });
+
+export interface Hosts { left: string; right: string }
+export interface Settings { hosts: Hosts }
+
+export const getSettings = () => request<Settings>('/api/settings');
+
+export const putSettings = (s: Settings) => request<Settings>('/api/settings', json('PUT', s));

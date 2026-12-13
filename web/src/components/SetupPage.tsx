@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSetup, postSetup, type SetupInfo } from '../api';
+import { useHosts } from '../hosts';
 import {
-  LANDSCAPE_STILLS, STILL_NAMES, VERTICAL_STILLS, askWhoIsThis, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl,
-  hostFractions, voiceFor, voiceName, type FBox, type FBoxes, type Handle, type Side,
+  LANDSCAPE_STILLS, VERTICAL_STILLS, askWhoIsThis, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl,
+  hostFractions, stillLabel, voiceName, voiceStatus, type FBox, type FBoxes, type Handle, type Side,
 } from '../setup';
 
 const REFRESH_MS = 5_000;
@@ -11,8 +12,8 @@ const REFRESH_FOR_MS = 3 * 60_000;
 const pct = (v: number) => `${(v * 100).toFixed(2)}%`;
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function HostBox({ side, box, editable, onDrag, getSize }: {
-  side: Side; box: FBox; editable: boolean; onDrag: (side: Side, start: FBox, h: Handle, dx: number, dy: number) => void;
+function HostBox({ side, name, box, editable, onDrag, getSize }: {
+  side: Side; name: string; box: FBox; editable: boolean; onDrag: (side: Side, start: FBox, h: Handle, dx: number, dy: number) => void;
   getSize: () => { w: number; h: number };
 }) {
   const grab = (handle: Handle) => (ev: React.PointerEvent<HTMLElement>) => {
@@ -41,7 +42,7 @@ function HostBox({ side, box, editable, onDrag, getSize }: {
       style={{ left: pct(box[0]), top: pct(box[1]), width: pct(box[2]), height: pct(box[3]) }}
       onPointerDown={grab('move')}
     >
-      <span className="hbox-label">{side === 'left' ? 'Left' : 'Right'}</span>
+      <span className="hbox-label">{name}</span>
       {editable && (['nw', 'ne', 'sw', 'se'] as const).map((h) => (
         <span key={h} className={`hh hh-${h}`} onPointerDown={grab(h)} />
       ))}
@@ -50,6 +51,7 @@ function HostBox({ side, box, editable, onDrag, getSize }: {
 }
 
 export default function SetupPage({ id }: { id: string }) {
+  const hosts = useHosts();
   const [info, setInfo] = useState<SetupInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -172,7 +174,7 @@ export default function SetupPage({ id }: { id: string }) {
               <p>We could not tell the hosts apart for sure. Please check the boxes and who is who.</p>
             </div>
           )}
-          <p className="muted">Is each host in the right place? Left and right are as seen on screen.</p>
+          <p className="muted">Is each host in the right place? Left and right are as seen on camera.</p>
 
           <div className="still-grid">
             {VERTICAL_STILLS.map((n) => {
@@ -180,9 +182,9 @@ export default function SetupPage({ id }: { id: string }) {
               return (
                 <figure className="still" key={n}>
                   <div className="still-box">
-                    {u ? <img src={u} alt={STILL_NAMES[n]} /> : <span className="muted small">Rendering…</span>}
+                    {u ? <img src={u} alt={stillLabel(n, hosts)} /> : <span className="muted small">Rendering…</span>}
                   </div>
-                  <figcaption>{STILL_NAMES[n]}</figcaption>
+                  <figcaption>{stillLabel(n, hosts)}</figcaption>
                 </figure>
               );
             })}
@@ -198,7 +200,7 @@ export default function SetupPage({ id }: { id: string }) {
               aria-label="Whole frame with a box around each host"
             >
               {shown && (['left', 'right'] as Side[]).map((s) => (
-                <HostBox key={s} side={s} box={shown[s]} editable={editing} onDrag={onDrag} getSize={getSize} />
+                <HostBox key={s} side={s} name={hosts[s]} box={shown[s]} editable={editing} onDrag={onDrag} getSize={getSize} />
               ))}
             </div>
             {!landUrl && <p className="muted small">The picture is still rendering. You can still move the boxes.</p>}
@@ -208,7 +210,7 @@ export default function SetupPage({ id }: { id: string }) {
 
           {question && (
             <section className="card" aria-labelledby="who-h">
-              <h2 id="who-h" style={{ marginTop: 0 }}>Who is who?</h2>
+              <h2 id="who-h" style={{ marginTop: 0 }}>Who is this?</h2>
               <p className="muted small">We are not sure which voice is which host. Listen and choose.</p>
               {voiceLabels.map((label) => {
                 const a = url(setup?.samples?.[label]);
@@ -217,10 +219,10 @@ export default function SetupPage({ id }: { id: string }) {
                   <div className="voice-row" key={label}>
                     <strong>{voiceName(setup?.voices, label)}</strong>
                     {a ? <audio controls preload="none" src={a} /> : <span className="muted small">No sample yet</span>}
-                    <div className="seg" role="radiogroup" aria-label={`Who is ${voiceName(setup?.voices, label)}?`}>
+                    <div className="seg" role="radiogroup" aria-label="Who is this?">
                       {(['left', 'right'] as Side[]).map((s) => (
                         <button key={s} className="seg-btn" role="radio" aria-checked={side === s} disabled={busy || editing} onClick={() => chooseVoice(label, s)}>
-                          {s === 'left' ? 'Left host' : 'Right host'}
+                          {hosts[s]}
                         </button>
                       ))}
                     </div>
@@ -232,10 +234,7 @@ export default function SetupPage({ id }: { id: string }) {
 
           {voiceLabels.length > 0 && (
             <p className="muted small" role="status">
-              {(['left', 'right'] as Side[]).map((s) => {
-                const v = voiceFor(eff, s);
-                return `${s === 'left' ? 'Left' : 'Right'} host: ${v ? voiceName(setup?.voices, v) : 'unknown'}`;
-              }).join(' · ')}
+              {voiceStatus(eff, setup?.voices, hosts)}
             </p>
           )}
 

@@ -61,6 +61,10 @@ class Stub:
         self.source = source
         self.events = []
         self.clips = {}
+        self.posters = {}
+        self.uploads = []
+        self.poster_ctype = None
+        self.poster_fail = False
         self.auth = set()
         self.setup = {"status": "none", "source": None, "setup": None, "swap_speakers": 0}
         self.setup_files = {}
@@ -139,7 +143,15 @@ class Stub:
                         return self.reply(404, b'{"error":"none"}')
                     return self.reply(200, json.dumps(stub.mouth).encode())
                 data = self.body()
+                if what == "clips" and len(parts) > 7 and parts[7] == "poster":
+                    stub.uploads.append("poster")
+                    stub.poster_ctype = self.headers.get("Content-Type")
+                    if stub.poster_fail:
+                        return self.reply(500, b'{"error":"boom"}')
+                    stub.posters[parts[6]] = data
+                    return self.reply(200, b'{"ok":true}')
                 if what == "clips":
+                    stub.uploads.append("video")
                     stub.clips[parts[6]] = data
                     return self.reply(200, b'{"video_key":"x"}')
                 stub.events.append((what, json.loads(data)))
@@ -172,7 +184,7 @@ def stub_env(tmp_path, monkeypatch):
                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(src)], check=True)
     stub = Stub(src.read_bytes())
     env = {"API_URL": stub.url, "WORKER_TOKEN": "tok", "DATA_DIR": str(tmp_path / "data"),
-           "FAKE_PIPELINE": "1", "CLIP_COUNT": "1"}
+           "FAKE_PIPELINE": "1", "CLIP_COUNT": "1", "SCRIPT_REVIEW": "0"}
     yield stub, env
     stub.httpd.shutdown()
 
@@ -681,3 +693,229 @@ def test_loudness_stats_real_audio(tmp_path):
     r = worker.loudness_stats(f)
     assert isinstance(r["integrated_lufs"], float) and isinstance(r["true_peak_db"], float)
     assert worker.loudness_stats(tmp_path / "missing.m4a") == {"integrated_lufs": None, "true_peak_db": None}
+
+
+# --- task 11: script review -------------------------------------------------
+
+def script_env(env):
+    return {**env, "SCRIPT_REVIEW": "1"}
+
+
+def put_scripts(stub):
+    return [b for w, b in stub.events if w == "script"]
+
+
+def test_fake_script_shape():
+    s = worker.fake_script(300, 3)
+    assert s["status"] == "proposed" and s["version"] == 1
+    assert len(s["tangents"]) == 2 and all(25 <= t["end"] - t["start"] <= 60 for t in s["tangents"])
+    assert all(t["decision"] == "cut" and t["id"].startswith("t") and len(t["id"]) == 9 for t in s["tangents"])
+    assert len(s["reels"]) == 6 and [r["decision"] for r in s["reels"]].count("make") == 3
+    assert all(r["id"].startswith("r") and "score" in r for r in s["reels"])
+    spans = sorted((x["start"], x["end"]) for x in s["tangents"] + s["reels"])
+    assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:])) and spans[-1][1] <= 300
+    assert len(s["chapters"]) == 3 and s["chapters"][0]["at"] == 0
+    assert s["title"] and s["alternatives"] and s["summary"] and s["tags"] and s["feedback"] == []
+
+
+def test_fake_script_feedback_keeps_decisions():
+    s = worker.fake_script(300, 3)
+    s["tangents"][0]["decision"] = "keep"
+    s["reels"][0]["decision"] = "skip"
+    s2 = worker.fake_script(300, 3, s, "keep the dog story", now="2026-12-13T21:00:00Z")
+    assert s2["tangents"][0]["decision"] == "keep" and s2["reels"][0]["decision"] == "skip"
+    assert s2["feedback"] == [{"at": "2026-12-13T21:00:00Z", "text": "keep the dog story"}]
+
+
+def test_first_claim_writes_and_uploads_script_then_stops(stub_env, tmp_path):
+    stub, env = stub_env
+    env = script_env(env)
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    assert stub.stages() == ["downloading", "checking", "setup", "transcribing", "voices", "scripting",
+                             "waiting_review"]
+    sent = put_scripts(stub)
+    assert len(sent) == 1 and sent[0]["status"] == "proposed" and sent[0]["tangents"] and sent[0]["reels"]
+    assert sent[0] == json.loads((tmp_path / "data" / "ep1" / "work" / "script.json").read_text())
+    assert not stub.clips and not (tmp_path / "data" / "ep1" / "work" / "clips.json").exists()
+    assert not [1 for w, _ in stub.events if w in ("fail", "done", "wait_setup")]
+
+
+def test_setup_gate_comes_after_review(stub_env):
+    stub, env = stub_env
+    env = script_env(env)
+    assert worker.run_once(env) is True  # setup not confirmed: still stops for review first
+    assert stub.stages()[-1] == "waiting_review" and not [1 for w, _ in stub.events if w == "wait_setup"]
+
+
+def test_feedback_claim_appends_feedback(stub_env):
+    stub, env = stub_env
+    env = script_env(env)
+    assert worker.run_once(env) is True
+    first = put_scripts(stub)[0]
+    stub.episode.update(script_feedback="more reels about deloads")
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    second = put_scripts(stub)[1]
+    assert [f["text"] for f in second["feedback"]] == ["more reels about deloads"]
+    assert [t["id"] for t in second["tangents"]] == [t["id"] for t in first["tangents"]]
+    assert stub.stages().count("waiting_review") == 2 and "transcribing" in stub.stages()
+
+
+def test_feedback_runs_podclip_script_feedback(stub_env, monkeypatch):
+    stub, env = stub_env
+    env = script_env({**env, "FAKE_PIPELINE": "0"})
+    calls = []
+    work = None
+
+    def fake_run(stage, session, *extra, allow_exit=()):
+        nonlocal work
+        calls.append((stage, extra))
+        work = session.parent / "work"
+        if stage == "setup":
+            worker.write_setup(work, worker.fake_setup(640, 360, {}))
+        elif stage == "transcribe":
+            worker.transcript.save(worker.fake_transcript(30), work / "transcript.json")
+        elif stage == "voices":
+            s = worker.read_setup(work)
+            s.update(voices={"SPEAKER_00": "left", "SPEAKER_01": "right"}, voice_confidence=0.9)
+            worker.write_setup(work, s)
+        elif stage == "script":
+            sc = worker.fake_script(30, 1)
+            (work / "script.json").write_text(json.dumps(sc))
+    monkeypatch.setattr(worker, "podclip_run", fake_run)
+    assert worker.run_once(env) is True
+    assert ("script", ()) in calls
+    stub.episode.update(script_feedback="keep the dog")
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    assert ("script", ("--feedback", "keep the dog")) in calls
+    assert [c for c in calls if c[0] == "script"] == [("script", ()), ("script", ("--feedback", "keep the dog"))]
+    assert len(put_scripts(stub)) == 2
+
+
+def test_approved_script_renders_make_reels(stub_env, tmp_path):
+    stub, env = stub_env
+    env = script_env({**env, "CLIP_COUNT": "3"})
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    script = put_scripts(stub)[0]
+    assert len(script["reels"]) == 1
+    script["status"] = "approved"
+    stub.episode["script"] = script
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    rid = script["reels"][0]["id"]
+    assert list(stub.clips) == [rid]
+    clips = json.loads((tmp_path / "data" / "ep1" / "work" / "clips.json").read_text())
+    assert [c["id"] for c in clips] == [rid] and clips[0]["title"] == "Test reel 1"
+    done = [b for w, b in stub.events if w == "done"]
+    assert len(done) == 1 and done[0]["clips"][0]["key"] == rid and done[0]["clips"][0]["caption"]
+    assert stub.stages()[-3:] == ["scripting", "rendering", "uploading"] or "rendering" in stub.stages()
+
+
+def test_approved_script_skips_reels_and_runs_clips_cli(stub_env, monkeypatch, tmp_path):
+    stub, env = stub_env
+    env = script_env({**env, "FAKE_PIPELINE": "0"})
+    calls = []
+    sc = worker.fake_script(30, 1)
+    sc["status"] = "approved"
+    stub.episode["script"] = sc
+    stub.queue.clear()
+    stub.queue.append({"episode": stub.episode})
+    work = tmp_path / "data" / "ep1" / "work"
+    work.mkdir(parents=True)
+    worker.transcript.save(worker.fake_transcript(30), work / "transcript.json")
+    worker.write_setup(work, {**worker.fake_setup(640, 360, {}), "voices": {"SPEAKER_00": "left"},
+                              "voice_confidence": 0.9})
+
+    def fake_run(stage, session, *extra, allow_exit=()):
+        calls.append((stage, extra))
+        if stage == "script":
+            (work / "clips.json").write_text(json.dumps(worker.clips_from_script(sc)))
+        raise worker.JobError("stop here")
+    monkeypatch.setattr(worker, "podclip_run", fake_run)
+    assert worker.run_once(env) is True
+    assert calls[0] == ("script", ("--clips",))
+    assert json.loads((work / "script.json").read_text())["status"] == "approved"
+
+
+def test_script_review_off_keeps_old_flow(stub_env):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once({**env, "SCRIPT_REVIEW": "0"}) is True
+    assert "selecting" in stub.stages() and not put_scripts(stub) and list(stub.clips) == ["clip01"]
+
+
+def test_reprocess_clips_deletes_script(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "script.json").write_text("{}")
+    (work / "clips.json").write_text("[]")
+    worker.reset_work(work, "clips")
+    assert not (work / "script.json").exists()
+
+
+def test_edit_job_writes_approved_script_and_tangent_cuts(stub_env, tmp_path):
+    stub, env = stub_env
+    stub.queue.clear()
+    sc = worker.fake_script(30, 1)
+    sc["status"] = "approved"
+    sc["tangents"][0]["decision"] = "keep"
+    edit_job(stub, script=sc)
+    assert worker.run_once(env) is True
+    d = tmp_path / "data" / "ep1" / "work"
+    assert json.loads((d / "script.json").read_text())["status"] == "approved"
+    done = next(b for w, b in edit_events(stub) if w == "edit_done")
+    tangents = [c for c in done["edit"]["cuts"] if c["kind"] == "tangent"]
+    cut = [t for t in sc["tangents"] if t["decision"] == "cut"]
+    assert [c["text"] for c in tangents] == [t["topic"] for t in cut] and tangents
+    before = (d / "script.json").stat().st_mtime_ns
+    edit_job(stub, script=sc)
+    assert worker.run_once(env) is True
+    assert (d / "script.json").stat().st_mtime_ns == before
+
+
+def test_clip_job_for_new_reel_takes_metadata_from_script(stub_env, tmp_path):
+    stub, env = stub_env
+    env = script_env(env)
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    script = put_scripts(stub)[0]
+    script["status"] = "approved"
+    script["reels"][0]["decision"] = "skip"
+    reel = script["reels"][0]
+    clips_path = tmp_path / "data" / "ep1" / "work" / "clips.json"
+    clips_path.write_text("[]")
+    stub.episode["script"] = script
+    clip_job(stub, key=reel["id"], start=reel["start"], end=reel["end"], layout="split")
+    assert worker.run_once(env) is True
+    entry = json.loads(clips_path.read_text())[0]
+    assert entry["id"] == reel["id"] and entry["title"] == reel["title"] and entry["caption"] == reel["caption"]
+    assert reel["id"] in stub.clips
+def test_posters_uploaded_after_video(stub_env):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video", "poster"]
+    assert stub.posters["clip01"][:3] == b"\xff\xd8\xff"
+    assert stub.poster_ctype == "image/jpeg"
+    stub.uploads.clear()
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video", "poster"]
+
+
+def test_poster_failure_does_not_fail_job(stub_env, monkeypatch):
+    stub, env = stub_env
+    auto_confirm(stub)
+    stub.poster_fail = True
+    assert worker.run_once(env) is True
+    assert [1 for w, _ in stub.events if w == "done"] and not [1 for w, _ in stub.events if w == "fail"]
+    stub.poster_fail = False
+    stub.events.clear()
+    stub.uploads.clear()
+    monkeypatch.setattr(worker.render, "poster", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ffmpeg died")))
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video"] and "clip_rendered" in [w for w, _ in stub.events]

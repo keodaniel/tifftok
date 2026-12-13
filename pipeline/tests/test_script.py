@@ -1,0 +1,278 @@
+import json
+
+import pytest
+import yaml
+
+from podclip import cli, edit as E, llm, script as S, summarize, tighten
+from podclip.config import Config, Speaker
+from podclip.transcript import Word, save, sentences
+
+
+def make_words(n=200, per=5, step=0.5, gap=0.6):
+    """Sentences of `per` words, 0.5 s per word, `gap` s between: sentence i starts at i*(per*step+gap)."""
+    ws, t = [], 0.0
+    for i in range(n):
+        for j in range(per):
+            ws.append(Word(round(t, 3), round(t + 0.4, 3), f"s{i}w{j}" + ("." if j == per - 1 else ""),
+                           "SPEAKER_00" if i < n // 2 else "SPEAKER_01"))
+            t += step
+        t += gap
+    return ws
+
+
+def cfg_for(**sel):
+    cfg = Config(sources={}, speakers={"Wes": Speaker(source="w"), "Tiff": Speaker(source="w")},
+                 speaker_map={"SPEAKER_00": "Wes", "SPEAKER_01": "Tiff"})
+    cfg.selection.min_len, cfg.selection.max_len, cfg.selection.count = 25.0, 60.0, 2
+    for k, v in sel.items():
+        setattr(cfg.selection, k, v)
+    return cfg
+
+
+WORDS = make_words()                   # sentence i starts at 3.1*i, lasts 2.4 s; ~620 s
+SENTS = sentences(WORDS)
+DUR = WORDS[-1].end
+
+
+def reply(**kw):
+    r = {"title": "Why you stopped progressing", "alternatives": ["A", "B", "C"], "summary": "Sum.",
+         "tags": ["#lifting"], "chapters": [{"from": 0, "title": "Intro"}, {"from": 60, "title": "Plateaus"},
+                                             {"from": 120, "title": "Deloads"}],
+         "tangents": [{"from": 20, "to": 30, "topic": "Wes's dog", "reason": "unrelated"}],
+         "reels": [{"from": 50, "to": 65, "title": "R1", "hook": "Stop it", "category": "coaching", "score": 90,
+                    "layout": "wide", "caption": "cap", "reason": "good"},
+                   {"from": 100, "to": 115, "title": "R2", "score": 70},
+                   {"from": 140, "to": 155, "title": "R3", "score": 40}]}
+    r.update(kw)
+    return json.dumps(r)
+
+
+def test_prompt_has_indices_names_and_rules():
+    p = S.build_prompt(SENTS, cfg_for(), {"SPEAKER_00": "Wes", "SPEAKER_01": "Tiff"})
+    assert "[0] [0:00] Wes: s0w0 s0w1" in p
+    assert "[150] [7:45] Tiff:" in p
+    assert "tangents" in p and "never in the first or last 30" in p and "25-60 seconds" in p
+    assert "PREVIOUS SCRIPT" not in p
+    assert "SPEAKER_00" not in p
+    # unnamed label falls back to the raw label
+    assert "SPEAKER_00: s0w0" in S.build_prompt(SENTS, cfg_for())
+
+
+def test_prompt_with_previous_and_feedback():
+    prev = S.validate(S.parse(reply(), SENTS, cfg_for()), SENTS, DUR, cfg_for())
+    prev["tangents"][0]["decision"] = "keep"
+    p = S.build_prompt(SENTS, cfg_for(), None, prev, "more deload reels")
+    assert "more deload reels" in p and "tangent [20-30]" in p and ": keep" in p and "reel [50-65]" in p
+
+
+def test_parse_maps_indices_to_times_and_ids():
+    sc = S.parse(reply(), SENTS, cfg_for())
+    t = sc["tangents"][0]
+    assert t["start"] == SENTS[20].start and t["end"] == SENTS[30].end
+    assert t["id"] == S.make_id("tangent", SENTS[20].start) and t["id"].startswith("t") and len(t["id"]) == 9
+    assert sc["reels"][0]["id"].startswith("r") and sc["reels"][0]["layout"] == "wide"
+    assert sc["tags"] == ["lifting"] and sc["chapters"][1]["at"] == SENTS[60].start
+    # out-of-range and swapped indices are clamped
+    sc = S.parse(reply(tangents=[{"from": 30, "to": 9999}]), SENTS, cfg_for())
+    assert sc["tangents"][0]["end"] == SENTS[-1].end and sc["tangents"][0]["start"] == SENTS[30].start
+    with pytest.raises(ValueError):
+        S.parse('{"summary": "x"}', SENTS, cfg_for())
+
+
+def test_validate_rules_and_defaults():
+    cfg = cfg_for()
+    tangents = [{"from": 20, "to": 30}, {"from": 40, "to": 42},        # second: 3 sentences < 20 s
+                {"from": 1, "to": 15},                                   # inside the first 30 s? starts 3.1 s
+                {"from": 25, "to": 35},                                  # overlaps the first tangent
+                {"from": len(SENTS) - 12, "to": len(SENTS) - 1}]         # inside the last 30 s
+    reels = [{"from": 50, "to": 65, "score": 90}, {"from": 60, "to": 75, "score": 50},   # overlaps the first
+             {"from": 22, "to": 38, "score": 99},                                         # inside a tangent
+             {"from": 100, "to": 102, "score": 80},                                       # too short
+             {"from": 140, "to": 190, "score": 60},                                       # too long: trimmed
+             {"from": 80, "to": 95, "score": 30}]
+    sc = S.validate(S.parse(reply(tangents=tangents, reels=reels), SENTS, cfg), SENTS, DUR, cfg)
+    assert [t["start"] for t in sc["tangents"]] == [SENTS[20].start]
+    assert all(t["decision"] == "cut" for t in sc["tangents"])
+    starts = [r["start"] for r in sc["reels"]]
+    assert starts == sorted(starts)
+    assert SENTS[50].start in starts and SENTS[60].start not in starts and SENTS[22].start not in starts
+    assert SENTS[100].start not in starts
+    long = next(r for r in sc["reels"] if r["start"] == SENTS[140].start)
+    assert 25 <= long["end"] - long["start"] <= 60
+    by = {r["start"]: r for r in sc["reels"]}
+    assert by[SENTS[50].start]["decision"] == "make" and by[SENTS[140].start]["decision"] == "make"
+    assert by[SENTS[80].start]["decision"] == "skip"           # only the top `count` (2) are made
+    assert not any(a["start"] < b["end"] and a["end"] > b["start"] for a in sc["reels"] for b in sc["reels"] if a is not b)
+    assert sc["chapters"][0]["at"] == 0.0 and len(sc["chapters"]) >= 3
+
+
+def test_validate_caps_reels_at_15():
+    reels = [{"from": 10 * k, "to": 10 * k + 9, "score": k} for k in range(1, 30)]
+    cfg = cfg_for(min_len=20.0)
+    sc = S.validate(S.parse(reply(tangents=[], reels=reels), SENTS, cfg), SENTS, DUR, cfg)
+    assert len(sc["reels"]) == 15
+
+
+def test_revise_ids_carries_decisions():
+    cfg = cfg_for()
+    old = S.validate(S.parse(reply(), SENTS, cfg), SENTS, DUR, cfg)
+    old["tangents"][0]["decision"] = "keep"
+    old["reels"][0]["decision"] = "skip"
+    new = S.validate(S.parse(reply(), SENTS, cfg), SENTS, DUR, cfg)
+    S.revise_ids(new, old)
+    assert new["tangents"][0]["decision"] == "keep" and new["reels"][0]["decision"] == "skip"
+    other = S.validate(S.parse(reply(tangents=[{"from": 70, "to": 80}]), SENTS, cfg), SENTS, DUR, cfg)
+    S.revise_ids(other, old)
+    assert other["tangents"][0]["decision"] == "cut"           # new stretch keeps its default
+
+
+def test_write_one_call_and_revision(monkeypatch):
+    cfg = cfg_for()
+    calls = []
+
+    def fake(c, prompt, max_tokens=4000):
+        calls.append((prompt, max_tokens))
+        return reply()
+
+    monkeypatch.setattr(llm, "ask", fake)
+    sc = S.write(cfg, WORDS, {"SPEAKER_00": "Wes"})
+    assert len(calls) == 1 and calls[0][1] == 8000 and sc["status"] == "proposed" and "warning" not in sc
+    sc["tangents"][0]["decision"] = "keep"
+    rev = S.write(cfg, WORDS, None, sc, "keep the dog story")
+    assert len(calls) == 2 and "keep the dog story" in calls[1][0]
+    assert rev["tangents"][0]["decision"] == "keep"
+    assert [f["text"] for f in rev["feedback"]] == ["keep the dog story"]
+
+
+def test_write_fallback_without_key(monkeypatch):
+    monkeypatch.delenv("NO_SUCH_KEY", raising=False)
+    cfg = cfg_for(api_key_env="NO_SUCH_KEY")
+    sc = S.write(cfg, WORDS)
+    assert "warning" in sc and sc["tangents"] == [] and sc["reels"] == []
+    assert sc["title"].startswith("s0w0") and sc["chapters"][0]["at"] == 0.0 and len(sc["chapters"]) >= 3
+    # failed revision keeps the previous script and its decisions
+    prev = {**sc, "tangents": [{"id": "tx", "start": 40.0, "end": 70.0, "decision": "keep"}]}
+    rev = S.write(cfg, WORDS, None, prev, "more")
+    assert rev["tangents"][0]["decision"] == "keep" and "warning" in rev and rev["feedback"][0]["text"] == "more"
+
+
+def test_clips_from_script_shape():
+    cfg = cfg_for()
+    sc = S.validate(S.parse(reply(), SENTS, cfg), SENTS, DUR, cfg)
+    clips = S.clips_from_script(sc)
+    assert [c["id"] for c in clips] == [r["id"] for r in sc["reels"] if r["decision"] == "make"]
+    assert set(clips[0]) == {"id", "start", "end", "title", "hook", "category", "score", "layout", "caption", "reason"}
+    assert S.clips_from_script({"reels": [{"id": "r1", "start": 1, "end": 30, "decision": "skip"}]}) == []
+
+
+# --- tighten ---------------------------------------------------------------------------
+def test_tighten_tangent_cut_and_restore():
+    ws = make_words(40)
+    # a filler and a long pause inside the tangent, and a pause outside
+    ws[100] = Word(ws[100].start, ws[100].end, "um", ws[100].speaker)
+    for w in ws[120:]:
+        w.start += 3.0
+        w.end += 3.0
+    lv = {"duration": ws[-1].end + 1, "floor_db": -60.0, "speech_db": -30.0, "gaps": []}
+    tg = {"start": ws[95].start, "end": ws[134].end, "topic": "dog", "decision": "cut"}
+    plain = tighten.tighten(ws, lv)
+    assert any(c["kind"] == "filler" for c in plain["cuts"])
+    e = tighten.tighten(ws, lv, tangents=[tg])
+    tcut = [c for c in e["cuts"] if c["kind"] == "tangent"]
+    assert len(tcut) == 1 and tcut[0]["text"] == "dog" and tcut[0]["id"] == E.cut_id("tangent", tg["start"])
+    # edges follow word boundaries: tail padding after the last word before, head padding before the next
+    assert tcut[0]["start"] == pytest.approx(ws[94].end + tighten.TAIL, abs=1e-3)
+    assert tcut[0]["end"] == pytest.approx(ws[135].start - tighten.HEAD, abs=1e-3)
+    inner = [c for c in e["cuts"] if c["kind"] != "tangent" and c["start"] < tcut[0]["end"] and c["end"] > tcut[0]["start"]]
+    assert inner == []
+    assert e["duration"] < plain["duration"] - 10
+    r = tighten.tighten(ws, lv, restored={tcut[0]["id"]}, tangents=[tg])
+    rc = next(c for c in r["cuts"] if c["kind"] == "tangent")
+    assert rc["restored"] is True and r["duration"] > e["duration"] + 10
+    # a tangent Tiff chose to keep is ignored
+    k = tighten.tighten(ws, lv, tangents=[{**tg, "decision": "keep"}])
+    assert not any(c["kind"] == "tangent" for c in k["cuts"])
+
+
+# --- summarize -------------------------------------------------------------------------
+def test_summarize_from_script_no_llm(monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("no LLM call")
+    monkeypatch.setattr(llm, "ask", boom)
+    cfg = cfg_for()
+    sc = S.validate(S.parse(reply(), SENTS, cfg), SENTS, DUR, cfg)
+    tg = S.cut_tangents(sc)
+    lv = {"duration": DUR + 1, "floor_db": -60.0, "speech_db": -30.0, "gaps": []}
+    e = tighten.tighten(WORDS, lv, tangents=tg)
+    meta = summarize.from_script(sc, WORDS, e)
+    assert meta["title"] == sc["title"] and meta["tags"] == ["lifting"] and meta["alternatives"] == ["A", "B", "C"]
+    ch = meta["chapters"]
+    assert ch[0]["at"] == 0.0 and len(ch) >= 3 and all(b["at"] - a["at"] >= 10 for a, b in zip(ch, ch[1:]))
+    # the Plateaus chapter (sentence 60) sits after the cut tangent, so it moved earlier
+    plateaus = next(c for c in ch if c["title"] == "Plateaus")
+    assert plateaus["at"] < SENTS[60].start
+
+
+# --- CLI -------------------------------------------------------------------------------
+def setup_project(tmp_path, monkeypatch):
+    (tmp_path / "work").mkdir()
+    save(WORDS, tmp_path / "work" / "transcript.json")
+    cfg = {"sources": {"wide": str(tmp_path / "src.mp4")},
+           "speakers": {"left": {"source": "wide"}, "right": {"source": "wide"}},
+           "speaker_map": {"SPEAKER_00": "left", "SPEAKER_01": "right"},
+           "work_dir": "work", "out_dir": "out", "selection": {"api_key_env": "NO_SUCH_KEY_FOR_TEST", "count": 2}}
+    s = tmp_path / "s.yaml"
+    s.write_text(yaml.safe_dump(cfg))
+    monkeypatch.delenv("NO_SUCH_KEY_FOR_TEST", raising=False)
+    return s
+
+
+def test_cli_script_and_clips(tmp_path, monkeypatch, capsys):
+    s = setup_project(tmp_path, monkeypatch)
+    sp = tmp_path / "work" / "script.json"
+    with pytest.raises(SystemExit):                     # no script yet
+        cli.main(["script", str(s), "--clips"])
+    prompts = []
+    monkeypatch.setattr(llm, "ask", lambda c, p, max_tokens=4000: prompts.append(p) or reply())
+    cli.main(["script", str(s)])
+    sc = json.loads(sp.read_text())
+    assert sc["status"] == "proposed" and len(sc["reels"]) == 3 and "left: s0w0" in prompts[0]
+    with pytest.raises(SystemExit):                     # not approved yet
+        cli.main(["script", str(s), "--clips"])
+    sc["tangents"][0]["decision"] = "keep"
+    sp.write_text(json.dumps(sc))
+    cli.main(["script", str(s), "--feedback", "keep the dog"])
+    rev = json.loads(sp.read_text())
+    assert rev["tangents"][0]["decision"] == "keep" and rev["feedback"][0]["text"] == "keep the dog"
+    assert "keep the dog" in prompts[1]
+    rev["status"] = "approved"
+    sp.write_text(json.dumps(rev))
+    cli.main(["script", str(s), "--clips"])
+    clips = json.loads((tmp_path / "work" / "clips.json").read_text())
+    assert [c["id"] for c in clips] == [r["id"] for r in rev["reels"] if r["decision"] == "make"] and len(clips) == 2
+    for r in rev["reels"]:
+        r["decision"] = "skip"
+    sp.write_text(json.dumps(rev))
+    with pytest.raises(SystemExit):
+        cli.main(["script", str(s), "--clips"])
+
+
+def test_cli_tighten_and_summarize_use_approved_script(tmp_path, monkeypatch):
+    s = setup_project(tmp_path, monkeypatch)
+    (tmp_path / "work" / "levels.json").write_text(json.dumps(
+        {"duration": DUR + 1, "floor_db": -60.0, "speech_db": -30.0, "gaps": []}))
+    cfg = cfg_for()
+    sc = S.validate(S.parse(reply(), SENTS, cfg), SENTS, DUR, cfg)
+    sp = tmp_path / "work" / "script.json"
+    sp.write_text(json.dumps(sc))                       # proposed: ignored
+    cli.main(["tighten", str(s)])
+    assert not any(c["kind"] == "tangent" for c in json.loads((tmp_path / "work" / "edit.json").read_text())["cuts"])
+    sc["status"] = "approved"
+    sp.write_text(json.dumps(sc))
+    cli.main(["tighten", str(s)])
+    e = json.loads((tmp_path / "work" / "edit.json").read_text())
+    assert any(c["kind"] == "tangent" for c in e["cuts"])
+    monkeypatch.setattr(llm, "ask", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no LLM")))
+    cli.main(["summarize", str(s)])
+    meta = json.loads((tmp_path / "out" / "episode.json").read_text())
+    assert meta["title"] == sc["title"]

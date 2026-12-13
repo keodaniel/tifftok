@@ -15,6 +15,9 @@
                                     plus a 5 s audio sample per voice (needs transcript.json and setup.json)
   podclip preview    session.yaml   one still per layout -> work/previews/*.jpg (--at SECONDS)
   podclip stats      transcript.json   speakers, fillers ("um", "uh") and word counts of a transcript
+  podclip script     session.yaml   one LLM pass -> work/script.json (tangents to cut, Reels, title, chapters)
+                                    (--feedback TEXT revises the existing script; --clips writes clips.json from
+                                    the approved script's Reels marked make)
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 
 Full episode in landscape (task 07; needs transcript.json, uses a confirmed setup.json for close-ups):
@@ -36,6 +39,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import captions, config, episode, faces, probe, render, shots, summarize, tighten, transcript
+from . import script as scriptlib
 from . import edit as editlib
 from .select import select
 
@@ -74,6 +78,31 @@ def cmd_select(cfg, a):
     for c in clips:
         print(f"{c['id']}  {c['start']:8.1f}-{c['end']:8.1f}  ({c['end'] - c['start']:4.1f}s)  {c['title']}")
     print(f"-> {p}")
+
+
+def cmd_script(cfg, a):
+    p = scriptlib.path(cfg)
+    if a.clips:
+        sc = scriptlib.load(cfg)
+        if not sc or sc.get("status") != "approved":
+            sys.exit(f"{p} is not an approved script: nothing to make")
+        clips = scriptlib.clips_from_script(sc)
+        if not clips:
+            sys.exit("the approved script has no Reels marked make")
+        (cfg.work / "clips.json").write_text(json.dumps(clips, indent=2))
+        for c in clips:
+            print(f"{c['id']}  {c['start']:8.1f}-{c['end']:8.1f}  ({c['end'] - c['start']:4.1f}s)  {c['title']}")
+        print(f"-> {cfg.work / 'clips.json'}")
+        return
+    words = _words(cfg)
+    previous = scriptlib.load(cfg) if a.feedback else None
+    sc = scriptlib.write(cfg, words, scriptlib.speaker_names(cfg, words), previous, a.feedback)
+    p.write_text(json.dumps(sc, indent=1))
+    if sc.get("warning"):
+        print(f"Note: {sc['warning']}")
+    cut = sum(t["end"] - t["start"] for t in sc["tangents"])
+    print(f"{sc['title']!r}: {len(sc['tangents'])} tangents ({cut:.0f}s), {len(sc['reels'])} Reels, "
+          f"{len(sc['chapters'])} chapters -> {p}")
 
 
 def _clips(cfg, only):
@@ -318,7 +347,7 @@ def _ep_paths(cfg):
     return {"transcript": w / "transcript.json", "levels": w / "levels.json", "edit": w / "edit.json",
             "overrides": w / "edit_overrides.json", "shots": w / "episode" / "shots.json",
             "chunks": w / "episode", "audio": w / "episode" / "audio.wav", "srt": o / "episode.srt",
-            "video": o / "episode.mp4", "meta": o / "episode.json", "text": o / "episode.txt"}
+            "script": w / "script.json", "video": o / "episode.mp4", "meta": o / "episode.json", "text": o / "episode.txt"}
 
 
 def _need(cfg, name: str) -> Path:
@@ -350,7 +379,9 @@ def cmd_tighten(cfg, a):
     words = _words(cfg)
     lv = json.loads(_need(cfg, "levels").read_text())
     profile = getattr(a, "profile", None) or cfg.edit.profile
-    e = tighten.tighten(words, lv, profile, editlib.load_overrides(P["overrides"]))
+    sc = scriptlib.load_approved(cfg)
+    e = tighten.tighten(words, lv, profile, editlib.load_overrides(P["overrides"]),
+                        tangents=scriptlib.cut_tangents(sc) if sc else None)
     editlib.save(e, P["edit"])
     kinds = defaultdict(int)
     for c in e["cuts"]:
@@ -408,7 +439,9 @@ def cmd_episode_render(cfg, a):
 def cmd_summarize(cfg, a):
     P = _ep_paths(cfg)
     e = editlib.load(_need(cfg, "edit"))
-    meta = summarize.summarize(cfg, _words(cfg), e)
+    sc = scriptlib.load_approved(cfg)
+    words = _words(cfg)
+    meta = summarize.from_script(sc, words, e) if sc else summarize.summarize(cfg, words, e)
     P["meta"].parent.mkdir(parents=True, exist_ok=True)
     P["meta"].write_text(json.dumps(meta, indent=1))
     P["text"].write_text(summarize.description(meta) + "\n")
@@ -424,13 +457,14 @@ def cmd_episode(cfg, a):
         cmd_levels(cfg, a)
     profile = getattr(a, "profile", None)
     old = editlib.load(P["edit"]).get("profile") if P["edit"].exists() else None
-    if _stale(P["edit"], P["levels"], P["overrides"]) or (profile and profile != old):
+    sc_in = P["script"] if scriptlib.load_approved(cfg) else P["script"].with_name("script.none")
+    if _stale(P["edit"], P["levels"], P["overrides"], sc_in) or (profile and profile != old):
         cmd_tighten(cfg, a)
     setup = cfg.work / "setup.json"
     if _stale(P["shots"], P["edit"], setup) or _stale(P["srt"], P["edit"]):
         cmd_episode_plan(cfg, a)
     cmd_episode_render(cfg, a)
-    if _stale(P["meta"], P["edit"]):
+    if _stale(P["meta"], P["edit"], sc_in):
         cmd_summarize(cfg, a)
 
 
@@ -452,6 +486,10 @@ def main(argv=None):
         if name in ("render", "run"):
             p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
                            help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
+    p = sub.add_parser("script", help="one LLM pass -> work/script.json for Tiff's review")
+    p.add_argument("config")
+    p.add_argument("--feedback", help="Tiff's notes: revise the existing script")
+    p.add_argument("--clips", action="store_true", help="write clips.json from the approved script's Reels")
     for name in ("levels", "tighten", "episode-plan", "episode-render", "summarize", "episode"):
         p = sub.add_parser(name)
         p.add_argument("config")

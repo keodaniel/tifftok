@@ -34,6 +34,12 @@ export const msgSetup = (episodeId: string, title: string): Message => ({
   url: `/#/e/${episodeId}/setup`,
   route: `#/e/${episodeId}/setup`,
 });
+export const msgScript = (episodeId: string, title: string): Message => ({
+  title: "Script ready to review",
+  body: trunc(title, 120),
+  url: `/#/e/${episodeId}/script`,
+  route: `#/e/${episodeId}/script`,
+});
 export const msgEditReady = (episodeId: string, title: string): Message => ({
   title: "Full episode ready",
   body: trunc(title, 120),

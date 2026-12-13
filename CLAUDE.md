@@ -20,10 +20,10 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 116 tests (2 skipped)
-cd server && pip install -e . && pytest -q            # 28 tests (needs pipeline installed)
-cd web && npm install && npm test && npm run build    # 58 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 36 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 120 tests (2 skipped)
+cd server && pip install -e . && pytest -q            # 30 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 94 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 43 tests
 podclip run session.yaml                              # see pipeline/README.md
 podclip episode session.yaml                          # full episode in landscape (task 07)
 ```

@@ -224,6 +224,24 @@ def still(cfg: Config, layout: str, at: float, out: Path, speakers: list[str]) -
     return _run_still(command(cfg, plan, [], out, still=True), out)
 
 
+POSTER_SIZE = (540, 960)
+
+
+def poster(video_path, out_path, at: float | None = None) -> Path:
+    """A 540x960 JPEG poster of a rendered clip: the frame at `at`, default 1.0 s (the middle if the clip is
+    shorter than 2 s)."""
+    from .probe import probe as probe_media
+    video_path, out = Path(video_path), Path(out_path)
+    if at is None:
+        dur = probe_media(video_path)["duration"] or 0.0
+        at = 1.0 if dur >= 2.0 else dur / 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    w, h = POSTER_SIZE
+    return _run_still(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, at):.3f}",
+                       "-i", str(video_path), "-frames:v", "1", "-vf", f"scale={w}:{h}:flags=lanczos,setsar=1",
+                       "-q:v", "3", str(out.resolve())], out)
+
+
 def land_still(cfg: Config, at: float, out: Path, w: int = 1920, h: int = 1080) -> Path:
     """The whole frame of the audio source's camera as a w x h JPEG (letterboxed if not 16:9)."""
     s = cfg.sources[cfg.audio]
