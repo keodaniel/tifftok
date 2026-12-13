@@ -37,7 +37,7 @@ targets:
     info:
       path: TiffTok/Info.plist
       properties:
-        CFBundleDisplayName: TiffTok
+        CFBundleDisplayName: Podclip
         ServerURL: https://clips.tanktiff.com
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
