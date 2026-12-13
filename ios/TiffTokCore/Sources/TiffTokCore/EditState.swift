@@ -43,9 +43,3 @@ public extension JSONValue {
     }
 }
 
-public extension Chapter {
-    init(at: Double, title: String) {
-        self.at = at
-        self.title = title
-    }
-}

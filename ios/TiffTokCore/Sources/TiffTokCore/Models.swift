@@ -257,6 +257,11 @@ public struct EditList: Codable, Equatable, Sendable {
 public struct Chapter: Codable, Equatable, Sendable {
     public var at: Double
     public var title: String
+
+    public init(at: Double, title: String) {
+        self.at = at
+        self.title = title
+    }
 }
 
 public struct EpisodeMeta: Codable, Equatable, Sendable {
