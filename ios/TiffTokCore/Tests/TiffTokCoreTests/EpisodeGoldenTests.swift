@@ -30,14 +30,14 @@ private struct SrtCase: Decodable {
 
 private struct SrtGolden: Decodable { var cases: [SrtCase] }
 
-private func load<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
+private func loadGolden<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
     let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
     return try JSONDecoder().decode(T.self, from: Data(contentsOf: url))
 }
 
 final class EpisodeGoldenTests: XCTestCase {
     func testPlanMatchesPython() throws {
-        let golden = try load("golden_episode", as: EpisodeGolden.self)
+        let golden = try loadGolden("golden_episode", as: EpisodeGolden.self)
         XCTAssertGreaterThanOrEqual(golden.cases.count, 10)
         for c in golden.cases {
             let got = EpisodePlanner.plan(keep: c.keep, words: c.words, setup: c.setup,
@@ -72,7 +72,7 @@ final class EpisodeGoldenTests: XCTestCase {
     }
 
     func testSrtMatchesPython() throws {
-        let golden = try load("golden_srt", as: SrtGolden.self)
+        let golden = try loadGolden("golden_srt", as: SrtGolden.self)
         XCTAssertGreaterThanOrEqual(golden.cases.count, 4)
         for c in golden.cases {
             XCTAssertEqual(Srt.make(words: c.words, keep: c.keep, hidden: c.hidden), c.expected, c.name)
