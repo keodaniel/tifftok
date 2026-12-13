@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getEpisode, swapSpeakers, type Clip, type Episode } from '../api';
 import { isBusy, statusWord } from '../format';
+import { needsTiff } from '../setup';
 import ClipCard from './ClipCard';
 
 export default function EpisodePage({ id }: { id: string }) {
@@ -64,6 +65,13 @@ export default function EpisodePage({ id }: { id: string }) {
             {processing ? '…' : ''}
           </span>
         </p>
+      )}
+
+      {ep && needsTiff(ep.setup_status) && (
+        <a className="card setup-banner" href={`#/e/${id}/setup`}>
+          <strong>{ep.status === 'waiting_setup' ? 'Waiting for you to check the framing' : 'Check the framing'}</strong>
+          <span>Make sure the right host is on the right side. Tap to review.</span>
+        </a>
       )}
 
       {ep?.status === 'queued' && (

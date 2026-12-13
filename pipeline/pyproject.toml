@@ -11,6 +11,7 @@ dependencies = ["PyYAML>=6"]
 
 [project.optional-dependencies]
 transcribe = ["whisperx>=3.3"]
+faces = ["opencv-python-headless", "numpy"]
 dev = ["pytest"]
 
 [project.scripts]

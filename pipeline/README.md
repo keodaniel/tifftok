@@ -20,6 +20,7 @@ The core needs Python 3.10+, ffmpeg and PyYAML. Transcription additionally needs
 ```bash
 pip install -e .                    # plan / select / render
 pip install -e '.[transcribe]'      # + WhisperX
+pip install -e '.[faces]'           # + OpenCV and numpy: setup / voices (face and mouth detection)
 # or: docker build -t podclip:full --build-arg WHISPERX=1 .
 ```
 
@@ -52,6 +53,35 @@ A hand-written `clips.json` only needs this:
 ```
 
 Optional clip fields: `hook` (on-screen opening title; empty = none) and `layout` (below; unknown or missing = `active_speaker`).
+
+## Speaker setup (`setup`, `voices`, `preview`)
+
+Instead of guessing the crop boxes and which voice sits where, let the pipeline look. Needs the `faces` extra.
+
+```bash
+podclip setup ep12.yaml     # faces at --samples frames (default 40, skipping the first/last 5%) -> work/setup.json + previews
+podclip voices ep12.yaml    # after transcribe: voice -> seat by mouth movement; 5 s audio sample per voice
+podclip preview ep12.yaml   # one still per layout; --at SECONDS (default: both hosts visible, else the middle)
+```
+
+- `setup` exits with code **2** when fewer than two hosts are seen in at least half the frames. It still writes `setup.json` (with the boxes from session.yaml and `"found": false`) and the previews, so someone can fix the framing.
+- `preview` writes 1080×1920 `active_left`, `active_right`, `split`, `wide` (the render's own filter graph with a one-frame plan, logo included, no captions) and 1920×1080 `land_wide` to `work/previews/*.jpg`. It uses the boxes in `setup.json` whatever its status.
+- Face detector: YuNet (`face_detection_yunet_2023mar.onnx`) from `$PODCLIP_YUNET`, else `~/.cache/podclip/`; without the model, OpenCV's Haar cascades. Approach credited in `faces.py` (ghost1412/shorts-generator, MIT).
+
+`work/setup.json`:
+
+```json
+{"frame": [3840, 2160],
+ "hosts": {"left": {"box": [192, 216, 972, 1728], "face": [700, 600, 320, 380], "seen": 0.94},
+           "right": {"box": [2112, 216, 972, 1728], "face": [2800, 640, 300, 360], "seen": 0.91}},
+ "voices": {"SPEAKER_00": "right", "SPEAKER_01": "left"}, "voice_confidence": 0.82,
+ "status": "proposed", "source": "auto", "found": true, "preview_at": 1204.5,
+ "previews": {"active_left": "previews/active_left.jpg", "...": "..."},
+ "samples": {"SPEAKER_00": "previews/voice_speaker_00.m4a"}}
+```
+
+`box` is the crop in source pixels (9:16, centred on the face, 4.5 face heights tall, clamped). `voices` and `samples` are empty until `voices` runs; `voice_confidence` is 0..1 (0 when both mouths move alike). Paths are relative to `work/`. `status` is `proposed` or `confirmed`.
+When `status` is `confirmed`, every command loads it: `hosts.left/right` boxes replace the boxes of the speakers named `left`/`right` (otherwise the first/second configured speaker), and `voices` replace `speaker_map`.
 
 ## Layouts
 

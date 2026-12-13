@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listEpisodes, type EpisodeSummary } from '../api';
 import { isBusy, statusWord } from '../format';
+import { needsTiff } from '../setup';
 
 export default function EpisodeList() {
   const [eps, setEps] = useState<EpisodeSummary[] | null>(null);
@@ -42,6 +43,7 @@ export default function EpisodeList() {
             <li key={e.id}>
               <a className="row" href={`#/e/${e.id}`}>
                 <span className="row-title">{e.title}</span>
+                {needsTiff(e.setup_status) && <span className="badge badge-check">Check framing</span>}
                 <span className={`status status-${e.status}`}>
                   {statusWord(e.status, e.stage, e.clip_count)}
                 </span>

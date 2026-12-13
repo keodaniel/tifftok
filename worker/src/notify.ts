@@ -28,6 +28,12 @@ export const msgFailed = (episodeId: string, title: string, error: string): Mess
   url: `/#/e/${episodeId}`,
   route: `#/e/${episodeId}`,
 });
+export const msgSetup = (episodeId: string, title: string): Message => ({
+  title: `Check the framing for ${trunc(title, 80)}`,
+  body: "Confirm who is on screen before the clips are made.",
+  url: `/#/e/${episodeId}/setup`,
+  route: `#/e/${episodeId}/setup`,
+});
 export const msgClipUpdated = (episodeId: string, clipId: string, clipTitle: string): Message => ({
   title: "Clip updated",
   body: clipTitle,

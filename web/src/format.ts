@@ -7,6 +7,7 @@ const STAGE_WORDS: Record<Stage, string> = {
   selecting: 'Picking clips',
   rendering: 'Rendering clips',
   uploading: 'Saving clips',
+  waiting_setup: 'Waiting for you to check the framing',
 };
 
 export function statusWord(status: Status, stage: Stage | null, clipCount = 0): string {
@@ -17,6 +18,8 @@ export function statusWord(status: Status, stage: Stage | null, clipCount = 0): 
       return 'Waiting';
     case 'processing':
       return (stage && STAGE_WORDS[stage]) || 'Processing';
+    case 'waiting_setup':
+      return 'Waiting for you to check the framing';
     case 'ready':
       return `Ready · ${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}`;
     case 'failed':
@@ -24,7 +27,7 @@ export function statusWord(status: Status, stage: Stage | null, clipCount = 0): 
   }
 }
 
-export const isBusy = (s: Status) => s === 'uploading' || s === 'queued' || s === 'processing';
+export const isBusy = (s: Status) => s === 'uploading' || s === 'queued' || s === 'processing' || s === 'waiting_setup';
 
 export function mmss(sec: number): string {
   const s = Math.max(0, Math.round(sec));

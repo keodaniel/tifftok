@@ -60,8 +60,10 @@ def fit(box: list[int] | None, aspect: float, fw: int, fh: int) -> tuple[int, in
     return w, h, _even(x) if x > 1 else 0, _even(y) if y > 1 else 0
 
 
-def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: bool = False) -> list[str]:
-    """`captions`: ASS files burned in order (captions, then brand); the logo goes on top of them."""
+def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: bool = False,
+            still: bool = False) -> list[str]:
+    """`captions`: ASS files burned in order (captions, then brand); the logo goes on top of them.
+    `still`: write one JPEG frame (`out`) instead of a video: same filter graph, no audio."""
     o = cfg.output
     b = cfg.brand
     logo = cfg.path(b.logo).resolve() if b.logo else None
@@ -134,6 +136,10 @@ def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: b
         chains.append(f"[{len(order)}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa={b.logo_opacity}[lg]")
         chains.append(f"{vout}[lg]overlay={x}:{y}:shortest=1[vl]")
         vout = "[vl]"
+    if still:
+        args.remove("-stats")
+        return args + ["-filter_complex", ";".join(chains), "-map", vout, "-frames:v", "1", "-q:v", "2",
+                       str(out.resolve())]
     chains.append(f"[{idx[cfg.audio]}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
                   f"loudnorm=I={o.loudness}:TP=-1.5:LRA=11,aresample=48000[aout]")
 
@@ -158,4 +164,71 @@ def render(cfg: Config, plan_path: Path, out: Path, preview: bool = False, plan:
         files.append(brand)
     out.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(command(cfg, plan, files, out, preview), check=True, cwd=plan_path.parent)
+    return out
+
+
+# --- stills and decoding helpers (setup previews, face and voice sampling) ---------
+STILL_SECONDS = 0.2  # a still plan is this long: enough for a frame after trim and fps
+
+
+def still(cfg: Config, layout: str, at: float, out: Path, speakers: list[str]) -> Path:
+    """One 1080x1920 JPEG of `layout` (active_speaker | split | wide) at master time `at`,
+    through the same filter graph as a render (logo included, no captions)."""
+    if layout == "split":
+        sh = {"layout": "dual", "speakers": speakers[:2]}
+    elif layout == "wide":
+        sh = {"layout": "wide", "speakers": []}
+    else:
+        sh = {"layout": "single", "speakers": speakers[:1]}
+    sh = {"start": at, "end": at + STILL_SECONDS, **sh}
+    plan = {"start": at, "end": at + STILL_SECONDS, "shots": [sh]}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(command(cfg, plan, [], out, still=True), check=True)
+    return out
+
+
+def land_still(cfg: Config, at: float, out: Path, w: int = 1920, h: int = 1080) -> Path:
+    """The whole frame of the audio source's camera as a w x h JPEG (letterboxed if not 16:9)."""
+    s = cfg.sources[cfg.audio]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
+          f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0, at + s.offset):.3f}",
+                    "-i", str(cfg.path(s.path)), "-frames:v", "1", "-vf", vf, "-q:v", "2", str(out)], check=True)
+    return out
+
+
+def frames(path: str, start: float, dur: float, fps: float, width: int | None = None):
+    """Decode raw BGR frames: (w, h, iterator of bytes), `fps` per second from `start`, scaled to `width`."""
+    fw, fh = probe(path)
+    w = _even(min(width, fw)) if width else fw - fw % 2
+    h = _even(fh * w / fw)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", f"{max(0, start):.3f}", "-t", f"{dur:.3f}",
+           "-i", path, "-an", "-vf", f"fps={fps},scale={w}:{h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+
+    def it():
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        try:
+            n = w * h * 3
+            while len(buf := p.stdout.read(n)) == n:
+                yield buf
+        finally:
+            p.stdout.close()
+            p.kill()
+            p.wait()
+    return w, h, it()
+
+
+def pcm(path: str, rate: int = 8000) -> bytes:
+    """The audio as mono signed 16-bit little-endian PCM."""
+    return subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", path, "-vn", "-ac", "1",
+                           "-ar", str(rate), "-f", "s16le", "-"], check=True, capture_output=True).stdout
+
+
+def audio_sample(path: str, start: float, dur: float, out: Path) -> Path:
+    """A mono AAC excerpt (.m4a)."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0, start):.3f}",
+                    "-t", f"{dur:.3f}", "-i", path, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", str(out)],
+                   check=True)
     return out
