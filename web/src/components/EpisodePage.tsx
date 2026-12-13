@@ -6,7 +6,7 @@ import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import ClipCard from './ClipCard';
 import FullEpisodeCard from './FullEpisodeCard';
 
-export default function EpisodePage({ id }: { id: string }) {
+export default function EpisodePage({ id }: { id: string; tab?: "clips" | "full" }) {
   const [data, setData] = useState<{ episode: Episode; clips: Clip[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [swapping, setSwapping] = useState(false);

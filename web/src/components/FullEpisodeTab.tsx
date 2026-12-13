@@ -17,7 +17,7 @@ const PROFILES: { id: EditProfile; label: string; note: string }[] = [
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function FullEpisodePage({ id }: { id: string }) {
+export default function FullEpisodeTab({ id }: { id: string; episodeStatus?: import("../api").Status }) {
   const [info, setInfo] = useState<EditInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
