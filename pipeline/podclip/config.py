@@ -60,7 +60,7 @@ class Brand:
     hook_seconds: float = 2.5
     hook_font: str = "Anton"
     hook_bold: bool = False
-    hook_italic: bool = True    # slanted, like the P2P lettering
+    hook_italic: bool = False   # libass sizes the box on upright glyphs: italic text overhangs its right edge
     hook_size: int = 96
     hook_color: str = "FFFFFF"
     hook_box: str = "7A12D4"    # colour of the box behind the hook (P2P purple); "" = outline only
@@ -106,6 +106,14 @@ class Transcription:
 
 
 @dataclass
+class Edit:
+    """Full episode in landscape (task 07)."""
+    enabled: bool = True
+    profile: str = "balanced"           # light | balanced | tight (pause table in docs/spec.md)
+    chunk_seconds: float = 300.0        # video rendered in chunks of about this length
+
+
+@dataclass
 class Config:
     sources: dict[str, Source]
     speakers: dict[str, Speaker]
@@ -119,6 +127,7 @@ class Config:
     brand: Brand = field(default_factory=Brand)
     selection: Selection = field(default_factory=Selection)
     transcription: Transcription = field(default_factory=Transcription)
+    edit: Edit = field(default_factory=Edit)
     base_dir: Path = Path(".")
 
     # --- resolved paths -------------------------------------------------
@@ -204,11 +213,13 @@ def load(path: str | Path) -> Config:
         if sp.box is not None and len(sp.box) != 4:
             raise ValueError(f"speakers.{name}.box must be [x, y, w, h]")
     sections = {"rules": Rules, "captions": Captions, "output": Output, "brand": Brand,
-                "selection": Selection, "transcription": Transcription}
+                "selection": Selection, "transcription": Transcription, "edit": Edit}
     kwargs = {k: _build(c, raw.pop(k, None), k) for k, c in sections.items()}
     cfg = Config(sources=sources, speakers=speakers, base_dir=path.parent.resolve(), **kwargs, **raw)
     if cfg.brand.logo_corner not in ("tl", "tr", "bl", "br"):
         raise ValueError("brand.logo_corner must be tl, tr, bl or br")
+    if cfg.edit.profile not in ("light", "balanced", "tight"):
+        raise ValueError("edit.profile must be light, balanced or tight")
     if cfg.audio not in cfg.sources:
         raise ValueError(f"audio_source '{cfg.audio}' is not in sources")
     setup = load_setup(cfg)

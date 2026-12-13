@@ -64,6 +64,8 @@ class Stub:
         self.auth = set()
         self.setup = {"status": "none", "source": None, "setup": None, "swap_speakers": 0}
         self.setup_files = {}
+        self.edit_parts = {}
+        self.edit_srt = b""
         stub = self
 
         class H(BaseHTTPRequestHandler):
@@ -91,6 +93,23 @@ class Stub:
                     stub.events[-1][1]["_id"] = parts[4]
                     return self.reply(200, b'{"ok":true}')
                 what = parts[5]
+                if what == "edit":  # /api/worker/episodes/<id>/edit/<stage|fail|upload|srt|done>[/<n>|/complete]
+                    data = self.body()
+                    sub = parts[6].split("?")[0]
+                    if sub == "upload" and len(parts) == 7:
+                        stub.events.append(("edit_upload_start", {}))
+                        return self.reply(200, b'{"uploadId":"U1"}')
+                    if sub == "upload" and parts[7].split("?")[0] != "complete":
+                        n = int(parts[7].split("?")[0])
+                        stub.edit_parts[n] = data
+                        stub.events.append(("edit_part", {"n": n, "query": self.path.split("?")[1], "size": len(data)}))
+                        return self.reply(200, json.dumps({"etag": f"etag{n}"}).encode())
+                    if sub == "srt":
+                        stub.edit_srt = data
+                        stub.events.append(("edit_srt", {}))
+                        return self.reply(200, b'{"ok":true}')
+                    stub.events.append((f"edit_{parts[7] if sub == 'upload' else sub}", json.loads(data)))
+                    return self.reply(200, b'{"ok":true}')
                 if what == "setup":
                     if len(parts) > 7 and parts[6] == "files":
                         stub.setup_files[parts[7]] = self.body()
@@ -209,14 +228,11 @@ def test_brand_config():
     assert session_config({}, 1920, 1080, {"BRAND_HOOK": "1"})["brand"] == {"hook_title": True}
 
 
-def test_brand_default_logo(tmp_path):
-    logo = tmp_path / "logo.png"
-    assert worker.brand_config({}, logo) == {"hook_title": True}  # no file, no logo
-    logo.write_bytes(b"png")
-    assert worker.brand_config({}, logo)["logo"] == str(logo)
-    assert worker.brand_config({"BRAND_LOGO": ""}, logo)["logo"] == str(logo)
-    assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"}, logo)
-    assert worker.brand_config({"BRAND_LOGO": "/x.png"}, logo)["logo"] == "/x.png"
+def test_brand_no_logo_by_default():
+    assert "logo" not in worker.brand_config({})
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": ""})
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"})
+    assert worker.brand_config({"BRAND_LOGO": "/brand/logo.png"})["logo"] == "/brand/logo.png"
 
 
 def clip_job(stub, **over):
@@ -470,3 +486,80 @@ def test_reprocess_full_replace_survives_setup_wait(stub_env, tmp_path):
     assert worker.run_once(env) is True
     assert "reprocessed" not in [w for w, _ in stub.events]
     assert done_bodies(stub)[0]["replace"] is True
+
+
+def edit_job(stub, **over):
+    job = {"id": "ep1", "title": "T", "size_bytes": len(stub.source), "swap_speakers": 0, "profile": "tight",
+           "restored": [], "generation": 1, "setup": worker.fake_setup(640, 360, {})}
+    job.update(over)
+    stub.queue.append({"edit": job})
+    return job
+
+
+def edit_events(stub):
+    return [(w, b) for w, b in stub.events if w.startswith("edit_")]
+
+
+def test_edit_job_fake_flow(stub_env, tmp_path, monkeypatch):
+    stub, env = stub_env
+    monkeypatch.setattr(worker, "EDIT_PART_SIZE", 100_000)
+    stub.queue.clear()
+    from podclip import edit as editlib
+    rid = editlib.cut_id("pause", 5.0)
+    edit_job(stub, restored=[rid])
+    assert worker.run_once(env) is True
+    ev = edit_events(stub)
+    names = [w for w, _ in ev]
+    assert [b["stage"] for w, b in ev if w == "edit_stage"] == [
+        "downloading", "transcribing", "cutting", "rendering", "writing", "uploading"]
+    assert names.index("edit_upload_start") < names.index("edit_part") < names.index("edit_complete") \
+        < names.index("edit_srt") < names.index("edit_done")
+    parts = [b for w, b in ev if w == "edit_part"]
+    assert [p["n"] for p in parts] == list(range(1, len(parts) + 1)) and len(parts) > 1
+    assert all(p["query"] == "uploadId=U1" for p in parts)
+    assert b"".join(stub.edit_parts[n] for n in sorted(stub.edit_parts)) == \
+        (tmp_path / "data" / "ep1" / "out" / "episode.mp4").read_bytes()
+    complete = next(b for w, b in ev if w == "edit_complete")
+    assert complete == {"uploadId": "U1", "parts": [{"partNumber": n, "etag": f"etag{n}"} for n in range(1, len(parts) + 1)]}
+    assert b"Test caption" in stub.edit_srt
+    done = next(b for w, b in ev if w == "edit_done")
+    assert done["meta"]["title"] and len(done["meta"]["chapters"]) == 3 and done["meta"]["alternatives"]
+    assert "keep" not in done["edit"] and done["edit"]["profile"] == "tight"
+    cut = next(c for c in done["edit"]["cuts"] if c["id"] == rid)
+    assert cut["restored"] is True and {c["kind"] for c in done["edit"]["cuts"]} == {"pause", "filler"}
+    d = tmp_path / "data" / "ep1"
+    assert json.loads((d / "work" / "edit_overrides.json").read_text()) == {"restored": [rid]}
+    assert json.loads((d / "work" / "setup.json").read_text())["status"] == "confirmed"
+    import yaml
+    assert yaml.safe_load((d / "session.yaml").read_text())["edit"] == {"profile": "tight"}
+    assert not [1 for w, _ in stub.events if w in ("fail", "edit_fail")]
+
+
+def test_edit_job_reuses_transcript_and_skips_same_overrides(stub_env, tmp_path):
+    stub, env = stub_env
+    stub.queue.clear()
+    d = tmp_path / "data" / "ep1"
+    (d / "work").mkdir(parents=True)
+    worker.transcript.save(worker.fake_transcript(30), d / "work" / "transcript.json")
+    (d / "work" / "edit_overrides.json").write_text('{"restored": ["cabc"]}')
+    before = (d / "work" / "edit_overrides.json").stat().st_mtime_ns
+    edit_job(stub, restored=["cabc"])
+    assert worker.run_once(env) is True
+    stages = [b["stage"] for w, b in edit_events(stub) if w == "edit_stage"]
+    assert "transcribing" not in stages and stages[0] == "downloading"
+    assert (d / "work" / "edit_overrides.json").stat().st_mtime_ns == before
+    assert any(w == "edit_done" for w, _ in stub.events)
+
+
+def test_edit_job_failure_calls_edit_fail(stub_env, monkeypatch):
+    stub, env = stub_env
+    stub.queue.clear()
+    edit_job(stub)
+
+    def boom(*a, **k):
+        raise worker.JobError("cutting exploded")
+    monkeypatch.setattr(worker, "fake_edit", boom)
+    assert worker.run_once(env) is True
+    fails = [b for w, b in stub.events if w == "edit_fail"]
+    assert fails == [{"error": "cutting exploded"}]
+    assert not [1 for w, _ in stub.events if w in ("edit_done", "fail")]

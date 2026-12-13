@@ -16,6 +16,15 @@
   podclip preview    session.yaml   one still per layout -> work/previews/*.jpg (--at SECONDS)
   podclip stats      transcript.json   speakers, fillers ("um", "uh") and word counts of a transcript
   podclip run        session.yaml   all of the above, skipping steps whose output exists
+
+Full episode in landscape (task 07; needs transcript.json, uses a confirmed setup.json for close-ups):
+  podclip levels         session.yaml   noise floor, speech level, RMS per gap -> work/levels.json
+  podclip tighten        session.yaml   fillers + pauses -> work/edit.json (--profile light|balanced|tight;
+                                        cut ids listed in work/edit_overrides.json {"restored": [...]} stay)
+  podclip episode-plan   session.yaml   landscape shots -> work/episode/shots.json, out/episode.srt
+  podclip episode-render session.yaml   audio master + changed chunks only -> out/episode.mp4
+  podclip summarize      session.yaml   title, alternatives, summary, chapters -> out/episode.json, episode.txt
+  podclip episode        session.yaml   all five, skipping a stage whose output is newer than its inputs
 """
 from __future__ import annotations
 
@@ -26,7 +35,8 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, faces, probe, render, shots, transcript
+from . import captions, config, episode, faces, probe, render, shots, summarize, tighten, transcript
+from . import edit as editlib
 from .select import select
 
 
@@ -302,6 +312,128 @@ def cmd_check(cfg, a):
     print(f"OK: {v['codec']} {v['width']}x{v['height']}, {info['duration']:.0f}s")
 
 
+# --- full episode (task 07) -------------------------------------------------------------
+def _ep_paths(cfg):
+    w, o = cfg.work, cfg.out
+    return {"transcript": w / "transcript.json", "levels": w / "levels.json", "edit": w / "edit.json",
+            "overrides": w / "edit_overrides.json", "shots": w / "episode" / "shots.json",
+            "chunks": w / "episode", "audio": w / "episode" / "audio.wav", "srt": o / "episode.srt",
+            "video": o / "episode.mp4", "meta": o / "episode.json", "text": o / "episode.txt"}
+
+
+def _need(cfg, name: str) -> Path:
+    p = _ep_paths(cfg)[name]
+    if not p.exists():
+        prev = {"levels": "levels", "edit": "tighten", "shots": "episode-plan"}.get(name, "transcribe")
+        sys.exit(f"{p} not found: run `podclip {prev}` first")
+    return p
+
+
+def _stale(out: Path, *inputs: Path) -> bool:
+    """True if `out` is missing or older than any existing input."""
+    if not out.exists():
+        return True
+    t = out.stat().st_mtime
+    return any(i.exists() and i.stat().st_mtime > t for i in inputs)
+
+
+def cmd_levels(cfg, a):
+    words = _words(cfg)
+    lv = probe.levels(cfg.path(cfg.sources[cfg.audio].path), words)
+    p = _ep_paths(cfg)["levels"]
+    p.write_text(json.dumps(lv, indent=1))
+    print(f"noise floor {lv['floor_db']:.1f} dB, speech {lv['speech_db']:.1f} dB, {len(lv['gaps'])} gaps -> {p}")
+
+
+def cmd_tighten(cfg, a):
+    P = _ep_paths(cfg)
+    words = _words(cfg)
+    lv = json.loads(_need(cfg, "levels").read_text())
+    profile = getattr(a, "profile", None) or cfg.edit.profile
+    e = tighten.tighten(words, lv, profile, editlib.load_overrides(P["overrides"]))
+    editlib.save(e, P["edit"])
+    kinds = defaultdict(int)
+    for c in e["cuts"]:
+        if not c["restored"]:
+            kinds[c["kind"]] += 1
+    saved = e["source_duration"] - e["duration"]
+    print(f"{profile}: {e['source_duration']:.0f}s -> {e['duration']:.0f}s (-{saved:.0f}s, "
+          + ", ".join(f"{n} {k}s" for k, n in sorted(kinds.items())) + f", {len(e['hidden'])} hidden fillers)")
+    for f in e["flags"]:
+        print(f"  flag {f['at']:.1f}s: {f['why']}")
+
+
+def _setup_for_episode(cfg):
+    setup = config.load_setup(cfg)
+    if not setup or setup.get("status") != "confirmed":
+        print("No confirmed speaker setup: the whole episode stays wide.")
+        return None
+    return setup
+
+
+def cmd_episode_plan(cfg, a):
+    P = _ep_paths(cfg)
+    words = _words(cfg)
+    e = editlib.load(_need(cfg, "edit"))
+    fw, fh = render.probe(str(cfg.path(cfg.sources[cfg.audio].path)))
+    sh = episode.plan(e, words, _setup_for_episode(cfg), fw, fh, cfg.rules)
+    ch = episode.chunks(sh, cfg.edit.chunk_seconds)
+    warn = episode.warning(fw, fh)
+    if warn:
+        print(f"Note: {warn}")
+    P["shots"].parent.mkdir(parents=True, exist_ok=True)
+    P["shots"].write_text(json.dumps({"shots": sh, "chunks": ch, "warning": warn}, indent=1))
+    P["srt"].parent.mkdir(parents=True, exist_ok=True)
+    P["srt"].write_text(captions.srt(words, e))
+    print(f"{len(sh)} shots in {len(ch)} chunks -> {P['shots']}, {P['srt']}")
+
+
+def cmd_episode_render(cfg, a):
+    P = _ep_paths(cfg)
+    e = editlib.load(_need(cfg, "edit"))
+    plan = json.loads(_need(cfg, "shots").read_text())
+    todo = episode.sync_chunks(plan["chunks"], P["chunks"])
+    if _stale(P["audio"], P["edit"]):
+        print("audio master (loudness over the whole edit)")
+        render.episode_audio(cfg, e, P["audio"])
+    for i, c in enumerate(todo, 1):
+        print(f"chunk {i}/{len(todo)}: {c['name']} ({len(c['shots'])} shots)", flush=True)
+        render.episode_chunk(cfg, c, P["chunks"] / f"{c['name']}.mp4")
+    if todo or _stale(P["video"], P["audio"], P["shots"]):
+        files = [P["chunks"] / f"{c['name']}.mp4" for c in plan["chunks"]]
+        render.episode_join(cfg, files, P["audio"], P["video"])
+    print(f"{len(plan['chunks']) - len(todo)} chunks reused, {len(todo)} rendered -> {P['video']}")
+
+
+def cmd_summarize(cfg, a):
+    P = _ep_paths(cfg)
+    e = editlib.load(_need(cfg, "edit"))
+    meta = summarize.summarize(cfg, _words(cfg), e)
+    P["meta"].parent.mkdir(parents=True, exist_ok=True)
+    P["meta"].write_text(json.dumps(meta, indent=1))
+    P["text"].write_text(summarize.description(meta) + "\n")
+    if meta.get("warning"):
+        print(f"Note: {meta['warning']}")
+    print(f"{meta.get('title', '')!r}, {len(meta.get('chapters', []))} chapters -> {P['meta']}")
+
+
+def cmd_episode(cfg, a):
+    P = _ep_paths(cfg)
+    _need(cfg, "transcript")
+    if _stale(P["levels"], P["transcript"]):
+        cmd_levels(cfg, a)
+    profile = getattr(a, "profile", None)
+    old = editlib.load(P["edit"]).get("profile") if P["edit"].exists() else None
+    if _stale(P["edit"], P["levels"], P["overrides"]) or (profile and profile != old):
+        cmd_tighten(cfg, a)
+    setup = cfg.work / "setup.json"
+    if _stale(P["shots"], P["edit"], setup) or _stale(P["srt"], P["edit"]):
+        cmd_episode_plan(cfg, a)
+    cmd_episode_render(cfg, a)
+    if _stale(P["meta"], P["edit"]):
+        cmd_summarize(cfg, a)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="podclip", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -320,6 +452,11 @@ def main(argv=None):
         if name in ("render", "run"):
             p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
                            help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
+    for name in ("levels", "tighten", "episode-plan", "episode-render", "summarize", "episode"):
+        p = sub.add_parser(name)
+        p.add_argument("config")
+        if name in ("tighten", "episode"):
+            p.add_argument("--profile", choices=tighten.PROFILES, help="pause profile (default: edit.profile)")
     p = sub.add_parser("stats", help="summarize a transcript.json (speakers, fillers)")
     p.add_argument("transcript")
     a = ap.parse_args(argv)
@@ -328,7 +465,7 @@ def main(argv=None):
         return
     cfg = config.load(a.config)
     cfg.work.mkdir(parents=True, exist_ok=True)
-    globals()[f"cmd_{a.cmd}"](cfg, a)
+    globals()[f"cmd_{a.cmd.replace('-', '_')}"](cfg, a)
 
 
 if __name__ == "__main__":

@@ -125,5 +125,12 @@ def test_default_style_is_p2p():
     hook = captions.brand({"hook": "Big lift"}, Brand(), 1080, 1920, 10)
     style = next(l for l in hook.splitlines() if l.startswith("Style: Hook"))
     assert style.startswith("Style: Hook,Anton,96,&H00FFFFFF,") and "&H00D4127A" in style
-    assert ",0,-1,0,0,100,100," in style  # not faux-bold, italic
+    assert ",0,0,0,0,100,100,0,0,4," in style  # not faux-bold, upright (italic overhangs the box), one box
     assert (render.FONTS / "Anton-Regular.ttf").is_file()
+
+
+def test_hook_normal_position_without_logo():
+    from podclip.config import Brand
+    hook = captions.brand({"hook": "Big lift"}, Brand(), 1080, 1920, 10)
+    style = next(l for l in hook.splitlines() if l.startswith("Style: Hook"))
+    assert style.endswith(",8,60,60,300,1")  # top centre, hook_margin_v

@@ -1,6 +1,8 @@
 import InstallHint from './InstallHint';
 import NotifyCard from './NotifyCard';
 import { useCallback, useRef, useState } from 'react';
+import { startEdit } from '../api';
+import MakeEpisodePicker from './MakeEpisodePicker';
 import { sizeLabel } from '../format';
 import { uploadFile } from '../upload';
 import EpisodeList from './EpisodeList';
@@ -10,7 +12,20 @@ type UploadState =
   | { kind: 'uploading'; sent: number; total: number }
   | { kind: 'paused'; detail: string };
 
+const ALSO_KEY = 'tt-also-full';
+const readAlso = () => {
+  try {
+    return localStorage.getItem(ALSO_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 export default function Home() {
+  const [also, setAlso] = useState(readAlso);
+  const alsoRef = useRef(also);
+  alsoRef.current = also;
+  const [picking, setPicking] = useState(false);
   const [state, setState] = useState<UploadState>({ kind: 'idle' });
   const busy = useRef(false);
 
@@ -24,6 +39,13 @@ export default function Home() {
       const id = await uploadFile(file, {
         onProgress: (sent, total) => setState({ kind: 'uploading', sent, total }),
       });
+      if (alsoRef.current) {
+        try {
+          await startEdit(id);
+        } catch {
+          /* the full episode can be started from the episode page */
+        }
+      }
       setState({ kind: 'idle' });
       window.location.hash = `#/e/${id}`;
     } catch (err) {
@@ -57,6 +79,23 @@ export default function Home() {
           {uploading ? 'Uploading…' : 'Upload a video'}
         </label>
 
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={also}
+            disabled={uploading}
+            onChange={(e) => {
+              setAlso(e.target.checked);
+              try {
+                localStorage.setItem(ALSO_KEY, e.target.checked ? '1' : '0');
+              } catch {
+                /* ignore */
+              }
+            }}
+          />
+          <span>Also make the full episode<span className="small muted"> Fillers and pauses cut, with title and chapters.</span></span>
+        </label>
+
         {uploading && (
           <div className="progress-wrap">
             <div
@@ -84,6 +123,9 @@ export default function Home() {
           </div>
         )}
       </section>
+
+      <button className="btn btn-block" onClick={() => setPicking(true)}>Make a full episode from an uploaded video</button>
+      {picking && <MakeEpisodePicker onClose={() => setPicking(false)} />}
 
       <NotifyCard />
 

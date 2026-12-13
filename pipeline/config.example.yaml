@@ -80,13 +80,17 @@ captions:
 #   hook_title: true         # the clip's "hook" over the first hook_seconds
 #   hook_seconds: 2.5
 #   hook_font: Anton
-#   hook_italic: true
+#   hook_italic: false       # true overhangs the box on the right
 #   hook_size: 96
 #   hook_color: FFFFFF
 #   hook_box: 7A12D4         # "" = outline only
 #   hook_margin_v: 300
 #   end_text: "Follow @tanktiff for more"
 #   end_seconds: 2.0
+
+# edit:                     # full episode in landscape (task 07: podclip episode)
+#   profile: balanced        # light | balanced | tight: how hard long pauses are shortened
+#   chunk_seconds: 300       # video rendered in ~5 min chunks; a restored cut re-renders only its chunk
 
 output:
   width: 1080

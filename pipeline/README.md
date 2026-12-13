@@ -54,6 +54,21 @@ A hand-written `clips.json` only needs this:
 
 Optional clip fields: `hook` (on-screen opening title; empty = none) and `layout` (below; unknown or missing = `active_speaker`).
 
+## Full episode in landscape (`episode`)
+
+The whole episode as a 1920×1080 video with filler words and long pauses taken out, plus subtitles, a title, a summary and chapters (task 07). Needs `work/transcript.json`; uses a confirmed `work/setup.json` for close-ups (without one the whole episode stays wide).
+
+```bash
+podclip episode ep12.yaml                  # all five steps below, skipping any whose output is up to date
+podclip levels ep12.yaml                   # noise floor, speech level, RMS per gap -> work/levels.json
+podclip tighten ep12.yaml --profile tight  # cut list -> work/edit.json (light | balanced | tight)
+podclip episode-plan ep12.yaml             # wide/close shots -> work/episode/shots.json, out/episode.srt
+podclip episode-render ep12.yaml           # audio master + changed ~5 min chunks -> out/episode.mp4
+podclip summarize ep12.yaml                # title, alternatives, summary, chapters -> out/episode.json, episode.txt
+```
+
+To put a cut back, list its id from `work/edit.json` in `work/edit_overrides.json` (`{"restored": ["c1a2b3c4"]}`) and run `podclip episode` again: only the chunk holding it is rendered again. Laughs and reactions (a gap at least 10 dB over the recording's noise floor) are never cut; a filler in the middle of a sentence stays in the sound and is only dropped from the subtitles. Rules and numbers: `docs/tasks/07-full-episode.md`.
+
 ## Speaker setup (`setup`, `voices`, `preview`)
 
 Instead of guessing the crop boxes and which voice sits where, let the pipeline look. Needs the `faces` extra.
@@ -105,7 +120,7 @@ All optional. The hook title and end text go in `plans/<id>.brand.ass`, burned i
 | `logo` | "" | Transparent PNG. Empty = no logo. A missing file stops the render and names the path. |
 | `logo_corner` / `logo_width` / `logo_margin` / `logo_opacity` | tl / 260 / 65 / 0.9 | Corner, width and margin in px at 1080 wide (scaled in preview). The logo never enters Instagram Reels' UI bands (top 250, bottom 422, left 65, right 184 px; `render.REELS_SAFE`), whatever the margin. |
 | `hook_title` / `hook_seconds` | true / 2.5 | Show the clip's `hook` over the first seconds, uppercase, at most 2 lines (longer is cut with …). |
-| `hook_font` / `hook_bold` / `hook_italic` | Anton / false / true | Font of the hook and end text. Anton (SIL OFL) is bundled in `podclip/fonts` and passed to libass with `fontsdir`; any installed font also works. |
+| `hook_font` / `hook_bold` / `hook_italic` | Anton / false / false | Font of the hook and end text. Italic is synthetic for Anton and libass sizes the box on the upright glyphs, so slanted text pokes out of the box on the right. Anton (SIL OFL) is bundled in `podclip/fonts` and passed to libass with `fontsdir`; any installed font also works. |
 | `hook_size` / `hook_color` / `hook_box` / `hook_margin_v` | 96 / FFFFFF / 7A12D4 / 300 | Look and distance from the top. The box is one box around all lines (ASS BorderStyle 4, libass 0.15+). `hook_box: ""` = outline only. With a logo in a top corner, the hook starts below the logo whatever `hook_margin_v` says. |
 | `end_text` / `end_seconds` | "" / 2.0 | Optional closing line, e.g. "Follow @tanktiff for more". Skipped if the clip is too short to show it after the hook. |
 

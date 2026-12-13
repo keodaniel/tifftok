@@ -7,7 +7,7 @@ Last updated: 2026-12-13.
 ## Now
 - **Milestone 1, prove the clips:** all seven tasks done. **Gate needs redefining:** it asks Tiff to compare clips with her CapCut versions, but there are none to compare with (DK, 2026-12-13). New gate not decided yet.
 - **Task 06 (speaker setup):** built and merged (PR 4); checked on real footage (IMG_2525, 2026-12-13): faces found in 97.5% of samples, crops on each face, voices matched correctly at confidence 0.73 (the mapping that needed a manual swap before). D1 migration 0005 is applied. To go live: deploy the Worker from a `develop` worktree, then `docker compose up -d --build` in `server/`.
-- **Next to build:** task 07 (full episode).
+- **Task 07 (full episode):** built (2026-12-13), not deployed. Pipeline (`podclip episode`), OptiPlex job, API (migration 0007) and app screens. Start it from an episode page, from Home ("Make a full episode from an uploaded video") or with "Also make the full episode" on upload. Ran end to end locally (fake pipeline and the real `podclip episode` stages on synthetic footage); not yet run on a real episode. To go live: apply migration 0007 to remote D1, deploy the Worker from a `develop` worktree, then `docker compose up -d --build` on the OptiPlex.
 - **Deployed (2026-12-13):** Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip` with `FAKE_PIPELINE=0`. Push and email alerts are on and confirmed on a real phone and inbox. Deploy only from a `develop` worktree: a deploy from a task branch once shipped task 06 code without its migration and every API call returned 500.
 
 ## Milestones (spec, Roadmap)
@@ -17,7 +17,7 @@ Last updated: 2026-12-13.
 | 1 | Prove the clips | In progress | Tiff compares five clips from one real episode with her CapCut versions and accepts the style. **Needs a new gate:** no CapCut versions exist (2026-12-13); not decided yet |
 | 2 | Upload test | Not started | Real 20 GB file passes the spec checklist; upload path chosen |
 | 3 | End-to-end processing | Deployed (2026-12-13); a real 3.5-min episode (IMG_2525) ran upload → clips | One real episode runs through untouched |
-| 3b | Full episode | Task 06 built, 07 specced | Tiff publishes one full episode with ≤ 10 minutes of fixes |
+| 3b | Full episode | Tasks 06 and 07 built | Tiff publishes one full episode with ≤ 10 minutes of fixes |
 | 4 | Review and export | Mostly built (tasks 03, 05) | Spec targets met on two episodes in a row |
 | 5 | After the MVP | — | — |
 
@@ -40,13 +40,13 @@ Last updated: 2026-12-13.
 | [04](tasks/04-app-polish.md) | Home Screen app | Built (2026-12-10) |
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
-| [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 (built) and milestone task 6 (done) |
+| [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Built (2026-12-13); not deployed. Needs migration 0007 on remote D1 before the Worker deploy. Still to do: a real episode on the OptiPlex (runtime, ≥ 20 joins listened to) |
 | [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 
 ## Small items (no task spec)
 - ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.
 
-- P2P branding (2026-12-13): default logo `server/brand/logo.png`, cut from the cover art (`server/brand/cover.jpg`, kept for episode thumbnails) by `server/brand/make_logo.py`; the worker uses it when `BRAND_LOGO` is empty. Captions and hook title restyled to match: Anton (OFL, bundled in `podclip/fonts`), white with P2P purple highlight and hook box, italic hook. Checked on synthetic stills only; still to check on real footage.
+- P2P branding (2026-12-13): P2P mark `server/brand/logo.png`, cut from the cover art (`server/brand/cover.jpg`, kept for episode thumbnails) by `server/brand/make_logo.py`. DK then turned the logo off (2026-12-13): no logo unless `BRAND_LOGO` is set. Captions and hook title restyled to match: Anton (OFL, bundled in `podclip/fonts`), white with P2P purple highlight and hook box. Hook upright: italic Anton overhung the box on the right (libass sizes the box on upright glyphs). Checked on synthetic stills only; still to check on real footage.
 
 ## UI/UX backlog
 Prioritized list from the 2026-12-13 review, with screenshots: [backlog.md](backlog.md).
