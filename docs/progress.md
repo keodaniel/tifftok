@@ -42,7 +42,7 @@ Last updated: 2026-12-13.
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 and milestone task 6 |
 
 ## Small items (no task spec)
-- ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Still to do: confirm the placement on a real Reels screenshot.
+- ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.
 
 ## Open decisions
 In `docs/spec.md`, Open decisions.

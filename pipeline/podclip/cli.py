@@ -98,7 +98,7 @@ def _write_ass(cfg, raw, c, d):
     (d / f"{c['id']}.ass").write_text(captions.build(
         raw, c["start"], c["end"], cfg.captions, o.width, o.height, c.get("subtitle_overrides")))
     (d / f"{c['id']}.brand.ass").write_text(
-        captions.brand(c, cfg.brand, o.width, o.height, c["end"] - c["start"]))
+        captions.brand(c, cfg.brand, o.width, o.height, c["end"] - c["start"], render.logo_bottom(cfg)))
 
 
 def cmd_plan(cfg, a):

@@ -41,6 +41,19 @@ def logo_position(corner: str, margin: int, scale: float = 1.0) -> tuple[str, st
     return x, y
 
 
+def logo_bottom(cfg: Config) -> int:
+    """Bottom edge (px at 1080 wide) of a top-corner logo, so text placed at the top can start below it; 0 if none."""
+    b = cfg.brand
+    if not b.logo or b.logo_corner[0] != "t":
+        return 0
+    path = cfg.path(b.logo).resolve()
+    if not path.is_file():
+        return 0  # render stops with the missing path
+    w, h = probe(str(path))
+    _, y = logo_position(b.logo_corner, b.logo_margin)
+    return int(y) + round(b.logo_width * h / w)
+
+
 def fit(box: list[int] | None, aspect: float, fw: int, fh: int) -> tuple[int, int, int, int]:
     """Grow `box` around its center to the target aspect (w/h), shrinking only if it leaves the frame."""
     x, y, w, h = box if box else (0, 0, fw, fh)

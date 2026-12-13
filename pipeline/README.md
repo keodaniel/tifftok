@@ -75,7 +75,7 @@ All optional. The hook title and end text go in `plans/<id>.brand.ass`, burned i
 | `logo` | "" | Transparent PNG. Empty = no logo. A missing file stops the render and names the path. |
 | `logo_corner` / `logo_width` / `logo_margin` / `logo_opacity` | tl / 180 / 65 / 0.9 | Corner, width and margin in px at 1080 wide (scaled in preview). The logo never enters Instagram Reels' UI bands (top 250, bottom 422, left 65, right 184 px; `render.REELS_SAFE`), whatever the margin. |
 | `hook_title` / `hook_seconds` | true / 2.5 | Show the clip's `hook` over the first seconds, uppercase, at most 2 lines (longer is cut with …). |
-| `hook_size` / `hook_color` / `hook_box` / `hook_margin_v` | 76 / FFFFFF / CC0000 / 300 | Look and distance from the top. `hook_box: ""` = outline only. |
+| `hook_size` / `hook_color` / `hook_box` / `hook_margin_v` | 76 / FFFFFF / CC0000 / 300 | Look and distance from the top. `hook_box: ""` = outline only. With a logo in a top corner, the hook starts below the logo whatever `hook_margin_v` says. |
 | `end_text` / `end_seconds` | "" / 2.0 | Optional closing line, e.g. "Follow @tanktiff for more". Skipped if the clip is too short to show it after the hook. |
 
 ## Camera setups
