@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { confirmText, needsConfirm, replacesClips, REPROCESS_MODES } from './reprocess';
+import { confirmText, modesFor, needsConfirm, replacesClips, REPROCESS_MODES } from './reprocess';
 
 describe('reprocess', () => {
   it('lists three modes', () => {
     expect(REPROCESS_MODES.map((m) => m.mode)).toEqual(['render', 'clips', 'full']);
+  });
+  it('hides re-render for audio episodes', () => {
+    expect(modesFor(true).map((m) => m.mode)).toEqual(['clips', 'full']);
+    expect(modesFor(false)).toEqual(REPROCESS_MODES);
   });
   it('knows which modes replace clips', () => {
     expect(replacesClips('render')).toBe(false);

@@ -11,6 +11,7 @@ export interface EpisodeSummary {
   error: string | null;
   created_at: string;
   clip_count: number;
+  source_kind?: 'video' | 'audio';
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
 }
@@ -26,6 +27,9 @@ export interface Episode {
   stage: Stage | null;
   error: string | null;
   swap_speakers: number;
+  /** 'audio': uploaded from the iPhone app, rendered on the phone, no video in R2. */
+  source_kind?: 'video' | 'audio';
+  asset?: Record<string, unknown> | null;
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
   edit_stage?: string | null;

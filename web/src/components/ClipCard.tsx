@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { clipVideoUrl, setDecision, type Clip, type Decision } from '../api';
 import { CATEGORY_NAMES, LAYOUT_NAMES, mmss } from '../format';
 
-export default function ClipCard({ clip, episodeId, editable }: { clip: Clip; episodeId: string; editable: boolean }) {
+export default function ClipCard({ clip, episodeId, editable, audio = false }: { clip: Clip; episodeId: string; editable: boolean; audio?: boolean }) {
   const [decision, setDec] = useState<Decision>(clip.decision);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -65,15 +65,17 @@ export default function ClipCard({ clip, episodeId, editable }: { clip: Clip; ep
 
   return (
     <article className={`card clip${decision ? ` is-${decision}` : ''}`}>
-      <div className="video-box">
-        <video
-          controls
-          playsInline
-          preload="metadata"
-          src={clipVideoUrl(clip.id, clip.version)}
-          aria-label={clip.title || 'Clip video'}
-        />
-      </div>
+      {!audio && (
+        <div className="video-box">
+          <video
+            controls
+            playsInline
+            preload="metadata"
+            src={clipVideoUrl(clip.id, clip.version)}
+            aria-label={clip.title || 'Clip video'}
+          />
+        </div>
+      )}
       <div className="clip-body">
         <div className="clip-tags">
           {clip.score != null && (
@@ -102,10 +104,13 @@ export default function ClipCard({ clip, episodeId, editable }: { clip: Clip; ep
           {editable && (
             <a className="btn" href={`#/e/${episodeId}/c/${clip.id}`}>Edit</a>
           )}
-          <button className="btn" onClick={save} disabled={saving}>
-            {saving ? 'Preparing…' : 'Save / Share'}
-          </button>
+          {!audio && (
+            <button className="btn" onClick={save} disabled={saving}>
+              {saving ? 'Preparing…' : 'Save / Share'}
+            </button>
+          )}
         </div>
+        {audio && <p className="small muted">Rendered on iPhone</p>}
         <div className="btn-row" role="group" aria-label="Decision">
           <button
             className="btn btn-keep"

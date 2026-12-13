@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getEpisode, reprocessEpisode, swapSpeakers, type Clip, type Episode, type ReprocessMode } from '../api';
 import { isBusy, statusWord } from '../format';
 import { needsTiff } from '../setup';
-import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
+import { confirmText, modesFor, needsConfirm } from '../reprocess';
 import ClipCard from './ClipCard';
 import FullEpisodeCard from './FullEpisodeCard';
 
@@ -11,7 +11,7 @@ export default function EpisodePage({ id }: { id: string }) {
   const [err, setErr] = useState<string | null>(null);
   const [swapping, setSwapping] = useState(false);
   const [tick, setTick] = useState(0);
-  const [mode, setMode] = useState<ReprocessMode>('render');
+  const [mode, setMode] = useState<ReprocessMode | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
 
@@ -53,14 +53,16 @@ export default function EpisodePage({ id }: { id: string }) {
   }, [id]);
 
   const clipCount = data?.clips.length ?? 0;
+  const audio = data?.episode.source_kind === 'audio';
+  const curMode: ReprocessMode = mode ?? (audio ? 'clips' : 'render');
   const runAgain = useCallback(async () => {
-    if (needsConfirm(mode, clipCount) && !confirming) {
+    if (needsConfirm(curMode, clipCount) && !confirming) {
       setConfirming(true);
       return;
     }
     setSending(true);
     try {
-      await reprocessEpisode(id, mode);
+      await reprocessEpisode(id, curMode);
       setErr(null);
       setConfirming(false);
       setTick((t) => t + 1);
@@ -69,9 +71,10 @@ export default function EpisodePage({ id }: { id: string }) {
     } finally {
       setSending(false);
     }
-  }, [id, mode, clipCount, confirming]);
+  }, [id, curMode, clipCount, confirming]);
 
   const ep = data?.episode;
+  const modes = modesFor(audio);
   const processing = ep?.status === 'processing' || ep?.status === 'uploading';
 
   return (
@@ -98,7 +101,7 @@ export default function EpisodePage({ id }: { id: string }) {
         </a>
       )}
 
-      {ep && <FullEpisodeCard id={id} episodeStatus={ep.status} />}
+      {ep && !audio && <FullEpisodeCard id={id} episodeStatus={ep.status} />}
 
       {ep?.status === 'queued' && (
         <p className="muted">Waiting for the clip computer to pick this up.</p>
@@ -122,7 +125,7 @@ export default function EpisodePage({ id }: { id: string }) {
       {data && data.clips.length > 0 && (
         <div className="clips">
           {data.clips.map((c) => (
-            <ClipCard key={c.id} clip={c} episodeId={id} editable={ep?.status === 'ready'} />
+            <ClipCard key={c.id} clip={c} episodeId={id} editable={ep?.status === 'ready'} audio={audio} />
           ))}
         </div>
       )}
@@ -140,12 +143,12 @@ export default function EpisodePage({ id }: { id: string }) {
         <section className="card rerun" aria-labelledby="rerun-h">
           <h2 id="rerun-h">Run again</h2>
           <div role="radiogroup" aria-labelledby="rerun-h" className="rerun-modes">
-            {REPROCESS_MODES.map((m) => (
-              <label key={m.mode} className={`rerun-opt${mode === m.mode ? ' is-on' : ''}`}>
+            {modes.map((m) => (
+              <label key={m.mode} className={`rerun-opt${curMode === m.mode ? ' is-on' : ''}`}>
                 <input
                   type="radio"
                   name="rerun-mode"
-                  checked={mode === m.mode}
+                  checked={curMode === m.mode}
                   disabled={sending}
                   onChange={() => {
                     setMode(m.mode);

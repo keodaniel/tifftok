@@ -10,6 +10,8 @@ Last updated: 2026-12-13.
 - **Task 07 (full episode):** built (2026-12-13), not deployed. Pipeline (`podclip episode`), OptiPlex job, API (migration 0007) and app screens. Start it from an episode page, from Home ("Make a full episode from an uploaded video") or with "Also make the full episode" on upload. Ran end to end locally (fake pipeline and the real `podclip episode` stages on synthetic footage); not yet run on a real episode. To go live: apply migration 0007 to remote D1, deploy the Worker from a `develop` worktree, then `docker compose up -d --build` on the OptiPlex.
 - **Deployed (2026-12-13):** Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip` with `FAKE_PIPELINE=0`. Push and email alerts are on and confirmed on a real phone and inbox. Deploy only from a `develop` worktree: a deploy from a task branch once shipped task 06 code without its migration and every API call returned 500.
 
+- **iPhone app (task 10, 2026-12-13):** DK asked for a native SwiftUI app with full parity with the web app. Plan and milestones M0-M5: `docs/ios.md`. DK must set up the Apple Developer account, App Store Connect app, and API/APNs keys as GitHub secrets before TestFlight (M0).
+
 ## Milestones (spec, Roadmap)
 
 | # | Milestone | Status | Gate |
@@ -41,6 +43,7 @@ Last updated: 2026-12-13.
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Built (2026-12-13); not deployed. Needs migration 0007 on remote D1 before the Worker deploy. Still to do: a real episode on the OptiPlex (runtime, ≥ 20 joins listened to) |
+| [10](tasks/10-ios-audio-path.md) | iPhone app scaffold (ios/, macOS CI) and the audio-only path: phone uploads audio, OptiPlex returns an edit bundle. Plan: [ios.md](ios.md) | Built (2026-12-13), PR open; not deployed. Needs migration 0008 on remote D1 before the Worker deploy. iOS CI is the only compile check (no Mac) |
 | [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 
 ## Small items (no task spec)
