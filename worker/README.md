@@ -54,3 +54,7 @@ Push (Web Push, VAPID) and email when an episode is ready or fails; spec: `docs/
 4. `npx wrangler d1 migrations apply tifftok --remote` (adds `push_subscriptions`), then `npx wrangler deploy`.
 
 Subscriptions are made from the web app (iPhone: from the Home Screen app, iOS 16.4+). Missing keys or binding are skipped silently.
+
+## Full episode edit
+
+Task 07 adds columns `edit_*` on `episodes` (migration `0007_full_edit.sql`; apply it with `npx wrangler d1 migrations apply tifftok --remote` before deploying the code). User routes: `POST|GET|PATCH /api/episodes/:id/edit`, `GET .../edit/video` (Range) and `.../edit/srt`. Worker routes under `/api/worker/episodes/:id/edit/` (`stage`, `fail`, `upload`, `upload/:n`, `upload/complete`, `srt`, `done`); `/api/worker/claim` returns `{edit: {...}}` after setup previews, episodes and clip renders. R2 keys: `episodes/<id>/edit/<generation>/episode.mp4|srt`.

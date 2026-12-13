@@ -1,5 +1,6 @@
 export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'ready' | 'failed';
 export type SetupStatus = 'none' | 'proposed' | 'needs_tiff' | 'confirmed';
+export type EditStatus = 'none' | 'queued' | 'processing' | 'ready' | 'failed';
 export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup';
 
 export interface EpisodeSummary {
@@ -11,6 +12,7 @@ export interface EpisodeSummary {
   created_at: string;
   clip_count: number;
   setup_status?: SetupStatus;
+  edit_status?: EditStatus;
 }
 
 export type ReprocessMode = 'render' | 'clips' | 'full';
@@ -25,6 +27,8 @@ export interface Episode {
   error: string | null;
   swap_speakers: number;
   setup_status?: SetupStatus;
+  edit_status?: EditStatus;
+  edit_stage?: string | null;
   reprocess?: ReprocessMode | null;
   generation?: number;
   created_at: string;
@@ -182,3 +186,57 @@ export type SetupAction =
 
 export const postSetup = (id: string, a: SetupAction) =>
   request<{ setup?: SetupData }>(`/api/episodes/${id}/setup`, json('POST', a));
+
+export type EditProfile = 'light' | 'balanced' | 'tight';
+
+export interface EditCut {
+  id: string;
+  start: number;
+  end: number;
+  kind: 'filler' | 'pause';
+  text: string;
+  restored: boolean;
+}
+
+export interface EditMeta {
+  title: string;
+  alternatives: string[];
+  summary: string;
+  chapters: { at: number; title: string }[];
+  tags: string[];
+  warning?: string;
+}
+
+export interface EditInfo {
+  status: EditStatus;
+  stage: string | null;
+  error: string | null;
+  profile: EditProfile;
+  meta: EditMeta | null;
+  cuts: {
+    profile: string;
+    source_duration: number;
+    duration: number;
+    cuts: EditCut[];
+    hidden?: unknown[];
+    flags?: { at: number; why: string }[];
+  } | null;
+  restored: string[];
+  video: boolean;
+  srt: boolean;
+  generation: number;
+  updated_at: string;
+}
+
+export const getEdit = (id: string) => request<EditInfo>(`/api/episodes/${id}/edit`);
+
+export const startEdit = (id: string, profile?: EditProfile) =>
+  request<{ status: 'queued' }>(`/api/episodes/${id}/edit`, json('POST', profile ? { profile } : {}));
+
+export const patchEdit = (id: string, body: { meta?: Partial<EditMeta>; restored?: string[] }) =>
+  request<unknown>(`/api/episodes/${id}/edit`, json('PATCH', body));
+
+export const editVideoUrl = (id: string, generation?: number, download = false) =>
+  `/api/episodes/${id}/edit/video?${download ? 'download=1&' : ''}v=${generation ?? 0}`;
+
+export const editSrtUrl = (id: string) => `/api/episodes/${id}/edit/srt`;

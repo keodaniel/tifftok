@@ -6,6 +6,7 @@ plain-English messages for Tiff.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 
 MAX_SECONDS = 600
@@ -99,3 +100,71 @@ def warnings(info: dict) -> list[str]:
         out.append(f"This video has a variable frame rate (about {avg:.2f} fps on average, up to {r:.2f}), "
                    "as iPhones record. That's fine: the clips are rendered at a steady 30 fps.")
     return out
+
+
+# --- audio levels for the full-episode edit (task 07) -------------------------------------------
+
+LEVEL_WINDOW = 0.05   # seconds per RMS window
+MIN_GAP = 0.15        # inter-word gaps shorter than this get no level
+SILENCE_DB = -90.0
+
+
+def window_levels(wav) -> list[float]:
+    """RMS in dB for each consecutive 50 ms window of `wav` (one ffmpeg pass; digital silence = -90)."""
+    import re
+    n = max(1, int(round(16000 * LEVEL_WINDOW)))
+    af = (f"aresample=16000,aformat=channel_layouts=mono,asetnsamples=n={n}:p=0,astats=metadata=1:reset=1,"
+          "ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file=-")
+    out = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(wav), "-vn",
+                          "-af", af, "-f", "null", "-"], check=True, capture_output=True, text=True).stdout
+    vals = []
+    for m in re.finditer(r"lavfi\.astats\.Overall\.RMS_level=(\S+)", out):
+        try:
+            v = float(m.group(1))
+        except ValueError:
+            v = SILENCE_DB
+        vals.append(SILENCE_DB if v != v or v < SILENCE_DB else v)
+    return vals
+
+
+GAP_EDGE = 0.1  # s trimmed from each side of a gap before measuring it
+
+
+def summarize_levels(windows: list[float], words, win: float = LEVEL_WINDOW) -> dict:
+    """Pure: per-window dB values and transcript words -> floor_db, speech_db and per-gap RMS."""
+    if not windows:
+        return {"floor_db": SILENCE_DB, "speech_db": SILENCE_DB, "gaps": [], "duration": 0.0}
+    srt = sorted(windows)
+    floor = srt[min(len(srt) - 1, int(len(srt) * 0.10))]
+
+    def idx(t: float) -> int:
+        return min(len(windows) - 1, max(0, int(t / win)))
+
+    def span(a: float, b: float) -> list[float]:
+        lo, hi = idx(a + win / 2), idx(b - win / 2)
+        # windows whose centre lies inside [a, b]; fall back to the nearest one for very short spans
+        vals = [windows[i] for i in range(lo, hi + 1) if a <= (i + 0.5) * win <= b]
+        return vals or [windows[idx((a + b) / 2)]]
+
+    inside: list[float] = []
+    for w in words:
+        inside.extend(span(w.start, w.end))
+    inside.sort()
+    speech = inside[len(inside) // 2] if inside else floor
+    gaps = []
+    for a, b in zip(words, words[1:]):
+        if b.start - a.end >= MIN_GAP:
+            # Word timestamps are loose, so the edges of a gap hold the tails of words: measure the inside
+            # (GAP_EDGE trimmed each side) and take its loud end (75th percentile), so a laugh that fills
+            # part of the pause still counts while one word tail does not.
+            pad = min(GAP_EDGE, (b.start - a.end) / 4)
+            vals = sorted(span(a.end + pad, b.start - pad))
+            gaps.append({"start": round(a.end, 3), "end": round(b.start, 3),
+                         "rms_db": round(vals[min(len(vals) - 1, int(len(vals) * 0.75))], 2)})
+    return {"floor_db": round(floor, 2), "speech_db": round(speech, 2), "gaps": gaps,
+            "duration": round(len(windows) * win, 3)}
+
+
+def levels(wav, words) -> dict:
+    """`work/levels.json`: {"floor_db", "speech_db", "gaps": [{"start","end","rms_db"}], "duration"}."""
+    return summarize_levels(window_levels(wav), words)

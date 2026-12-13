@@ -88,6 +88,10 @@ captions:
 #   end_text: "Follow @tanktiff for more"
 #   end_seconds: 2.0
 
+# edit:                     # full episode in landscape (task 07: podclip episode)
+#   profile: balanced        # light | balanced | tight: how hard long pauses are shortened
+#   chunk_seconds: 300       # video rendered in ~5 min chunks; a restored cut re-renders only its chunk
+
 output:
   width: 1080
   height: 1920

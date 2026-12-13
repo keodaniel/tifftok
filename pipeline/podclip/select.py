@@ -1,15 +1,12 @@
 """Pick self-contained clips from the transcript with an LLM, then snap them to sentence boundaries.
 
-Uses plain HTTP (no SDK): Anthropic's Messages API, or any OpenAI-compatible endpoint (Ollama, vLLM...).
+LLM calls live in llm.py.
 """
 from __future__ import annotations
 
-import json
-import os
-import re
-import urllib.request
-
+from . import llm
 from .config import Config
+from .llm import _post, ask  # noqa: F401  (re-exported; tests and callers patch select.ask)
 from .transcript import Sentence, Word, sentences
 
 PROMPT = """You are a short-form video editor. Below is a diarized podcast transcript, one sentence per line:
@@ -41,39 +38,15 @@ TRANSCRIPT
 """
 
 
-def _post(url: str, body: dict, headers: dict) -> dict:
-    req = urllib.request.Request(url, json.dumps(body).encode(), headers={"content-type": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return json.loads(r.read())
-
-
-def ask(cfg: Config, prompt: str) -> str:
-    s = cfg.selection
-    key = os.environ.get(s.api_key_env, "")
-    if s.provider == "anthropic":
-        if not key:
-            raise SystemExit(f"Set ${s.api_key_env}")
-        r = _post((s.base_url or "https://api.anthropic.com") + "/v1/messages",
-                  {"model": s.model, "max_tokens": 4000, "messages": [{"role": "user", "content": prompt}]},
-                  {"x-api-key": key, "anthropic-version": "2023-06-01"})
-        return "".join(b.get("text", "") for b in r["content"])
-    if s.provider == "openai":
-        r = _post((s.base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
-                  {"model": s.model, "messages": [{"role": "user", "content": prompt}]},
-                  {"authorization": f"Bearer {key}"} if key else {})
-        return r["choices"][0]["message"]["content"]
-    raise SystemExit(f"unknown selection.provider '{s.provider}'")
-
-
 def transcript_text(sents: list[Sentence], cfg: Config) -> str:
     return "\n".join(f"[{s.start:.1f}] {cfg.speaker_of(s.speaker) or s.speaker}: {s.text}" for s in sents)
 
 
 def parse(reply: str) -> list[dict]:
-    m = re.search(r"\[.*\]", reply, re.S)
-    if not m:
+    r = llm.parse_json(reply)
+    if not isinstance(r, list):
         raise ValueError(f"no JSON array in model reply:\n{reply[:500]}")
-    return json.loads(m.group(0))
+    return r
 
 
 CATEGORIES = ("coaching", "opinion", "story", "funny", "other")

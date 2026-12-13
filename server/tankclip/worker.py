@@ -21,11 +21,13 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+from podclip import edit as editlib
 from podclip import faces, transcript
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
 
 CHUNK = 1 << 20
 UA = "tankclip-worker/0.1"
+EDIT_PART_SIZE = 50 << 20
 STOP = threading.Event()
 
 
@@ -202,6 +204,42 @@ class Api:
                               {"Content-Type": "video/mp4", "Content-Length": str(path.stat().st_size)},
                               timeout=600) as r:
                 r.read()
+
+    # --- full episode edit (task 07) ---
+    def edit_stage(self, eid, stage):
+        print(f"[{eid}] edit stage: {stage}", flush=True)
+        self.json("POST", f"/api/worker/episodes/{eid}/edit/stage", {"stage": stage})
+
+    def edit_fail(self, eid, msg):
+        self.json("POST", f"/api/worker/episodes/{eid}/edit/fail", {"error": msg[:2000]})
+
+    def edit_upload(self, eid, path: Path, part_size: int | None = None):
+        """Multipart upload of the edited video: parts numbered from 1, each PUT returns {etag}."""
+        part_size = part_size or EDIT_PART_SIZE
+        base = f"/api/worker/episodes/{eid}/edit/upload"
+        upload_id = self.json("POST", base)["uploadId"]
+        parts = []
+        with open(path, "rb") as f:
+            n = 0
+            while chunk := f.read(part_size):
+                n += 1
+                with self.request("PUT", f"{base}/{n}?uploadId={upload_id}", chunk,
+                                  {"Content-Type": "application/octet-stream",
+                                   "Content-Length": str(len(chunk))}, timeout=600) as r:
+                    etag = json.loads(r.read())["etag"]
+                parts.append({"partNumber": n, "etag": etag})
+        if not parts:
+            raise JobError(f"{path.name} is empty")
+        self.json("POST", f"{base}/complete", {"uploadId": upload_id, "parts": parts})
+
+    def edit_srt(self, eid, path: Path):
+        data = path.read_bytes()
+        with self.request("PUT", f"/api/worker/episodes/{eid}/edit/srt", data,
+                          {"Content-Type": "application/x-subrip", "Content-Length": str(len(data))}) as r:
+            r.read()
+
+    def edit_done(self, eid, meta, edit):
+        self.json("POST", f"/api/worker/episodes/{eid}/edit/done", {"meta": meta, "edit": edit})
 
 
 # --- speaker setup helpers --------------------------------------------------
@@ -544,6 +582,130 @@ def process_clip(api: Api, clip: dict, env):
     print(f"[{eid}] re-rendered {key}", flush=True)
 
 
+def fake_edit(duration: float, profile: str, restored) -> dict:
+    """Synthetic edit.json: a pause and a filler cut every ~10 s, honouring `restored`."""
+    restored = set(restored or [])
+    cuts, hidden, keep, pos = [], [], [], 0.0
+    t, i = 5.0, 0
+    while t + 1.0 < duration:
+        kind = "pause" if i % 2 == 0 else "filler"
+        length = 0.6 if kind == "pause" else 0.25
+        cid = editlib.cut_id(kind, t)
+        is_restored = cid in restored
+        cuts.append({"id": cid, "start": round(t, 3), "end": round(t + length, 3), "kind": kind,
+                     "text": "" if kind == "pause" else "um", "restored": is_restored})
+        if not is_restored:
+            keep.append([pos, round(t, 3)])
+            pos = round(t + length, 3)
+            if kind == "filler":
+                hidden.append({"start": round(t, 3), "end": round(t + length, 3), "text": "um"})
+        t += 10.0
+        i += 1
+    keep.append([pos, round(duration, 3)])
+    keep = editlib.normalise(keep)
+    return {"profile": profile, "source_duration": round(duration, 3),
+            "duration": round(editlib.duration(keep), 3), "keep": keep, "cuts": cuts,
+            "hidden": hidden, "flags": []}
+
+
+FAKE_EPISODE_SECONDS = 10
+
+
+def fake_episode_outputs(title: str, out: Path):
+    """10 s 1920x1080 testsrc2 + sine video, a small srt and episode.json."""
+    out.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30",
+                    "-f", "lavfi", "-i", "sine=frequency=440", "-t", str(FAKE_EPISODE_SECONDS),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                    str(out / "episode.mp4")], check=True)
+    (out / "episode.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:03,000\nTest caption one\n\n"
+        "2\n00:00:03,500 --> 00:00:07,000\nTest caption two\n")
+    meta = {"title": f"{title or 'Test episode'}: the full edit",
+            "alternatives": ["A different title", "Another title"],
+            "summary": "A fake summary of the full episode for a dry run.",
+            "chapters": [{"at": 0.0, "title": "Intro"}, {"at": 3.0, "title": "Middle"}, {"at": 7.0, "title": "Wrap up"}],
+            "tags": ["test", "fake"]}
+    (out / "episode.json").write_text(json.dumps(meta, indent=1))
+
+
+def write_overrides_if_changed(work: Path, restored) -> bool:
+    """Write work/edit_overrides.json only when its content differs, so mtimes don't force re-runs."""
+    p = work / "edit_overrides.json"
+    want = sorted({str(x) for x in (restored or [])})
+    if p.exists():
+        try:
+            if sorted(json.loads(p.read_text()).get("restored", [])) == want:
+                return False
+        except ValueError:
+            pass
+    editlib.save_overrides(want, p)
+    return True
+
+
+def process_edit(api: Api, job: dict, env):
+    """Full episode edit: cut pauses and fillers, render the whole episode, write title/chapters, upload."""
+    eid = job["id"]
+    d = Path(env.get("DATA_DIR", "/data")) / eid
+    d.mkdir(parents=True, exist_ok=True)
+    src, session = d / "source.mp4", d / "session.yaml"
+    work, out = d / "work", d / "out"
+    fake = env.get("FAKE_PIPELINE", "0") == "1"
+    profile = job.get("profile") or "balanced"
+
+    api.edit_stage(eid, "downloading")
+    ensure_source(api, eid, src, job["size_bytes"])
+    info = probe(src)
+    fw, fh = frame_size(info)
+    cfg = session_config(job, fw, fh, env)
+    cfg["edit"] = {"profile": profile}
+    session.write_text(yaml.safe_dump(cfg, sort_keys=False))
+
+    cur = read_setup(work)
+    if (cur is None or cur.get("status") != "confirmed") and job.get("setup"):
+        write_setup(work, confirmed_setup({"setup": job["setup"], "swap_speakers": job.get("swap_speakers")}))
+
+    if not (work / "transcript.json").exists():
+        api.edit_stage(eid, "transcribing")
+        if fake:
+            work.mkdir(parents=True, exist_ok=True)
+            transcript.save(fake_transcript(info["duration"]), work / "transcript.json")
+        else:
+            podclip_run("transcribe", session)
+
+    write_overrides_if_changed(work, job.get("restored"))
+
+    api.edit_stage(eid, "cutting")
+    if fake:
+        editlib.save(fake_edit(info["duration"], profile, job.get("restored")), work / "edit.json")
+    else:
+        if not (work / "levels.json").exists():
+            podclip_run("levels", session)
+        podclip_run("tighten", session, "--profile", profile)
+
+    api.edit_stage(eid, "rendering")
+    if fake:
+        fake_episode_outputs(job.get("title") or "", out)
+    else:
+        podclip_run("episode-plan", session)
+        podclip_run("episode-render", session)
+
+    api.edit_stage(eid, "writing")
+    if not fake:
+        podclip_run("summarize", session)
+
+    api.edit_stage(eid, "uploading")
+    video, srt, meta_path = out / "episode.mp4", out / "episode.srt", out / "episode.json"
+    for f in (video, srt, meta_path, work / "edit.json"):
+        if not f.exists():
+            raise JobError(f"{f.name} was not produced")
+    api.edit_upload(eid, video)
+    api.edit_srt(eid, srt)
+    edit = {k: v for k, v in editlib.load(work / "edit.json").items() if k != "keep"}
+    api.edit_done(eid, json.loads(meta_path.read_text()), edit)
+    print(f"[{eid}] edit done", flush=True)
+
+
 def describe(e: Exception) -> str:
     if isinstance(e, urllib.error.HTTPError):
         try:
@@ -580,6 +742,17 @@ def run_once(env=None) -> bool:
             process_setup_preview(api, sp, env)
         except Exception:  # noqa: BLE001 - the stills simply stay as they were
             traceback.print_exc()
+        return True
+    if job.get("edit"):
+        ed = job["edit"]
+        try:
+            process_edit(api, ed, env)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            try:
+                api.edit_fail(ed["id"], describe(e))
+            except Exception:
+                traceback.print_exc()
         return True
     ep = job["episode"]
     try:

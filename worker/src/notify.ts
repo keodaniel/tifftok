@@ -34,6 +34,18 @@ export const msgSetup = (episodeId: string, title: string): Message => ({
   url: `/#/e/${episodeId}/setup`,
   route: `#/e/${episodeId}/setup`,
 });
+export const msgEditReady = (episodeId: string, title: string): Message => ({
+  title: "Full episode ready",
+  body: trunc(title, 120),
+  url: `/#/e/${episodeId}/full`,
+  route: `#/e/${episodeId}/full`,
+});
+export const msgEditFailed = (episodeId: string, title: string, error: string): Message => ({
+  title: "Couldn't make the full episode",
+  body: `${title}: ${trunc(error, 120)}`,
+  url: `/#/e/${episodeId}/full`,
+  route: `#/e/${episodeId}/full`,
+});
 export const msgClipUpdated = (episodeId: string, clipId: string, clipTitle: string): Message => ({
   title: "Clip updated",
   body: clipTitle,

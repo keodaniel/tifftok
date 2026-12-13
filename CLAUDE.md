@@ -18,15 +18,16 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 75 tests (1 skipped without a face photo)
-cd server && pip install -e . && pytest -q            # 24 tests (needs pipeline installed)
-cd web && npm install && npm test && npm run build    # 44 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 30 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 116 tests (2 skipped)
+cd server && pip install -e . && pytest -q            # 28 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 58 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 36 tests
 podclip run session.yaml                              # see pipeline/README.md
+podclip episode session.yaml                          # full episode in landscape (task 07)
 ```
 
 ## Status
-Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) has all tasks done but needs a new gate (there are no CapCut versions to compare with); task 06 (speaker setup) is built and passed its real-footage check; next to build is task 07 (full episode).
+Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) has all tasks done but needs a new gate (there are no CapCut versions to compare with); task 06 (speaker setup) is built and passed its real-footage check; task 07 (full episode) is built, not yet deployed or run on a real episode.
 
 **Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip`. Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them.
 

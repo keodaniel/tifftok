@@ -54,6 +54,21 @@ A hand-written `clips.json` only needs this:
 
 Optional clip fields: `hook` (on-screen opening title; empty = none) and `layout` (below; unknown or missing = `active_speaker`).
 
+## Full episode in landscape (`episode`)
+
+The whole episode as a 1920×1080 video with filler words and long pauses taken out, plus subtitles, a title, a summary and chapters (task 07). Needs `work/transcript.json`; uses a confirmed `work/setup.json` for close-ups (without one the whole episode stays wide).
+
+```bash
+podclip episode ep12.yaml                  # all five steps below, skipping any whose output is up to date
+podclip levels ep12.yaml                   # noise floor, speech level, RMS per gap -> work/levels.json
+podclip tighten ep12.yaml --profile tight  # cut list -> work/edit.json (light | balanced | tight)
+podclip episode-plan ep12.yaml             # wide/close shots -> work/episode/shots.json, out/episode.srt
+podclip episode-render ep12.yaml           # audio master + changed ~5 min chunks -> out/episode.mp4
+podclip summarize ep12.yaml                # title, alternatives, summary, chapters -> out/episode.json, episode.txt
+```
+
+To put a cut back, list its id from `work/edit.json` in `work/edit_overrides.json` (`{"restored": ["c1a2b3c4"]}`) and run `podclip episode` again: only the chunk holding it is rendered again. Laughs and reactions (a gap at least 10 dB over the recording's noise floor) are never cut; a filler in the middle of a sentence stays in the sound and is only dropped from the subtitles. Rules and numbers: `docs/tasks/07-full-episode.md`.
+
 ## Speaker setup (`setup`, `voices`, `preview`)
 
 Instead of guessing the crop boxes and which voice sits where, let the pipeline look. Needs the `faces` extra.
