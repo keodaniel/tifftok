@@ -30,6 +30,17 @@ def _even(v: float) -> int:
 REELS_SAFE = {"top": 250, "bottom": 422, "left": 65, "right": 184}
 
 
+FONTS = Path(__file__).parent / "fonts"  # bundled caption fonts (Anton, OFL); installed fonts still work
+
+
+def _filter_path(p: Path) -> str:
+    """A path as one ffmpeg filter option value (escape the characters the filter parser splits on)."""
+    s = str(p.resolve())
+    for ch in "\\:',;[]":
+        s = s.replace(ch, "\\" + ch)
+    return s
+
+
 def logo_position(corner: str, margin: int, scale: float = 1.0) -> tuple[str, str]:
     """ffmpeg overlay x, y for the logo: `margin` px from the corner's edges, never inside the Reels UI."""
     s = REELS_SAFE
@@ -140,7 +151,7 @@ def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: b
     vout = "[vc]"
     for k, ass in enumerate(captions):
         # run ffmpeg from the captions' folder so the filter needs no path escaping
-        chains.append(f"{vout}ass={ass.name}[vs{k}]")
+        chains.append(f"{vout}ass={ass.name}:fontsdir={_filter_path(FONTS)}[vs{k}]")
         vout = f"[vs{k}]"
     if logo:
         sc = W / 1080  # logo sizes are given at 1080 wide

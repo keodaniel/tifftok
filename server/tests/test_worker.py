@@ -209,6 +209,16 @@ def test_brand_config():
     assert session_config({}, 1920, 1080, {"BRAND_HOOK": "1"})["brand"] == {"hook_title": True}
 
 
+def test_brand_default_logo(tmp_path):
+    logo = tmp_path / "logo.png"
+    assert worker.brand_config({}, logo) == {"hook_title": True}  # no file, no logo
+    logo.write_bytes(b"png")
+    assert worker.brand_config({}, logo)["logo"] == str(logo)
+    assert worker.brand_config({"BRAND_LOGO": ""}, logo)["logo"] == str(logo)
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"}, logo)
+    assert worker.brand_config({"BRAND_LOGO": "/x.png"}, logo)["logo"] == "/x.png"
+
+
 def clip_job(stub, **over):
     clip = {"id": "c-db-id", "episode_id": "ep1", "key": "clip01", "start": 8.0, "end": 20.0,
             "layout": "wide", "hook": "New hook", "subtitle_overrides": {"17": "", "18": "fixed"},

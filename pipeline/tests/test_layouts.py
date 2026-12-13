@@ -200,6 +200,6 @@ def test_hook_starts_below_top_logo():
 def test_logo_bottom(tmp_path, media):
     from podclip import config, render
     cfg = config.load(Path(session(tmp_path, media, [], brand={"logo": str(media / "logo.png")})))
-    assert render.logo_bottom(cfg) == 250 + 72  # 300x120 logo at 180 wide, top band 250
+    assert render.logo_bottom(cfg) == 250 + 104  # 300x120 logo at 260 wide, top band 250
     cfg.brand.logo_corner = "bl"
     assert render.logo_bottom(cfg) == 0

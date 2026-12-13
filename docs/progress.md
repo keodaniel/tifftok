@@ -46,5 +46,7 @@ Last updated: 2026-12-13.
 ## Small items (no task spec)
 - ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.
 
+- P2P branding (2026-12-13): default logo `server/brand/logo.png`, cut from the cover art (`server/brand/cover.jpg`, kept for episode thumbnails) by `server/brand/make_logo.py`; the worker uses it when `BRAND_LOGO` is empty. Captions and hook title restyled to match: Anton (OFL, bundled in `podclip/fonts`), white with P2P purple highlight and hook box, italic hook. Checked on synthetic stills only; still to check on real footage.
+
 ## Open decisions
 In `docs/spec.md`, Open decisions.

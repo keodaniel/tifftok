@@ -37,14 +37,15 @@ class Rules:
 @dataclass
 class Captions:
     enabled: bool = True
-    font: str = "DejaVu Sans"
-    size: int = 80
+    font: str = "Anton"         # bundled (podclip/fonts, OFL); any installed font works too
+    bold: bool = False          # Anton is already heavy; True for fonts like DejaVu Sans
+    size: int = 112
     max_words: int = 4
-    max_chars: int = 22
+    max_chars: int = 18         # Anton is narrow: 18 letters at 112 px fit inside the side margins
     uppercase: bool = True
     color: str = "FFFFFF"       # RGB hex
-    highlight: str = "FFD400"   # RGB hex, the word being spoken
-    outline: int = 6
+    highlight: str = "9B1FF2"   # RGB hex, the word being spoken (P2P purple)
+    outline: int = 7
     margin_v: int = 560         # px from bottom; keeps clear of Instagram's UI
 
 
@@ -52,14 +53,17 @@ class Captions:
 class Brand:
     logo: str = ""              # PNG path (transparent); "" = no logo
     logo_corner: str = "tl"     # tl | tr | bl | br
-    logo_width: int = 180       # px at 1080 wide (scaled with preview)
+    logo_width: int = 260       # px at 1080 wide (scaled with preview)
     logo_margin: int = 65       # px from the edges; never less than the Reels UI bands (render.REELS_SAFE)
     logo_opacity: float = 0.9
     hook_title: bool = True     # show the clip's hook over the first hook_seconds
     hook_seconds: float = 2.5
-    hook_size: int = 76
+    hook_font: str = "Anton"
+    hook_bold: bool = False
+    hook_italic: bool = True    # slanted, like the P2P lettering
+    hook_size: int = 96
     hook_color: str = "FFFFFF"
-    hook_box: str = "CC0000"    # colour of the box behind the hook; "" = outline only
+    hook_box: str = "7A12D4"    # colour of the box behind the hook (P2P purple); "" = outline only
     hook_margin_v: int = 300    # px from the top (pushed below a top-corner logo)
     end_text: str = ""          # e.g. "Follow @tanktiff for more"; shown over the last end_seconds
     end_seconds: float = 2.0
