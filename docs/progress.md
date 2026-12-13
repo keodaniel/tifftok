@@ -26,7 +26,7 @@ Last updated: 2026-12-13.
 3. ✓ **Clip selection output** (task 02). `title, hook, category, score, layout, caption, reason`.
 4. ✓ **Branding template** (task 02). Logo, hook title, optional end card; config `brand:`.
 5. ✓ **Captions independent of shots** (task 02: `plan --force`, `podclip captions`).
-6. ☐ **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`). Also check that fillers ("um", "uh") survive; task 07 depends on it.
+6. ☐ **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`). Also check that fillers ("um", "uh") survive; task 07 depends on it. Prep done (2026-12-13): fixed the diarization import for WhisperX 3.4+ (it would have crashed), Whisper now prompted to keep fillers (`WHISPER_PROMPT`), `podclip stats` reports speakers and fillers. Waiting on DK running setup guide Test 2.
 7. ✓ **Render both framings** (`podclip render --layout split --layout active_speaker`).
 
 ## Task specs

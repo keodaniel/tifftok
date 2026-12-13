@@ -59,7 +59,8 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
         "out_dir": "out",
         "selection": {"count": int(env.get("CLIP_COUNT", 3)), "min_len": float(env.get("CLIP_MIN", 20)),
                       "max_len": float(env.get("CLIP_MAX", 60))},
-        "transcription": {"model": env.get("WHISPER_MODEL", "medium"), "min_speakers": 1, "max_speakers": 2},
+        "transcription": {"model": env.get("WHISPER_MODEL", "medium"), "min_speakers": 1, "max_speakers": 2,
+                          **({"initial_prompt": env["WHISPER_PROMPT"]} if "WHISPER_PROMPT" in env else {})},
     }
     brand = brand_config(env)
     if brand:
