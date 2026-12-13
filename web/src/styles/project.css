@@ -1,0 +1,83 @@
+.pj-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pj-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
+.pj-more {
+  width: 44px; height: 44px; border-radius: 22px; border: 0; background: var(--surface-2); color: var(--text);
+  font-size: 1.4rem; line-height: 1; cursor: pointer; flex: none;
+}
+.pj-title { margin: 0 0 4px; font-size: 1.5rem; line-height: 1.2; overflow-wrap: anywhere; }
+.pj-status { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--muted); }
+.pj-status.is-ready { color: #6fd08c; }
+.pj-status.is-failed { color: #ff8a8a; }
+.pj-steps { display: flex; gap: 3px; margin: 6px 0 12px; }
+.pj-step { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); }
+.pj-step.is-done { background: #6b2a2a; }
+.pj-step.is-now { background: var(--accent); }
+.pj-cta { display: flex; flex-direction: column; gap: 4px; padding: 16px; border: 1px solid var(--accent); }
+.pj-cta .btn { margin-top: 8px; }
+
+.pj-tabs { display: flex; background: var(--surface); border-radius: 12px; padding: 3px; margin: 12px 0; }
+.pj-tab {
+  flex: 1; min-height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--muted);
+  font: inherit; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+}
+.pj-tab[aria-selected='true'] { background: var(--surface-2); color: var(--text); }
+.pj-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
+.pj-dot.amber { background: #e0a030; }
+.pj-dot.green { background: var(--ok); }
+.pj-dot.red { background: var(--accent); }
+
+.pj-summary { margin: 4px 0 8px; font-weight: 600; }
+.pj-filters { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin: 0 -2px 12px; scrollbar-width: none; }
+.pj-filters::-webkit-scrollbar { display: none; }
+.pj-chip {
+  flex: none; min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--muted); font: inherit; font-weight: 600; cursor: pointer;
+}
+.pj-chip[aria-pressed='true'] { background: var(--text); color: #111; border-color: var(--text); }
+
+.pj-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pj-tile { display: block; color: inherit; text-decoration: none; min-width: 0; }
+.pj-thumb { position: relative; aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #000; }
+.pj-thumb img, .pj-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pj-tile.is-skipped .pj-thumb { opacity: 0.4; }
+.pj-score, .pj-len, .pj-mark {
+  position: absolute; padding: 2px 8px; border-radius: 8px; font-size: 0.8rem; font-weight: 700;
+  background: rgba(0, 0, 0, 0.65); color: #fff;
+}
+.pj-score { top: 8px; left: 8px; }
+.pj-len { bottom: 8px; right: 8px; }
+.pj-mark { top: 8px; right: 8px; }
+.pj-mark.kept { background: var(--ok); }
+.pj-mark.skipped { background: var(--surface-2); }
+.pj-over {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  background: rgba(0, 0, 0, 0.6); font-weight: 600; padding: 8px;
+}
+.pj-ctitle {
+  margin: 6px 2px 0; font-size: 0.9rem; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+
+.pj-menu { list-style: none; margin: 8px 0 0; padding: 0; }
+.pj-row {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 52px;
+  padding: 8px 4px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--text);
+  font: inherit; text-align: left; text-decoration: none; cursor: pointer;
+}
+.pj-row .muted { font-size: 0.85rem; }
+.pj-row:disabled { opacity: 0.5; }
+.pj-danger { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* Task 10: rename, delete */
+.pj-title-btn {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.pj-title-btn span { min-width: 0; }
+.pj-pencil { flex: none; color: var(--muted); opacity: 0.7; }
+.pj-title-input {
+  width: 100%; box-sizing: border-box; min-height: 48px; margin: 0 0 4px; padding: 0 12px; font: inherit; font-size: 1.25rem; font-weight: 700;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 10px;
+}
+.pj-err { margin: 4px 0 8px; color: #ff8a8a; overflow-wrap: anywhere; }
+.pj-row-danger { color: #ff6b6b; font-weight: 600; }

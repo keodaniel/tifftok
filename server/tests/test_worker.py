@@ -61,6 +61,10 @@ class Stub:
         self.source = source
         self.events = []
         self.clips = {}
+        self.posters = {}
+        self.uploads = []
+        self.poster_ctype = None
+        self.poster_fail = False
         self.auth = set()
         self.setup = {"status": "none", "source": None, "setup": None, "swap_speakers": 0}
         self.setup_files = {}
@@ -134,7 +138,15 @@ class Stub:
                 if what == "source":
                     return self.reply(200, stub.source, "video/mp4")
                 data = self.body()
+                if what == "clips" and len(parts) > 7 and parts[7] == "poster":
+                    stub.uploads.append("poster")
+                    stub.poster_ctype = self.headers.get("Content-Type")
+                    if stub.poster_fail:
+                        return self.reply(500, b'{"error":"boom"}')
+                    stub.posters[parts[6]] = data
+                    return self.reply(200, b'{"ok":true}')
                 if what == "clips":
+                    stub.uploads.append("video")
                     stub.clips[parts[6]] = data
                     return self.reply(200, b'{"video_key":"x"}')
                 stub.events.append((what, json.loads(data)))
@@ -563,3 +575,31 @@ def test_edit_job_failure_calls_edit_fail(stub_env, monkeypatch):
     fails = [b for w, b in stub.events if w == "edit_fail"]
     assert fails == [{"error": "cutting exploded"}]
     assert not [1 for w, _ in stub.events if w in ("edit_done", "fail")]
+
+
+def test_posters_uploaded_after_video(stub_env):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video", "poster"]
+    assert stub.posters["clip01"][:3] == b"\xff\xd8\xff"
+    assert stub.poster_ctype == "image/jpeg"
+    stub.uploads.clear()
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video", "poster"]
+
+
+def test_poster_failure_does_not_fail_job(stub_env, monkeypatch):
+    stub, env = stub_env
+    auto_confirm(stub)
+    stub.poster_fail = True
+    assert worker.run_once(env) is True
+    assert [1 for w, _ in stub.events if w == "done"] and not [1 for w, _ in stub.events if w == "fail"]
+    stub.poster_fail = False
+    stub.events.clear()
+    stub.uploads.clear()
+    monkeypatch.setattr(worker.render, "poster", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("ffmpeg died")))
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert stub.uploads == ["video"] and "clip_rendered" in [w for w, _ in stub.events]

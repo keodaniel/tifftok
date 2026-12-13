@@ -57,6 +57,8 @@ export interface Clip {
   render_status: RenderStatus;
   render_error: string | null;
   version: number;
+  /** A poster JPEG exists (task 10). */
+  has_poster?: boolean;
 }
 
 export type RenderStatus = 'queued' | 'rendering' | 'failed' | null;
@@ -193,7 +195,8 @@ export interface EditCut {
   id: string;
   start: number;
   end: number;
-  kind: 'filler' | 'pause';
+  /** 'tangent': an off-topic stretch the AI script cut (text = its reason; task 11). */
+  kind: 'filler' | 'pause' | 'tangent';
   text: string;
   restored: boolean;
 }
@@ -240,3 +243,20 @@ export const editVideoUrl = (id: string, generation?: number, download = false) 
   `/api/episodes/${id}/edit/video?${download ? 'download=1&' : ''}v=${generation ?? 0}`;
 
 export const editSrtUrl = (id: string) => `/api/episodes/${id}/edit/srt`;
+
+// Task 10: posters, rename and delete, settings.
+export const clipPosterUrl = (clipId: string, version?: number) =>
+  `/api/clips/${clipId}/poster${version ? `?v=${version}` : ''}`;
+
+export const renameEpisode = (id: string, title: string) =>
+  request<{ episode: Episode }>(`/api/episodes/${id}`, json('PATCH', { title })).then((r) => r.episode);
+
+export const deleteEpisode = (id: string) =>
+  request<{ ok: true }>(`/api/episodes/${id}`, { method: 'DELETE' });
+
+export interface Hosts { left: string; right: string }
+export interface Settings { hosts: Hosts }
+
+export const getSettings = () => request<Settings>('/api/settings');
+
+export const putSettings = (s: Settings) => request<Settings>('/api/settings', json('PUT', s));
