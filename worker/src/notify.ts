@@ -1,6 +1,7 @@
+import { apnsConfigured, apnsTokenDead, sendApns, type ApnsEnv } from "./apns";
 import { sendPush, pushConfigured, type PushEnv, type PushPayload } from "./push";
 
-export interface NotifyEnv extends PushEnv {
+export interface NotifyEnv extends PushEnv, ApnsEnv {
   DB: D1Database;
   EMAIL?: { send(message: unknown): Promise<void> };
   NOTIFY_EMAILS?: string;
@@ -145,6 +146,28 @@ async function sendPushes(env: NotifyEnv, msg: Message, fetchImpl: typeof fetch)
   for (const r of results) if (r.status === "rejected") console.error("push failed", r.reason);
 }
 
+// ---------- APNs (iPhone app) ----------
+
+async function sendApnsAll(env: NotifyEnv, msg: Message, fetchImpl: typeof fetch): Promise<void> {
+  if (!apnsConfigured(env)) return;
+  const devices = await env.DB.prepare("SELECT token FROM apns_devices").all<{ token: string }>();
+  const episodeId = /^#?\/e\/([^/]+)/.exec(msg.route)?.[1];
+  const m = { title: msg.title, body: msg.body, url: msg.url, episodeId };
+  const results = await Promise.allSettled(
+    devices.results.map(async (d) => {
+      const r = await sendApns(d.token, m, env, fetchImpl);
+      if (apnsTokenDead(r)) {
+        await env.DB.prepare("DELETE FROM apns_devices WHERE token=?").bind(d.token).run();
+      } else if (r.status === 200) {
+        await env.DB.prepare("UPDATE apns_devices SET last_ok_at=? WHERE token=?").bind(new Date().toISOString(), d.token).run();
+      } else {
+        console.error("apns refused", r.status, r.reason);
+      }
+    }),
+  );
+  for (const r of results) if (r.status === "rejected") console.error("apns failed", r.reason);
+}
+
 /** Never throws. */
 export async function notifyAll(
   env: NotifyEnv,
@@ -152,7 +175,7 @@ export async function notifyAll(
   opts: { email: boolean },
   fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
-  const jobs: Promise<void>[] = [sendPushes(env, msg, fetchImpl)];
+  const jobs: Promise<void>[] = [sendPushes(env, msg, fetchImpl), sendApnsAll(env, msg, fetchImpl)];
   if (opts.email) jobs.push(sendEmails(env, msg));
   const results = await Promise.allSettled(jobs);
   for (const r of results) if (r.status === "rejected") console.error("notify failed", r.reason);

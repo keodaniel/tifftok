@@ -34,6 +34,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    entitlements:
+      path: TiffTok/TiffTok.entitlements
+      properties:
+        aps-environment: development   # the TestFlight workflow switches this to production
     info:
       path: TiffTok/Info.plist
       properties:
