@@ -6,6 +6,7 @@ on:
       - "ios/**"
       - ".github/workflows/ios.yml"
   push:
+    branches: [develop, main]
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"
