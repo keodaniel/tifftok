@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import wave
+from array import array
 from functools import lru_cache
 from pathlib import Path
 
@@ -266,3 +268,147 @@ def audio_sample(path: str, start: float, dur: float, out: Path) -> Path:
                     "-t", f"{dur:.3f}", "-i", path, "-vn", "-ac", "1", "-c:a", "aac", "-b:a", "64k", str(out)],
                    check=True)
     return out
+
+
+# --- full episode (task 07): audio master, video chunks, join ---------------------------------
+EP_FPS = 30
+EP_FADE = 0.02  # s, fade out/in around each join: the pieces stay sample-exact, so sound never drifts from picture
+
+
+def _ep_source(cfg: Config):
+    s = cfg.sources[cfg.audio]
+    return str(cfg.path(s.path)), s.offset
+
+
+def _run(cmd: list[str], **kw):
+    p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if p.returncode:
+        raise RuntimeError("ffmpeg failed:\n" + "\n".join(p.stderr.strip().splitlines()[-12:]))
+    return p
+
+
+def _ep_frame(t: float) -> int:
+    """Frame index (30 fps) of a source time: video and audio both cut pieces on this grid, so their
+    lengths match exactly and sound never drifts from picture over a long episode."""
+    return int(round(t * EP_FPS))
+
+
+def _fade(buf: bytes, n: int, fade_in: bool) -> bytes:
+    """Linear fade over the first (fade_in) or last n frames of 16-bit stereo PCM."""
+    a = array("h")
+    a.frombytes(buf)
+    total = len(a) // 2
+    n = min(n, total)
+    for k in range(n):
+        idx = k if fade_in else total - n + k
+        g = (k + 1) / (n + 1) if fade_in else (n - k) / (n + 1)
+        a[2 * idx] = int(a[2 * idx] * g)
+        a[2 * idx + 1] = int(a[2 * idx + 1] * g)
+    return a.tobytes()
+
+
+def episode_audio(cfg: Config, edit: dict, out_wav: Path) -> Path:
+    """All keep pieces joined with 20 ms fades at each join, then two-pass loudnorm over the whole edit
+    (one measurement for the episode) -> 48 kHz stereo WAV.
+
+    The source audio is decoded once to `source48.wav` next to `out_wav` (kept for later restores); the
+    pieces are copied from it in Python, sample-exact on the 30 fps grid (one input, any number of joins)."""
+    src, offset = _ep_source(cfg)
+    out_wav = Path(out_wav)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    full = out_wav.with_name("source48.wav")
+    if not full.exists() or full.stat().st_mtime < Path(src).stat().st_mtime:
+        tmp = full.with_name("source48.tmp.wav")
+        _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0.0, offset):.4f}", "-i", src,
+              "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", str(tmp)])
+        tmp.replace(full)
+    raw = out_wav.with_name(out_wav.stem + ".raw.wav")
+    spf = 48000 // EP_FPS  # samples per video frame
+    fade = int(EP_FADE * 48000)
+    keep = edit["keep"]
+    with wave.open(str(full), "rb") as r, wave.open(str(raw), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        total = r.getnframes()
+        for i, (a, b) in enumerate(keep):
+            s0, s1 = _ep_frame(a) * spf, _ep_frame(b) * spf
+            n = s1 - s0
+            if n <= 0:
+                continue
+            r.setpos(min(s0, total))
+            buf = r.readframes(n)
+            buf += bytes(4 * n - len(buf))  # past the end of the source: silence, so lengths still match
+            f = min(fade, n // 2)
+            if i:
+                buf = _fade(buf, f, True)
+            if i < len(keep) - 1:
+                buf = _fade(buf, f, False)
+            w.writeframes(buf)
+    I, TP = cfg.output.loudness, -1.5
+    m = _run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(raw), "-af",
+              f"loudnorm=I={I}:TP={TP}:LRA=11:print_format=json", "-f", "null", "-"]).stderr
+    j = json.loads(m[m.rindex("{"):m.rindex("}") + 1])
+    ln = (f"loudnorm=I={I}:TP={TP}:LRA=11:measured_I={j['input_i']}:measured_TP={j['input_tp']}:"
+          f"measured_LRA={j['input_lra']}:measured_thresh={j['input_thresh']}:offset={j['target_offset']}:"
+          f"linear=true")
+    _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(raw), "-af", ln + ",aresample=48000",
+          "-c:a", "pcm_s16le", "-ac", "2", str(out_wav)])
+    raw.unlink(missing_ok=True)
+    return out_wav
+
+
+def episode_chunk(cfg: Config, chunk: dict, out_mp4: Path) -> Path:
+    """Video only, 1920x1080 @ 30 fps: trim + crop + scale + concat of the chunk's shots. Identical encoder
+    settings for every chunk so the concat demuxer can stream-copy them. Frame counts come from the source
+    ranges alone (not edited time), so a chunk's file depends only on its own shots."""
+    src, offset = _ep_source(cfg)
+    shots = chunk["shots"]
+    base = shots[0]["src_start"]
+    last = shots[-1]["src_end"]
+    chains, labels = [], []
+    for i, sh in enumerate(shots):
+        a, z = sh["src_start"] - base, sh["src_end"] - base
+        n = max(1, _ep_frame(sh["src_end"]) - _ep_frame(sh["src_start"]))  # same grid as episode_audio
+        x, y, w, h = sh["crop"]
+        scale = (f"scale={EP_W}:{EP_H}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                 f"pad={EP_W}:{EP_H}:(ow-iw)/2:(oh-ih)/2" if sh["framing"] == "wide"
+                 else f"scale={EP_W}:{EP_H}:flags=lanczos")
+        chains.append(f"[v]trim=start={a:.4f}:end={z + 0.1:.4f},setpts=PTS-STARTPTS,fps={EP_FPS},"
+                      f"trim=end_frame={n},crop={w}:{h}:{x}:{y},{scale},setsar=1,setpts=N/{EP_FPS}/TB[s{i}]")
+        labels.append(f"[s{i}]")
+    split = "".join(f"[v{i}]" for i in range(len(shots)))
+    graph = [f"[0:v]split={len(shots)}{split}"] if len(shots) > 1 else ["[0:v]null[v0]"]
+    graph += [c.replace("[v]", f"[v{i}]", 1) for i, c in enumerate(chains)]
+    graph.append("".join(labels) + f"concat=n={len(shots)}:v=1:a=0[out]")
+    out_mp4 = Path(out_mp4)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_mp4.with_name(out_mp4.name + ".tmp")
+    script = out_mp4.with_suffix(".graph.txt")
+    script.write_text(";\n".join(graph))
+    _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+          "-ss", f"{max(0.0, base + offset):.4f}", "-t", f"{last - base + 0.2:.4f}", "-i", src,
+          "-filter_complex_script", str(script), "-map", "[out]", "-an",
+          "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", str(EP_FPS),
+          "-g", "60", "-keyint_min", "60", "-x264-params", "open-gop=0",
+          "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+          "-f", "mp4", str(tmp)])
+    tmp.replace(out_mp4)
+    script.unlink(missing_ok=True)
+    return out_mp4
+
+
+EP_W, EP_H = 1920, 1080
+
+
+def episode_join(cfg: Config, chunk_files: list[Path], audio_wav: Path, out_mp4: Path) -> Path:
+    """Stream-copy the chunks together, add the master audio as AAC 192k, +faststart."""
+    out_mp4 = Path(out_mp4)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    lst = out_mp4.with_suffix(".chunks.txt")
+    lst.write_text("".join(f"file '{Path(f).resolve()}'\n" for f in chunk_files))
+    _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
+          "-i", str(audio_wav), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+          "-movflags", "+faststart", str(out_mp4)])
+    lst.unlink(missing_ok=True)
+    return out_mp4

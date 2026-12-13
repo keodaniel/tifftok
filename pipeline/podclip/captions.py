@@ -176,3 +176,67 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         if duration - start >= 1.0:  # a clip too short for both: the hook wins
             events.append(event("End", b.end_text.strip(), start, duration))
     return head + "\n".join(events) + "\n"
+
+
+# --- SubRip for the full episode (task 07) -------------------------------------------
+SRT_CHARS = 42      # per line
+SRT_LINES = 2
+SRT_MAX_DUR = 6.0
+
+
+def _srt_ts(t: float) -> str:
+    ms = int(round(max(0.0, t) * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def _srt_split(text: str, width: int = SRT_CHARS) -> list[str] | None:
+    """`text` as 1 or 2 lines of at most `width` chars (balanced), or None if it does not fit."""
+    if len(text) <= width:
+        return [text]
+    ws = text.split(" ")
+    best = None
+    for i in range(1, len(ws)):
+        a, b = " ".join(ws[:i]), " ".join(ws[i:])
+        if len(a) <= width and len(b) <= width and (best is None or abs(len(a) - len(b)) < best[0]):
+            best = (abs(len(a) - len(b)), [a, b])
+    return best[1] if best else None
+
+
+def srt(words: list[Word], edit: dict) -> str:
+    """SubRip in edited time. Words inside cut ranges and `hidden` fillers (kept in sound only) are dropped."""
+    from .edit import Timeline  # local: edit.py is independent of captions
+    tl = Timeline(edit["keep"])
+    hidden = edit.get("hidden") or []
+    kept: list[Word] = []
+    for w in words:
+        mid = (w.start + w.end) / 2
+        if tl.piece_index(mid) is None or not w.text.strip():
+            continue
+        if any(h["start"] - 0.05 <= mid <= h["end"] + 0.05 for h in hidden):
+            continue
+        kept.append(Word(tl.to_edited(w.start), max(tl.to_edited(w.end), tl.to_edited(w.start)),
+                         w.text.strip(), w.speaker))
+    cues: list[list[Word]] = []
+    cur: list[Word] = []
+    for w in kept:
+        if cur:
+            text = " ".join(x.text for x in cur) + " " + w.text
+            if (_srt_split(text) is None or w.start - cur[-1].end > 0.8 or w.speaker != cur[-1].speaker
+                    or w.end - cur[0].start > SRT_MAX_DUR):
+                cues.append(cur)
+                cur = []
+        cur.append(w)
+        if _BREAK.search(w.text) and w.text[-1:] in ".?!…":
+            cues.append(cur)
+            cur = []
+    if cur:
+        cues.append(cur)
+    out = []
+    for i, c in enumerate(cues):
+        end = c[-1].end + 0.2
+        if i + 1 < len(cues):
+            end = min(end, cues[i + 1][0].start)
+        end = max(end, c[0].start + 0.3)
+        text = "\n".join(_srt_split(" ".join(x.text for x in c)) or [" ".join(x.text for x in c)])
+        out.append(f"{i + 1}\n{_srt_ts(c[0].start)} --> {_srt_ts(end)}\n{text}\n")
+    return "\n".join(out)
