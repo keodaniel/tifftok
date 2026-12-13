@@ -43,7 +43,7 @@ Last updated: 2026-12-13.
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Built (2026-12-13); not deployed. Needs migration 0007 on remote D1 before the Worker deploy. Still to do: a real episode on the OptiPlex (runtime, ≥ 20 joins listened to) |
-| [10](tasks/10-ios-audio-path.md) | iPhone app scaffold (ios/, macOS CI) and the audio-only path: phone uploads audio, OptiPlex returns an edit bundle. Plan: [ios.md](ios.md) | Built (2026-12-13), PR open; not deployed. Needs migration 0008 on remote D1 before the Worker deploy. iOS CI is the only compile check (no Mac) |
+| [10](tasks/10-ios-audio-path.md) | iPhone app scaffold (ios/, macOS CI) and the audio-only path: phone uploads audio, OptiPlex returns an edit bundle. Plan: [ios.md](ios.md) | Built (2026-12-13), PR open; not deployed. Needs migration 0010 on remote D1 before the Worker deploy. iOS CI is the only compile check (no Mac) |
 | [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 
 ## Small items (no task spec)

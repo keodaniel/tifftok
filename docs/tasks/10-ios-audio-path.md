@@ -10,7 +10,7 @@ Architecture and milestones: `docs/ios.md`. This task is M0 (scaffold, CI) plus 
 
 ## Data shapes
 
-D1 `0008_audio_source.sql`:
+D1 `0010_audio_source.sql`:
 ```sql
 ALTER TABLE episodes ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'video';  -- video | audio
 ALTER TABLE episodes ADD COLUMN asset_json TEXT;   -- phone: {"local_id","duration","width","height","fps"}
@@ -57,7 +57,7 @@ FAKE_PIPELINE=1 works for audio episodes too (fake transcript, clips, edit, meta
 ## Parts and file ownership
 | Part | Owns | Must not touch |
 | --- | --- | --- |
-| A · Worker + web | `worker/migrations/0008_audio_source.sql`, `worker/src/**`, `worker/test/**`, `web/src/**` (audio episode: no player, "Rendered on iPhone") | `server/`, `pipeline/`, `ios/` |
+| A · Worker + web | `worker/migrations/0010_audio_source.sql`, `worker/src/**`, `worker/test/**`, `web/src/**` (audio episode: no player, "Rendered on iPhone") | `server/`, `pipeline/`, `ios/` |
 | B · OptiPlex | `server/tankclip/**`, `server/tests/**` | `worker/`, `web/`, `pipeline/`, `ios/` |
 | C · iOS scaffold | `ios/**`, `.github/workflows/ios.yml` | everything else |
 
