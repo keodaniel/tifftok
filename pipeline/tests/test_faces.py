@@ -254,3 +254,16 @@ def test_yunet_finds_faces_in_photo():
         pytest.skip("needs the YuNet model and PODCLIP_FACE_PHOTO (a photo with faces)")
     found = faces.detect(cv2.imread(photo))
     assert found and all(len(f) == 4 for f in found)
+
+
+def test_still_without_output_is_an_error(tmp_path, monkeypatch):
+    """ffmpeg can exit 0 without writing the image (no frame reached the output): that must fail loudly,
+    not leave setup.json pointing at a missing preview."""
+    from podclip import render
+
+    class Done:
+        returncode, stderr = 0, "Output file is empty, nothing was encoded\n"
+
+    monkeypatch.setattr(render.subprocess, "run", lambda *a, **k: Done())
+    with pytest.raises(RuntimeError, match="wrote no wide.jpg"):
+        render._run_still(["ffmpeg", "-loglevel", "error", "x"], tmp_path / "wide.jpg")

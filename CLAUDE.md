@@ -18,7 +18,7 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 72 tests (1 skipped without a face photo)
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 73 tests (1 skipped without a face photo)
 cd server && pip install -e . && pytest -q            # 19 tests (needs pipeline installed)
 cd web && npm install && npm test && npm run build    # 40 tests; builds web/dist
 cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 23 tests

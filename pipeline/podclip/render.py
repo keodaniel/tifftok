@@ -168,7 +168,19 @@ def render(cfg: Config, plan_path: Path, out: Path, preview: bool = False, plan:
 
 
 # --- stills and decoding helpers (setup previews, face and voice sampling) ---------
-STILL_SECONDS = 0.2  # a still plan is this long: enough for a frame after trim and fps
+STILL_SECONDS = 1.0  # a still plan is this long: plenty of frames after trim and fps, also on VFR footage
+
+
+def _run_still(cmd: list[str], out: Path):
+    """Run an ffmpeg still command; ffmpeg can exit 0 without writing an image when no frame reaches the
+    output, so a missing file is an error that names ffmpeg's warnings."""
+    out.unlink(missing_ok=True)
+    cmd = [("warning" if a == "error" and i and cmd[i - 1] == "-loglevel" else a) for i, a in enumerate(cmd)]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode or not out.is_file() or out.stat().st_size == 0:
+        tail = "\n".join(p.stderr.strip().splitlines()[-10:])
+        raise RuntimeError(f"ffmpeg wrote no {out.name} (exit {p.returncode}):\n{tail}")
+    return out
 
 
 def still(cfg: Config, layout: str, at: float, out: Path, speakers: list[str]) -> Path:
@@ -183,8 +195,7 @@ def still(cfg: Config, layout: str, at: float, out: Path, speakers: list[str]) -
     sh = {"start": at, "end": at + STILL_SECONDS, **sh}
     plan = {"start": at, "end": at + STILL_SECONDS, "shots": [sh]}
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(command(cfg, plan, [], out, still=True), check=True)
-    return out
+    return _run_still(command(cfg, plan, [], out, still=True), out)
 
 
 def land_still(cfg: Config, at: float, out: Path, w: int = 1920, h: int = 1080) -> Path:
@@ -193,9 +204,8 @@ def land_still(cfg: Config, at: float, out: Path, w: int = 1920, h: int = 1080) 
     out.parent.mkdir(parents=True, exist_ok=True)
     vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
           f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0, at + s.offset):.3f}",
-                    "-i", str(cfg.path(s.path)), "-frames:v", "1", "-vf", vf, "-q:v", "2", str(out)], check=True)
-    return out
+    return _run_still(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{max(0, at + s.offset):.3f}",
+                       "-i", str(cfg.path(s.path)), "-frames:v", "1", "-vf", vf, "-q:v", "2", str(out.resolve())], out)
 
 
 def frames(path: str, start: float, dur: float, fps: float, width: int | None = None):
