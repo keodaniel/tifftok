@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -141,6 +142,38 @@ class Config:
         return name if name in self.speakers else None
 
 
+def side_names(cfg: Config) -> dict[str, str]:
+    """Speaker names for the seats: speakers named left/right, else the first and second configured."""
+    if "left" in cfg.speakers and "right" in cfg.speakers:
+        return {"left": "left", "right": "right"}
+    return dict(zip(("left", "right"), cfg.speakers))
+
+
+def apply_setup(cfg: Config, setup: dict) -> Config:
+    """The config with work/setup.json applied: the hosts' boxes replace the speakers' boxes, and
+    `voices` (label -> left/right) replace speaker_map when present."""
+    sides = side_names(cfg)
+    speakers = dict(cfg.speakers)
+    for side, host in (setup.get("hosts") or {}).items():
+        name = sides.get(side)
+        if name and host.get("box"):
+            speakers[name] = dataclasses.replace(speakers[name], box=[int(v) for v in host["box"]])
+    speaker_map = cfg.speaker_map
+    if setup.get("voices"):
+        speaker_map = {label: sides[s] for label, s in setup["voices"].items() if s in sides}
+    return dataclasses.replace(cfg, speakers=speakers, speaker_map=speaker_map)
+
+
+def load_setup(cfg: Config) -> dict | None:
+    p = cfg.work / "setup.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except ValueError as e:
+        raise ValueError(f"{p} is not valid JSON: {e}") from e
+
+
 def _build(cls, data: Any, where: str):
     if data is None:
         return cls()
@@ -174,4 +207,7 @@ def load(path: str | Path) -> Config:
         raise ValueError("brand.logo_corner must be tl, tr, bl or br")
     if cfg.audio not in cfg.sources:
         raise ValueError(f"audio_source '{cfg.audio}' is not in sources")
+    setup = load_setup(cfg)
+    if setup and setup.get("status") == "confirmed":
+        cfg = apply_setup(cfg, setup)
     return cfg

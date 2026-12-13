@@ -1,5 +1,6 @@
-export type Status = 'uploading' | 'queued' | 'processing' | 'ready' | 'failed';
-export type Stage = 'downloading' | 'checking' | 'transcribing' | 'selecting' | 'rendering' | 'uploading';
+export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'ready' | 'failed';
+export type SetupStatus = 'none' | 'proposed' | 'needs_tiff' | 'confirmed';
+export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup';
 
 export interface EpisodeSummary {
   id: string;
@@ -9,6 +10,7 @@ export interface EpisodeSummary {
   error: string | null;
   created_at: string;
   clip_count: number;
+  setup_status?: SetupStatus;
 }
 
 export interface Episode {
@@ -20,6 +22,7 @@ export interface Episode {
   stage: Stage | null;
   error: string | null;
   swap_speakers: number;
+  setup_status?: SetupStatus;
   created_at: string;
   updated_at: string;
 }
@@ -141,3 +144,34 @@ export const pushUnsubscribe = (endpoint: string) =>
 
 export const pushTest = (endpoint: string) =>
   request<{ ok: true }>('/api/push/test', json('POST', { endpoint }));
+
+export interface SetupData {
+  /** Source frame in pixels. */
+  frame?: [number, number];
+  hosts?: Partial<Record<'left' | 'right', { box: number[]; face?: number[]; seen?: number }>>;
+  /** Diarization label to host; swap_speakers is not applied here. */
+  voices?: Record<string, string>;
+  voice_confidence?: number | null;
+  /** Paths relative to work/, e.g. "previews/active_left.jpg". */
+  previews?: Record<string, string>;
+  samples?: Record<string, string>;
+}
+
+export interface SetupInfo {
+  status: SetupStatus;
+  source: 'auto' | 'previous' | 'tiff' | null;
+  setup: SetupData | null;
+  swap_speakers: number;
+  /** File name to URL. */
+  files: Record<string, string>;
+}
+
+export const getSetup = (id: string) => request<SetupInfo>(`/api/episodes/${id}/setup`);
+
+export type SetupAction =
+  | { action: 'confirm' }
+  | { action: 'swap' }
+  | { action: 'adjust'; hosts: Partial<Record<'left' | 'right', [number, number, number, number]>> };
+
+export const postSetup = (id: string, a: SetupAction) =>
+  request<{ setup?: SetupData }>(`/api/episodes/${id}/setup`, json('POST', a));

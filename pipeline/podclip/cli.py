@@ -9,6 +9,11 @@
   podclip render     session.yaml   -> out/<id>.mp4      (--preview: half-res, fast;
                                     --layout active_speaker|split|wide, repeatable -> out/<id>.<layout>.mp4)
   podclip check      session.yaml   is the audio source H.264 SDR, short enough, with sound? (exit 1 if not)
+  podclip setup      session.yaml   find both hosts' faces -> work/setup.json (+ previews); exit 2 if not found
+                                    (--samples N frames to look at, default 40)
+  podclip voices     session.yaml   match diarization voices to hosts by mouth movement -> setup.json,
+                                    plus a 5 s audio sample per voice (needs transcript.json and setup.json)
+  podclip preview    session.yaml   one still per layout -> work/previews/*.jpg (--at SECONDS)
   podclip stats      transcript.json   speakers, fillers ("um", "uh") and word counts of a transcript
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 """
@@ -21,7 +26,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, probe, render, shots, transcript
+from . import captions, config, faces, probe, render, shots, transcript
 from .select import select
 
 
@@ -157,6 +162,133 @@ def cmd_run(cfg, a):
     cmd_render(cfg, a)
 
 
+# --- speaker setup: hosts' faces, voices, preview stills -----------------------------
+NOT_FOUND_EXIT = 2  # setup could not find both hosts: the server asks Tiff
+DEFAULT_BOXES = {"left": (0.05, 0.1, 0.4, 0.8), "right": (0.55, 0.1, 0.4, 0.8)}  # fractions, as the server's
+
+
+def _setup_path(cfg):
+    return cfg.work / "setup.json"
+
+
+def _save_setup(cfg, setup):
+    _setup_path(cfg).write_text(json.dumps(setup, indent=2))
+
+
+def _video(cfg):
+    return str(cfg.path(cfg.sources[cfg.audio].path))
+
+
+def _configured_hosts(cfg, frame):
+    """The session.yaml boxes (confirmed setup.json already applied by config.load), as hosts."""
+    sides = config.side_names(cfg)
+    fw, fh = frame
+    hosts = {}
+    for side, (fx, fy, fwid, fhei) in DEFAULT_BOXES.items():
+        sp = cfg.speakers.get(sides.get(side, ""))
+        box = list(sp.box) if sp and sp.box else [round(fx * fw), round(fy * fh), round(fwid * fw), round(fhei * fh)]
+        hosts[side] = {"box": box, "face": None, "seen": 0.0}
+    return hosts
+
+
+def _both_seen_at(times, frames_boxes, anchors, width):
+    """A sampled time at which both hosts' faces were found (the one nearest the middle), else None."""
+    ok = [t for t, fs in zip(times, frames_boxes)
+          if all(any(abs(faces._cx(f) - anchors[s]) <= 2 * faces.WINDOW * width for f in fs) for s in faces.SIDES)]
+    mid = (times[0] + times[-1]) / 2 if times else 0
+    return min(ok, key=lambda t: abs(t - mid)) if ok else None
+
+
+def cmd_setup(cfg, a):
+    info = probe.probe(cfg.path(cfg.sources[cfg.audio].path))
+    dur = info["duration"]
+    frame = probe.frame_size(info)
+    n = max(2, a.samples)
+    times = [round(dur * (0.05 + 0.9 * i / (n - 1)), 2) for i in range(n)]
+    shots_boxes = faces.sample_faces(_video(cfg), times)
+    anchors = faces.host_anchors(shots_boxes, frame[0])
+    found, hosts, at = False, None, None
+    if anchors:
+        fs = faces.host_faces(anchors, shots_boxes, frame[0])
+        found = all(fs[s]["seen"] >= 0.5 for s in faces.SIDES)
+        if found:
+            boxes = faces.host_boxes(anchors, {s: fs[s]["face"] for s in faces.SIDES}, frame)
+            hosts = {s: {"box": boxes[s], "face": fs[s]["face"], "seen": round(fs[s]["seen"], 3)}
+                     for s in faces.SIDES}
+            at = _both_seen_at(times, shots_boxes, anchors, frame[0])
+    if not found:
+        hosts = _configured_hosts(cfg, frame)
+    setup = {"frame": list(frame), "hosts": hosts, "voices": {}, "voice_confidence": None,
+             "status": "proposed", "source": "auto", "found": found, "previews": {}}
+    if at is not None:
+        setup["preview_at"] = at
+    _save_setup(cfg, setup)
+    cmd_preview(cfg, argparse.Namespace(at=None))
+    print(f"-> {_setup_path(cfg)}")
+    if not found:
+        print("Could not find both hosts' faces in at least half of the sampled frames; "
+              "setup uses the configured boxes. Someone needs to check the framing.")
+        sys.exit(NOT_FOUND_EXIT)
+    print("Found both hosts: " + ", ".join(f"{s} seen in {hosts[s]['seen']:.0%}" for s in faces.SIDES))
+
+
+def cmd_preview(cfg, a):
+    path = _setup_path(cfg)
+    setup = json.loads(path.read_text()) if path.exists() else {}
+    if setup:  # the boxes apply whatever the status
+        cfg = config.apply_setup(cfg, {"hosts": setup.get("hosts")})
+    sides = config.side_names(cfg)
+    if len(sides) < 2:
+        sys.exit("preview needs two configured speakers (left and right)")
+    at = a.at
+    if at is None:
+        at = setup.get("preview_at")
+    if at is None:
+        at = probe.probe(cfg.path(cfg.sources[cfg.audio].path))["duration"] / 2
+    d = cfg.work / "previews"
+    jobs = {"active_left": ("active_speaker", [sides["left"]]), "active_right": ("active_speaker", [sides["right"]]),
+            "split": ("split", [sides["left"], sides["right"]]), "wide": ("wide", [])}
+    out = {}
+    for name, (layout, spk) in jobs.items():
+        render.still(cfg, layout, at, d / f"{name}.jpg", spk)
+        out[name] = f"previews/{name}.jpg"
+    render.land_still(cfg, at, d / "land_wide.jpg")
+    out["land_wide"] = "previews/land_wide.jpg"
+    for name, rel in out.items():
+        print(f"{name}: {cfg.work / rel}")
+    if setup:
+        setup["previews"] = out
+        _save_setup(cfg, setup)
+
+
+def cmd_voices(cfg, a):
+    raw = _words(cfg)
+    if not _setup_path(cfg).exists():
+        sys.exit(f"{_setup_path(cfg)} not found: run `podclip setup` first")
+    setup = json.loads(_setup_path(cfg).read_text())
+    by = defaultdict(list)
+    for t in shots.turns(raw, 0, float("inf"), cfg.rules.turn_gap):
+        by[t.speaker].append(t)
+    if not by:
+        sys.exit("No speaker labels in the transcript (diarization missing?)")
+    longest = {k: sorted(v, key=lambda t: t.start - t.end)[:10] for k, v in by.items()}
+    video = _video(cfg)
+    hosts = {s: faces.face_of(setup["hosts"][s]) for s in faces.SIDES}
+    mouth = faces.sample_mouth(video, hosts, [(t.start, t.end) for ts in longest.values() for t in ts])
+    voices, conf = faces.match_voices([(t.start, t.end, k) for k, ts in longest.items() for t in ts],
+                                      mouth, faces.loudness(video))
+    setup["voices"], setup["voice_confidence"] = voices, conf
+    setup["samples"] = {}
+    for label, ts in longest.items():
+        t = ts[0]
+        start = t.start + max(0.0, (t.end - t.start - 5) / 2)
+        rel = f"previews/voice_{str(label).lower()}.m4a"
+        render.audio_sample(video, start, 5, cfg.work / rel)
+        setup["samples"][label] = rel
+    _save_setup(cfg, setup)
+    print("  ".join(f"{k} -> {v}" for k, v in sorted(voices.items())) + f"   confidence {conf:.2f}")
+
+
 def cmd_check(cfg, a):
     path = cfg.path(cfg.sources[cfg.audio].path)
     info = probe.probe(path)
@@ -174,11 +306,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="podclip", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("check", "transcribe", "speakers", "select", "plan", "captions", "render", "run"):
+    for name in ("check", "transcribe", "speakers", "select", "plan", "captions", "render", "setup", "voices", "preview", "run"):
         p = sub.add_parser(name)
         p.add_argument("config")
         p.add_argument("--clip", action="append", help="only this clip id (repeatable)")
         p.add_argument("--preview", action="store_true", help="half resolution, fast encode")
+        if name == "setup":
+            p.add_argument("--samples", type=int, default=40, help="frames to look at for faces")
+        if name == "preview":
+            p.add_argument("--at", type=float, help="master time in seconds (default: both hosts visible, else the middle)")
         if name in ("plan", "run"):
             p.add_argument("--force", action="store_true", help="rewrite existing plans/<id>.json")
         if name in ("render", "run"):

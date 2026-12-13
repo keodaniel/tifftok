@@ -313,3 +313,239 @@ describe("tifftok API", () => {
     expect(r.status).toBe(403);
   });
 });
+
+describe("speaker setup", () => {
+  const hdr = { ...auth, "Content-Type": "application/json" };
+  const SETUP = {
+    frame: [3840, 2160],
+    hosts: { left: { box: [192, 216, 1536, 1728], seen: 0.9 }, right: { box: [2112, 216, 1536, 1728], seen: 0.9 } },
+    voices: { SPEAKER_00: "right", SPEAKER_01: "left" },
+    voice_confidence: 0.8,
+    status: "proposed",
+    source: "auto",
+    previews: { active_left: "previews/active_left.jpg", land_wide: "previews/land_wide.jpg" },
+    samples: { SPEAKER_00: "previews/voice_SPEAKER_00.m4a" },
+  };
+  const mk = async (title = "Ep") => {
+    const r = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10, title });
+    const id = ((await r.json()) as any).id as string;
+    await E.DB.prepare("UPDATE episodes SET status='processing', claimed_at=? WHERE id=?").bind(new Date().toISOString(), id).run();
+    return id;
+  };
+  const queue = (id: string) => E.DB.prepare("UPDATE episodes SET status='queued', claimed_at=NULL WHERE id=?").bind(id).run();
+  const putSetup = (id: string, setup: unknown, status = "proposed", source = "auto") =>
+    call(`/api/worker/episodes/${id}/setup`, { method: "PUT", headers: hdr, body: JSON.stringify({ setup, status, source }) });
+  const getW = async (id: string) => (await (await call(`/api/worker/episodes/${id}/setup`, { headers: auth })).json()) as any;
+  const detail = async (id: string) => (await (await call(`/api/episodes/${id}`)).json()) as any;
+  const drain = async () => {
+    for (let i = 0; i < 20; i++) if ((await call("/api/worker/claim", { method: "POST", headers: auth })).status === 204) return;
+  };
+
+  it("requires the worker token", async () => {
+    const id = await mk();
+    expect((await call(`/api/worker/episodes/${id}/setup`)).status).toBe(401);
+    expect((await call(`/api/worker/episodes/${id}/wait_setup`, { method: "POST" })).status).toBe(401);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/a.jpg`, { method: "PUT", body: "x" })).status).toBe(401);
+  });
+
+  it("stores setup files and serves them with Range", async () => {
+    const id = await mk();
+    const jpg = bytes(300, 3);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/Bad.jpg`, { method: "PUT", headers: auth, body: jpg })).status).toBe(400);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/a.png`, { method: "PUT", headers: auth, body: jpg })).status).toBe(400);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/a.jpg`, { method: "PUT", headers: auth })).status).toBe(400);
+    expect((await call(`/api/worker/episodes/nope/setup/files/a.jpg`, { method: "PUT", headers: auth, body: jpg })).status).toBe(404);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/active_left.jpg`, { method: "PUT", headers: auth, body: jpg })).status).toBe(200);
+    expect((await call(`/api/worker/episodes/${id}/setup/files/voice_speaker_00.m4a`, { method: "PUT", headers: auth, body: bytes(100, 4) })).status).toBe(200);
+
+    const s = (await (await call(`/api/episodes/${id}/setup`)).json()) as any;
+    expect(s.files).toEqual({
+      "active_left.jpg": `/api/episodes/${id}/setup/files/active_left.jpg`,
+      "voice_speaker_00.m4a": `/api/episodes/${id}/setup/files/voice_speaker_00.m4a`,
+    });
+    let r = await call(s.files["active_left.jpg"]);
+    expect(r.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(eq(new Uint8Array(await r.arrayBuffer()), jpg)).toBe(true);
+    r = await call(s.files["voice_speaker_00.m4a"], { headers: { Range: "bytes=10-19" } });
+    expect(r.status).toBe(206);
+    expect(r.headers.get("Content-Type")).toBe("audio/mp4");
+    expect(r.headers.get("Content-Range")).toBe("bytes 10-19/100");
+    expect(eq(new Uint8Array(await r.arrayBuffer()), bytes(100, 4).slice(10, 20))).toBe(true);
+    expect((await call(s.files["voice_speaker_00.m4a"], { headers: { Range: "bytes=500-" } })).status).toBe(416);
+    expect((await call(`/api/episodes/${id}/setup/files/missing.jpg`)).status).toBe(404);
+    expect((await call(`/api/episodes/${id}/setup/files/..%2Fsource.mp4`)).status).toBe(404);
+  });
+
+  it("PUT setup validates, stores, and GET returns it", async () => {
+    const id = await mk();
+    let s = await getW(id);
+    expect(s).toMatchObject({ status: "none", source: null, setup: null, swap_speakers: 0 });
+    expect((await putSetup(id, SETUP, "bogus")).status).toBe(400);
+    expect((await putSetup(id, SETUP, "proposed", "tiff")).status).toBe(400);
+    expect((await putSetup(id, [], "proposed")).status).toBe(400);
+    expect((await putSetup("nope", SETUP)).status).toBe(404);
+    expect((await putSetup(id, SETUP)).status).toBe(200);
+    s = await getW(id);
+    expect(s).toMatchObject({ status: "proposed", source: "auto", setup: SETUP });
+    expect((await detail(id)).episode).toMatchObject({ setup_status: "proposed" });
+    expect((await detail(id)).episode.setup_json).toBeUndefined();
+    const list = (await (await call("/api/episodes")).json()) as any;
+    expect(list.episodes.find((e: any) => e.id === id).setup_status).toBe("proposed");
+    const u = (await (await call(`/api/episodes/${id}/setup`)).json()) as any;
+    expect(u).toMatchObject({ status: "proposed", source: "auto", swap_speakers: 0, setup: SETUP });
+  });
+
+  it("pushes when the status becomes proposed or needs_tiff, not on repeats", async () => {
+    const id = await mk("Big Show");
+    const sent: any[] = [];
+    const ctx2 = { waitUntil(p: Promise<unknown>) { sent.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;
+    const E2 = { ...E, VAPID_PUBLIC_KEY: undefined } as Env;
+    const put = (status: string) =>
+      worker.fetch(new Request(L + `/api/worker/episodes/${id}/setup`, { method: "PUT", headers: hdr, body: JSON.stringify({ setup: SETUP, status, source: "auto" }) }), E2, ctx2);
+    await put("proposed");
+    expect(sent.length).toBe(1);
+    await put("proposed");
+    expect(sent.length).toBe(1);
+    await put("needs_tiff");
+    expect(sent.length).toBe(2);
+    await put("confirmed");
+    expect(sent.length).toBe(2);
+    const { msgSetup } = await import("../src/notify");
+    expect(msgSetup(id, "Big Show")).toMatchObject({ title: "Check the framing for Big Show", url: `/#/e/${id}/setup` });
+  });
+
+  it("merge rules: confirmed is never lowered, Tiff's hosts are kept", async () => {
+    const id = await mk();
+    await putSetup(id, SETUP, "proposed");
+    expect((await jpost(`/api/episodes/${id}/setup`, { action: "confirm" })).status).toBe(200);
+    expect(await getW(id)).toMatchObject({ status: "confirmed", source: "tiff" });
+    await putSetup(id, { ...SETUP, voices: { SPEAKER_00: "left" } }, "proposed");
+    let s = await getW(id);
+    expect(s.status).toBe("confirmed");
+    expect(s.setup.voices).toEqual({ SPEAKER_00: "left" });
+    await putSetup(id, SETUP, "needs_tiff");
+    expect((await getW(id)).status).toBe("needs_tiff");
+
+    // adjust, then the server's re-render PUT carries old boxes: Tiff's win
+    const id2 = await mk();
+    await putSetup(id2, SETUP, "proposed");
+    await jpost(`/api/episodes/${id2}/setup`, { action: "adjust", hosts: { left: [0.1, 0.1, 0.3, 0.8] } });
+    await putSetup(id2, { ...SETUP, previews: { active_left: "new" } }, "proposed", "auto");
+    s = await getW(id2);
+    expect(s).toMatchObject({ status: "proposed", source: "tiff" });
+    expect(s.setup.hosts.left.box).toEqual([384, 216, 1152, 1728]);
+    expect(s.setup.hosts.right.box).toEqual(SETUP.hosts.right.box);
+    expect(s.setup.previews).toEqual({ active_left: "new" });
+  });
+
+  it("user setup: confirm, validation, waiting_setup re-queue", async () => {
+    const id = await mk();
+    expect((await jpost(`/api/episodes/${id}/setup`, { action: "confirm" })).status).toBe(409); // none yet
+    expect((await jpost(`/api/episodes/${id}/setup`, { action: "nope" })).status).toBe(400);
+    expect((await jpost(`/api/episodes/nope/setup`, { action: "confirm" })).status).toBe(404);
+    await queue(id);
+    await drain();
+    await putSetup(id, SETUP, "proposed");
+    expect((await call(`/api/worker/episodes/${id}/wait_setup`, { method: "POST", headers: auth })).status).toBe(200);
+    let ep = (await detail(id)).episode;
+    expect(ep).toMatchObject({ status: "waiting_setup", stage: "waiting_setup", claimed_at: null });
+    // not claimed as an episode
+    expect((await call("/api/worker/claim", { method: "POST", headers: auth })).status).toBe(204);
+    const r = await jpost(`/api/episodes/${id}/setup`, { action: "confirm" });
+    expect(await r.json()).toMatchObject({ setup_status: "confirmed", status: "queued" });
+    ep = (await detail(id)).episode;
+    expect(ep).toMatchObject({ status: "queued", stage: null, setup_status: "confirmed" });
+    expect(await getW(id)).toMatchObject({ source: "tiff" });
+    // confirming again keeps the source (here tiff) and status
+    expect((await jpost(`/api/episodes/${id}/setup`, { action: "confirm" })).status).toBe(200);
+    {
+      const c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
+      expect(c.episode.id).toBe(id);
+      // an auto-confirmed episode keeps its source
+      const id3 = await mk();
+      await putSetup(id3, SETUP, "confirmed", "previous");
+      await jpost(`/api/episodes/${id3}/setup`, { action: "confirm" });
+      expect(await getW(id3)).toMatchObject({ status: "confirmed", source: "previous" });
+    }
+  });
+
+  it("wait_setup does not park an already confirmed episode", async () => {
+    const id = await mk();
+    await queue(id);
+    await putSetup(id, SETUP, "confirmed", "previous");
+    const r = await call(`/api/worker/episodes/${id}/wait_setup`, { method: "POST", headers: auth });
+    expect(await r.json()).toEqual({ ok: true, status: "queued" });
+  });
+
+  it("swap: flips the mapping, re-queues ready, leaves waiting/processing alone; old route still works", async () => {
+    const id = await mk();
+    await putSetup(id, SETUP, "proposed");
+    await call(`/api/worker/episodes/${id}/clips/a`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    await jpost(`/api/worker/episodes/${id}/done`, { clips: [{ key: "a", start: 1, end: 21 }] }, auth);
+    let r = await jpost(`/api/episodes/${id}/setup`, { action: "swap" });
+    expect(await r.json()).toMatchObject({ swap_speakers: 1, status: "queued" });
+    expect((await getW(id)).swap_speakers).toBe(1);
+    expect((await detail(id)).episode.status).toBe("queued");
+    // waiting_setup: only the flag changes
+    await drain();
+    await call(`/api/worker/episodes/${id}/wait_setup`, { method: "POST", headers: auth });
+    r = await jpost(`/api/episodes/${id}/setup`, { action: "swap" });
+    expect(await r.json()).toMatchObject({ swap_speakers: 0, status: "waiting_setup" });
+    r = await call(`/api/episodes/${id}/swap`, { method: "POST" });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ status: "waiting_setup" });
+    expect((await getW(id)).swap_speakers).toBe(1);
+    expect((await call(`/api/episodes/${id}/swap`, { method: "POST" })).status).toBe(200);
+    // processing: flag flips, status stays
+    const id2 = await mk();
+    await queue(id2);
+    await drain();
+    r = await jpost(`/api/episodes/${id2}/setup`, { action: "swap" });
+    expect(await r.json()).toMatchObject({ swap_speakers: 1, status: "processing" });
+  });
+
+  it("adjust: validates fractions, converts to pixels, queues a preview job", async () => {
+    const id = await mk();
+    const adj = (hosts: unknown) => jpost(`/api/episodes/${id}/setup`, { action: "adjust", hosts });
+    expect((await adj({ left: [0.1, 0.1, 0.3, 0.8] })).status).toBe(409); // no setup yet
+    await putSetup(id, SETUP, "proposed");
+    for (const bad of [undefined, [], { up: [0, 0, 1, 1] }, { left: [0, 0, 1] }, { left: [0, 0, 1.2, 1] }, { left: [0.9, 0, 0.3, 1] },
+      { left: [0, 0, 0, 1] }, { left: [-0.1, 0, 0.5, 0.5] }, { left: ["a", 0, 0.5, 0.5] }, { left: [0, 0, null, 0.5] }]) {
+      expect((await adj(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    const r = await adj({ left: [0.1, 0.1, 0.25, 0.75], right: [0.6, 0.1, 0.3, 0.8] });
+    expect(r.status).toBe(200);
+    const s = await getW(id);
+    expect(s).toMatchObject({ status: "proposed", source: "tiff" });
+    expect(s.setup.hosts.left.box).toEqual([384, 216, 960, 1620]);
+    expect(s.setup.hosts.left.seen).toBe(0.9);
+    expect(s.setup.hosts.right.box).toEqual([2304, 216, 1152, 1728]);
+
+    // claimed first, once, with the new setup
+    const c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
+    expect(c.setup_preview).toMatchObject({ id, title: "Ep", size_bytes: 10, swap_speakers: 0 });
+    expect(c.setup_preview.setup.hosts.left.box).toEqual([384, 216, 960, 1620]);
+    const c2 = await call("/api/worker/claim", { method: "POST", headers: auth });
+    expect(c2.status === 204 || !((await c2.json()) as any).setup_preview).toBe(true);
+  });
+
+  it("claim: setup_preview wins over queued episodes; episode reply carries setup and last_setup", async () => {
+    await drain();
+    const old = await mk("Old");
+    await putSetup(old, SETUP, "confirmed", "previous");
+    await queue(old);
+    const a = await mk("A");
+    await queue(a);
+    const b = await mk("B");
+    await putSetup(b, SETUP, "proposed");
+    await jpost(`/api/episodes/${b}/setup`, { action: "adjust", hosts: { left: [0, 0, 0.5, 0.5] } });
+    let c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
+    expect(c.setup_preview.id).toBe(b);
+    c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
+    expect(c.episode.id).toBe(old);
+    expect(c.episode).toMatchObject({ setup_status: "confirmed", setup: SETUP });
+    c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
+    expect(c.episode).toMatchObject({ id: a, setup_status: "none", setup: null, last_setup: SETUP });
+    expect((await call("/api/worker/claim", { method: "POST", headers: auth })).status).toBe(204);
+  });
+});

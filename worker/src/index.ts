@@ -1,5 +1,5 @@
 import { accessEmail, checkAccess, timingSafeEqual } from "./access";
-import { msgClipFailed, msgClipUpdated, msgFailed, msgReady, notifyAll, type Message, type NotifyEnv } from "./notify";
+import { msgClipFailed, msgClipUpdated, msgFailed, msgReady, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
 
 export interface Env {
@@ -55,6 +55,11 @@ const partSize = (env: Env) => Number(env.PART_SIZE) > 0 ? Number(env.PART_SIZE)
 const sourceKey = (id: string) => `episodes/${id}/source.mp4`;
 const transcriptKey = (id: string) => `episodes/${id}/transcript.json`;
 const clipKey = (id: string, key: string) => `episodes/${id}/clips/${key}.mp4`;
+const setupPrefix = (id: string) => `episodes/${id}/setup/`;
+const SETUP_FILE_RE = /^[a-z0-9_]+\.(jpg|m4a)$/;
+const MAX_SETUP_FILE_BYTES = 10_000_000;
+const MAX_SETUP_JSON_BYTES = 200_000;
+const SETUP_STATUSES = ["proposed", "needs_tiff", "confirmed"];
 
 async function body(req: Request): Promise<any> {
   try {
@@ -78,6 +83,10 @@ interface EpisodeRow {
   created_at: string;
   updated_at: string;
   claimed_at: string | null;
+  setup_json: string | null;
+  setup_status: string;
+  setup_source: string | null;
+  setup_preview_pending: number;
 }
 
 async function getEpisode(env: Env, id: string): Promise<EpisodeRow> {
@@ -165,6 +174,7 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
 route("GET", "/api/episodes", async (_req, env) => {
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at,
+            e.setup_status,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
   ).all();
@@ -189,7 +199,8 @@ route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
   const r = await env.DB.prepare(
     `SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s`,
   ).bind(id).all<Record<string, unknown>>();
-  return json({ episode, clips: r.results.map(outClip) });
+  const { setup_json: _sj, setup_preview_pending: _sp, ...pub } = episode;
+  return json({ episode: pub, clips: r.results.map(outClip) });
 });
 
 route("GET", "/api/episodes/:id/transcript", async (_req, env, [id]) => {
@@ -293,21 +304,20 @@ function parseRange(h: string, size: number): { offset: number; length: number }
   return { offset: start, length: end - start + 1 };
 }
 
-route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key FROM clips WHERE id=?").bind(id).first<{ video_key: string }>();
-  if (!clip) throw new HttpError(404, "Clip not found");
-  const head = await env.BUCKET.head(clip.video_key);
-  if (!head) throw new HttpError(404, "Video not found");
+/** Serve an R2 object with Range support (video and audio seeking in Safari). */
+async function serveObject(req: Request, env: Env, key: string, contentType: string, cache: string, what: string): Promise<Response> {
+  const head = await env.BUCKET.head(key);
+  if (!head) throw new HttpError(404, `${what} not found`);
   const size = head.size;
-  const base = { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600" };
+  const base = { "Content-Type": contentType, "Accept-Ranges": "bytes", "Cache-Control": cache };
   const rh = req.headers.get("Range");
   const range = rh ? parseRange(rh, size) : null;
   if (range === "bad") {
     return new Response(null, { status: 416, headers: { ...base, "Content-Range": `bytes */${size}` } });
   }
   if (range) {
-    const obj = await env.BUCKET.get(clip.video_key, { range });
-    if (!obj || !("body" in obj)) throw new HttpError(404, "Video not found");
+    const obj = await env.BUCKET.get(key, { range });
+    if (!obj || !("body" in obj)) throw new HttpError(404, `${what} not found`);
     return new Response(obj.body, {
       status: 206,
       headers: {
@@ -317,9 +327,15 @@ route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
       },
     });
   }
-  const obj = await env.BUCKET.get(clip.video_key);
-  if (!obj || !("body" in obj)) throw new HttpError(404, "Video not found");
+  const obj = await env.BUCKET.get(key);
+  if (!obj || !("body" in obj)) throw new HttpError(404, `${what} not found`);
   return new Response(obj.body, { status: 200, headers: { ...base, "Content-Length": String(size) } });
+}
+
+route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
+  const clip = await env.DB.prepare("SELECT video_key FROM clips WHERE id=?").bind(id).first<{ video_key: string }>();
+  if (!clip) throw new HttpError(404, "Clip not found");
+  return serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video");
 });
 
 route("POST", "/api/clips/:id/decision", async (req, env, [id]) => {
@@ -334,10 +350,121 @@ route("POST", "/api/clips/:id/decision", async (req, env, [id]) => {
 route("POST", "/api/episodes/:id/swap", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   if (ep.status === "uploading" || ep.status === "processing") throw new HttpError(409, `Episode is ${ep.status}`);
+  if (ep.status === "waiting_setup") {
+    await env.DB.prepare("UPDATE episodes SET swap_speakers = 1 - swap_speakers, updated_at=? WHERE id=?").bind(now(), id).run();
+    return json({ status: "waiting_setup" });
+  }
   await env.DB.prepare(
     "UPDATE episodes SET swap_speakers = 1 - swap_speakers, status='queued', stage=NULL, error=NULL, claimed_at=NULL, updated_at=? WHERE id=?",
   ).bind(now(), id).run();
   return json({ status: "queued" });
+});
+
+// ---------- setup (user) ----------
+
+function parseSetup(v: string | null): Record<string, any> | null {
+  if (!v) return null;
+  try {
+    const o = JSON.parse(v);
+    return o && typeof o === "object" && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+
+route("GET", "/api/episodes/:id/setup", async (_req, env, [id]) => {
+  const ep = await getEpisode(env, id);
+  const files: Record<string, string> = {};
+  const prefix = setupPrefix(id);
+  let cursor: string | undefined;
+  do {
+    const l = await env.BUCKET.list({ prefix, cursor });
+    for (const o of l.objects) {
+      const name = o.key.slice(prefix.length);
+      if (SETUP_FILE_RE.test(name)) files[name] = `/api/episodes/${id}/setup/files/${name}`;
+    }
+    cursor = l.truncated ? l.cursor : undefined;
+  } while (cursor);
+  return json({
+    status: ep.setup_status,
+    source: ep.setup_source,
+    setup: parseSetup(ep.setup_json),
+    swap_speakers: ep.swap_speakers,
+    files,
+  });
+});
+
+route("GET", "/api/episodes/:id/setup/files/:name", async (req, env, [id, name]) => {
+  if (!SETUP_FILE_RE.test(name)) throw new HttpError(404, "File not found");
+  const ct = name.endsWith(".jpg") ? "image/jpeg" : "audio/mp4";
+  return serveObject(req, env, setupPrefix(id) + name, ct, "private, no-cache", "File");
+});
+
+const frac = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+function fractionBox(v: unknown, frame: [number, number]): number[] {
+  if (!Array.isArray(v) || v.length !== 4 || !v.every(frac)) throw new HttpError(400, "Each box must be [x, y, w, h] fractions");
+  const [x, y, w, h] = v as number[];
+  const E = 1e-6;
+  if (x < -E || y < -E || w <= 0 || h <= 0 || x + w > 1 + E || y + h > 1 + E) throw new HttpError(400, "Box must lie inside the frame");
+  const px = Math.max(0, Math.round(x * frame[0]));
+  const py = Math.max(0, Math.round(y * frame[1]));
+  const pw = Math.min(frame[0] - px, Math.round(w * frame[0]));
+  const ph = Math.min(frame[1] - py, Math.round(h * frame[1]));
+  if (pw < 2 || ph < 2) throw new HttpError(400, "Box is too small");
+  return [px, py, pw, ph];
+}
+
+route("POST", "/api/episodes/:id/setup", async (req, env, [id]) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  const t = now();
+  if (b.action === "confirm") {
+    if (ep.setup_status === "none") throw new HttpError(409, "Setup is not ready yet");
+    const requeue = ep.status === "waiting_setup";
+    await env.DB.prepare(
+      `UPDATE episodes SET setup_status='confirmed', setup_source=CASE WHEN setup_status='confirmed' THEN setup_source ELSE 'tiff' END,
+         status=CASE WHEN status='waiting_setup' THEN 'queued' ELSE status END,
+         stage=CASE WHEN status='waiting_setup' THEN NULL ELSE stage END,
+         claimed_at=CASE WHEN status='waiting_setup' THEN NULL ELSE claimed_at END, updated_at=? WHERE id=?`,
+    ).bind(t, id).run();
+    return json({ setup_status: "confirmed", status: requeue ? "queued" : ep.status });
+  }
+  if (b.action === "swap") {
+    if (ep.status === "uploading" || ep.status === "processing") {
+      // Only the mapping changes; the server reads swap_speakers when it plans.
+      await env.DB.prepare("UPDATE episodes SET swap_speakers = 1 - swap_speakers, updated_at=? WHERE id=?").bind(t, id).run();
+      return json({ swap_speakers: 1 - ep.swap_speakers, status: ep.status });
+    }
+    const requeue = ep.status === "ready";
+    await env.DB.prepare(
+      `UPDATE episodes SET swap_speakers = 1 - swap_speakers, updated_at=?1,
+         status=CASE WHEN status='ready' THEN 'queued' ELSE status END,
+         stage=CASE WHEN status='ready' THEN NULL ELSE stage END,
+         error=CASE WHEN status='ready' THEN NULL ELSE error END,
+         claimed_at=CASE WHEN status='ready' THEN NULL ELSE claimed_at END
+       WHERE id=?2`,
+    ).bind(t, id).run();
+    return json({ swap_speakers: 1 - ep.swap_speakers, status: requeue ? "queued" : ep.status });
+  }
+  if (b.action === "adjust") {
+    const setup = parseSetup(ep.setup_json);
+    const fr = setup?.frame;
+    if (!setup || !Array.isArray(fr) || fr.length !== 2 || !(fr[0] > 0) || !(fr[1] > 0)) throw new HttpError(409, "Setup is not ready yet");
+    const hosts = b.hosts;
+    if (!hosts || typeof hosts !== "object" || Array.isArray(hosts)) throw new HttpError(400, "hosts required");
+    const sides = ["left", "right"].filter((s) => hosts[s] !== undefined);
+    if (!sides.length) throw new HttpError(400, "hosts.left or hosts.right required");
+    setup.hosts = setup.hosts && typeof setup.hosts === "object" ? setup.hosts : {};
+    for (const s of sides) {
+      const box = fractionBox(hosts[s], fr as [number, number]);
+      setup.hosts[s] = { ...(setup.hosts[s] ?? {}), box };
+    }
+    await env.DB.prepare(
+      "UPDATE episodes SET setup_json=?, setup_source='tiff', setup_status='proposed', setup_preview_pending=1, updated_at=? WHERE id=?",
+    ).bind(JSON.stringify(setup), t, id).run();
+    return json({ setup_status: "proposed", setup });
+  }
+  throw new HttpError(400, "action must be confirm, swap or adjust");
 });
 
 route("GET", "/api/push/key", async (_req, env) => json({ publicKey: pushConfigured(env) ? env.VAPID_PUBLIC_KEY : "" }));
@@ -405,6 +532,15 @@ route("POST", "/api/push/test", async (req, env) => {
 route("POST", "/api/worker/claim", async (_req, env) => {
   const stale = new Date(Date.now() - STALE_MS).toISOString();
   const t = now();
+  const sp = await env.DB.prepare(
+    `UPDATE episodes SET setup_preview_pending=0
+     WHERE id = (SELECT id FROM episodes WHERE setup_preview_pending=1 AND status != 'uploading' ORDER BY updated_at LIMIT 1)
+     RETURNING id, title, size_bytes, swap_speakers, setup_json`,
+  ).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; setup_json: string | null }>();
+  if (sp) {
+    const { setup_json, ...rest } = sp;
+    return json({ setup_preview: { ...rest, setup: parseSetup(setup_json) } });
+  }
   const row = await env.DB.prepare(
     `UPDATE episodes SET status='processing', claimed_at=?1, stage=NULL, error=NULL, updated_at=?1
      WHERE id = (SELECT id FROM episodes
@@ -412,7 +548,20 @@ route("POST", "/api/worker/claim", async (_req, env) => {
                  ORDER BY created_at LIMIT 1)
      RETURNING id, title, size_bytes, swap_speakers`,
   ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number }>();
-  if (row) return json({ episode: row });
+  if (row) {
+    const full = await env.DB.prepare("SELECT setup_status, setup_json FROM episodes WHERE id=?").bind(row.id).first<{ setup_status: string; setup_json: string | null }>();
+    const last = await env.DB.prepare(
+      "SELECT setup_json FROM episodes WHERE id != ? AND setup_status='confirmed' AND setup_json IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
+    ).bind(row.id).first<{ setup_json: string }>();
+    return json({
+      episode: {
+        ...row,
+        setup_status: full?.setup_status ?? "none",
+        setup: parseSetup(full?.setup_json ?? null),
+        last_setup: parseSetup(last?.setup_json ?? null),
+      },
+    });
+  }
   const clipStale = new Date(Date.now() - CLIP_STALE_MS).toISOString();
   const c = await env.DB.prepare(
     `UPDATE clips SET render_status='rendering', render_claimed_at=?1
@@ -479,6 +628,62 @@ route("GET", "/api/worker/episodes/:id/source", async (_req, env, [id]) => {
   return new Response(obj.body, {
     headers: { "Content-Type": "video/mp4", "Content-Length": String(obj.size) },
   });
+}, true);
+
+// ---------- setup (worker) ----------
+
+route("PUT", "/api/worker/episodes/:id/setup/files/:name", async (req, env, [id, name]) => {
+  if (!SETUP_FILE_RE.test(name)) throw new HttpError(400, "Invalid file name");
+  await getEpisode(env, id);
+  const len = Number(req.headers.get("Content-Length"));
+  if (len > MAX_SETUP_FILE_BYTES) throw new HttpError(413, "File too large");
+  const buf = await req.arrayBuffer();
+  if (!buf.byteLength) throw new HttpError(400, "Empty body");
+  if (buf.byteLength > MAX_SETUP_FILE_BYTES) throw new HttpError(413, "File too large");
+  const ct = name.endsWith(".jpg") ? "image/jpeg" : "audio/mp4";
+  await env.BUCKET.put(setupPrefix(id) + name, buf, { httpMetadata: { contentType: ct } });
+  return json({ ok: true });
+}, true);
+
+route("PUT", "/api/worker/episodes/:id/setup", async (req, env, [id], ctx) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  if (!b.setup || typeof b.setup !== "object" || Array.isArray(b.setup)) throw new HttpError(400, "setup object required");
+  if (typeof b.status !== "string" || !SETUP_STATUSES.includes(b.status)) throw new HttpError(400, "status must be proposed, needs_tiff or confirmed");
+  if (b.source !== "auto" && b.source !== "previous") throw new HttpError(400, "source must be auto or previous");
+  const setup: Record<string, any> = b.setup;
+  const old = parseSetup(ep.setup_json);
+  let source: string = b.source;
+  if (ep.setup_source === "tiff") {
+    source = "tiff";
+    if (old?.hosts) setup.hosts = old.hosts;
+  }
+  let status: string = b.status;
+  if (ep.setup_status === "confirmed" && status === "proposed") status = "confirmed";
+  const text = JSON.stringify(setup);
+  if (text.length > MAX_SETUP_JSON_BYTES) throw new HttpError(413, "Setup too large");
+  await env.DB.prepare("UPDATE episodes SET setup_json=?, setup_status=?, setup_source=?, updated_at=? WHERE id=?")
+    .bind(text, status, source, now(), id).run();
+  if ((status === "proposed" || status === "needs_tiff") && ep.setup_status !== status) {
+    notify(ctx, env, msgSetup(id, ep.title), false);
+  }
+  return json({ status, source });
+}, true);
+
+route("GET", "/api/worker/episodes/:id/setup", async (_req, env, [id]) => {
+  const ep = await getEpisode(env, id);
+  return json({ status: ep.setup_status, source: ep.setup_source, setup: parseSetup(ep.setup_json), swap_speakers: ep.swap_speakers });
+}, true);
+
+route("POST", "/api/worker/episodes/:id/wait_setup", async (_req, env, [id]) => {
+  await getEpisode(env, id);
+  // If Tiff confirmed in the meantime, don't park the episode: nobody would wake it.
+  await env.DB.prepare(
+    `UPDATE episodes SET status=CASE WHEN setup_status='confirmed' THEN 'queued' ELSE 'waiting_setup' END,
+       stage=CASE WHEN setup_status='confirmed' THEN NULL ELSE 'waiting_setup' END, claimed_at=NULL, updated_at=? WHERE id=?`,
+  ).bind(now(), id).run();
+  const ep = await getEpisode(env, id);
+  return json({ ok: true, status: ep.status });
 }, true);
 
 route("POST", "/api/worker/episodes/:id/stage", async (req, env, [id]) => {
