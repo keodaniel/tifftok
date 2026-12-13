@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -24,6 +25,8 @@ from pathlib import Path
 import yaml
 from podclip import edit as editlib
 from podclip import faces, render, transcript
+from podclip.config import Rules
+from podclip.shots import turns as shots_turns
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
 
 CHUNK = 1 << 20
@@ -279,6 +282,18 @@ class Api:
 
     def done(self, eid, clips, replace=False):
         self.json("POST", f"/api/worker/episodes/{eid}/done", {"clips": clips, **({"replace": True} if replace else {})})
+
+    def put_bundle(self, eid, bundle):
+        self.json("PUT", f"/api/worker/episodes/{eid}/bundle", bundle)
+
+    def get_mouth(self, eid):
+        """The phone's mouth track {"rate", "samples"}, or None when it sent none (404)."""
+        try:
+            return self.json("GET", f"/api/worker/episodes/{eid}/mouth")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
 
     def reprocessed(self, eid):
         """Ack: the local files for a reprocess are reset."""
@@ -703,6 +718,262 @@ def process(api: Api, ep: dict, env):
     print(f"[{eid}] done: {len(result)} clips", flush=True)
 
 
+# --- audio-only episodes (task 12): the phone renders, the OptiPlex only analyses -------------
+
+BUNDLE_VERSION = 1
+TURN_GAP = Rules().turn_gap
+CLIP_KEYS = ("id", "start", "end", "title", "hook", "category", "score", "layout", "caption", "reason")
+
+
+def audio_boxes(ep: dict, env) -> tuple[list[int], dict]:
+    """(frame [w, h], {"left": box, "right": box}) from the phone's setup, else the configured
+    fractions scaled to the asset's frame size (default 3840x2160)."""
+    setup = ep.get("setup") or {}
+    hosts = setup.get("hosts") or {}
+    asset = ep.get("asset") or {}
+    frame = setup.get("frame") or [asset.get("width") or 3840, asset.get("height") or 2160]
+    fw, fh = int(frame[0]), int(frame[1])
+    boxes = {}
+    for side, key in (("left", "BOX_LEFT"), ("right", "BOX_RIGHT")):
+        box = (hosts.get(side) or {}).get("box")
+        boxes[side] = [int(v) for v in box] if box else parse_box(
+            env.get(key, "0.05,0.1,0.4,0.8" if side == "left" else "0.55,0.1,0.4,0.8"), fw, fh)
+    return [fw, fh], boxes
+
+
+def audio_session_config(ep: dict, env) -> dict:
+    (fw, fh), boxes = audio_boxes(ep, env)
+    cfg = session_config(ep, fw, fh, env)
+    cfg["sources"] = {"wide": "source.m4a"}
+    cfg["speakers"] = {s: {"source": "wide", "box": boxes[s]} for s in ("left", "right")}
+    return cfg
+
+
+def loudness_stats(path: Path) -> dict:
+    """Integrated loudness (LUFS) and true peak (dBTP) via ffmpeg ebur128; nulls if it cannot be read."""
+    nulls = {"integrated_lufs": None, "true_peak_db": None}
+    try:
+        p = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af",
+                            "ebur128=peak=true", "-f", "null", "-"], capture_output=True, text=True)
+    except OSError:
+        return nulls
+    if p.returncode:
+        return nulls
+    tail = p.stderr.rsplit("Summary:", 1)[-1]
+    i = re.search(r"\n\s*I:\s*(-?[\d.]+|-?inf)\s*LUFS", tail)
+    pk = re.search(r"True peak:\s*\n\s*Peak:\s*(-?[\d.]+|-?inf)\s*dBFS", tail)
+
+    def num(m):
+        try:
+            v = float(m.group(1)) if m else None
+        except ValueError:
+            return None
+        return v if v is not None and abs(v) != float("inf") else None
+    return {"integrated_lufs": num(i), "true_peak_db": num(pk)}
+
+
+def audio_voices(turns: list[tuple], mouth: dict | None, loud: list[float] | None) -> tuple[dict, float | None]:
+    """label -> side and confidence from the phone's mouth track; no track -> ({}, None)."""
+    samples = (mouth or {}).get("samples") or []
+    if not samples:
+        return {}, None
+    voices, conf = faces.match_voices(turns, samples, loud)
+    return voices, conf
+
+
+def bundle_setup(setup: dict, frame) -> dict:
+    hosts = {}
+    for side, h in (setup.get("hosts") or {}).items():
+        hosts[side] = {"box": h.get("box"), "face": h.get("face")}
+    return {"frame": list(setup.get("frame") or frame), "hosts": hosts,
+            "voices": setup.get("voices") or {}, "voice_confidence": setup.get("voice_confidence")}
+
+
+def build_bundle(ep: dict, words, setup: dict, clips: list[dict], edit: dict, meta: dict, loudness: dict) -> dict:
+    """The edit bundle (docs/ios.md, version 1). `clips` are work/plans/<id>.json contents (with shots)."""
+    rows = [[w.start, w.end, w.text, w.speaker] for w in words]
+    duration = (edit or {}).get("source_duration") or (ep.get("asset") or {}).get("duration") \
+        or (rows[-1][1] if rows else 0.0)
+    frame = (ep.get("setup") or {}).get("frame") or setup.get("frame") or [3840, 2160]
+    out_clips = []
+    for c in clips:
+        d = {k: c.get(k) for k in CLIP_KEYS}
+        d["category"] = d["category"] or "other"
+        d["layout"] = d["layout"] or "active_speaker"
+        d["title"], d["hook"], d["reason"] = d["title"] or "", d["hook"] or "", d["reason"] or ""
+        d["caption"] = d["caption"] or d["hook"]
+        d["score"] = 50 if d["score"] is None else d["score"]
+        d["shots"] = c.get("shots") or []
+        out_clips.append(d)
+    return {"version": BUNDLE_VERSION,
+            "episode": {"id": ep["id"], "title": ep.get("title") or "", "source": "audio", "duration": duration},
+            "transcript": rows,
+            "setup": bundle_setup(setup, frame),
+            "clips": out_clips,
+            "edit": edit,
+            "meta": meta,
+            "loudness": loudness}
+
+
+def fake_meta(title: str) -> dict:
+    return {"title": f"{title or 'Test episode'}: the full edit",
+            "alternatives": ["A different title", "Another title"],
+            "summary": "A fake summary of the full episode for a dry run.",
+            "chapters": [{"at": 0.0, "title": "Intro"}, {"at": 3.0, "title": "Middle"}, {"at": 7.0, "title": "Wrap up"}],
+            "tags": ["test", "fake"]}
+
+
+def _audio_phase_voices(api: Api, ep: dict, env, src: Path, work: Path, setup: dict, fake: bool):
+    """Match voices from the phone's mouth track and put the setup. Skipped on resume."""
+    eid = ep["id"]
+    cur = api.get_setup(eid)
+    have = read_setup(work)
+    if (cur.get("setup") or {}).get("voices") and have and have.get("voices"):
+        return have  # resume
+    mouth = api.get_mouth(eid)
+    words = transcript.load(work / "transcript.json")
+    by: dict = {}
+    for t in shots_turns(words, 0, float("inf"), TURN_GAP):
+        by.setdefault(t.speaker, []).append(t)
+    longest = {k: sorted(v, key=lambda t: t.start - t.end)[:10] for k, v in by.items()}
+    turns = [(t.start, t.end, k) for k, ts in longest.items() for t in ts]
+    loud = None
+    if mouth and not fake:
+        try:
+            loud = faces.loudness(src)
+        except Exception as e:  # noqa: BLE001 - numpy or ffmpeg missing: unweighted
+            print(f"[{eid}] loudness envelope unavailable ({e}); voices unweighted", flush=True)
+    voices, conf = audio_voices(turns, mouth, loud)
+    setup = dict(setup)
+    setup["voices"], setup["voice_confidence"], setup["samples"] = voices, conf, {}
+    if voices:
+        for label, ts in longest.items():
+            t = ts[0]
+            start = t.start + max(0.0, (t.end - t.start - 5) / 2)
+            rel = f"previews/voice_{str(label).lower()}.m4a"
+            try:
+                render.audio_sample(str(src), start, 5, work / rel)
+                setup["samples"][label] = rel
+            except Exception as e:  # noqa: BLE001 - samples are a nicety
+                print(f"[{eid}] voice sample for {label} failed: {e}", flush=True)
+    status = voices_status(conf, cur.get("status") or "proposed", float(env.get("VOICE_MIN", 0.6)))
+    if not voices:
+        status = "needs_tiff"
+    # the planner reads work/setup.json only when confirmed; the API keeps the real status
+    write_setup(work, {**setup, "status": "confirmed"})
+    upload_setup_files(api, eid, work, setup)
+    source = cur.get("source") if cur.get("source") in ("auto", "previous") else "auto"
+    api_setup = {**setup, "status": status, "source": source}
+    api.put_setup(eid, api_setup, status, source)
+    print(f"[{eid}] voices {voices} confidence {conf} -> {status}", flush=True)
+    return read_setup(work)
+
+
+def process_audio(api: Api, ep: dict, env):
+    eid = ep["id"]
+    d = Path(env.get("DATA_DIR", "/data")) / eid
+    d.mkdir(parents=True, exist_ok=True)
+    src = d / "source.m4a"
+    session = d / "session.yaml"
+    work, out = d / "work", d / "out"
+    marker = d / "replace_clips"
+    fake = env.get("FAKE_PIPELINE", "0") == "1"
+    count = int(env.get("CLIP_COUNT", 3))
+
+    redo = ep.get("reprocess")
+    if redo:
+        if redo not in REPROCESS_MODES:
+            raise JobError(f"Unknown reprocess mode '{redo}'")
+        if redo in ("clips", "full"):
+            marker.write_text(redo)
+        reset_work(work, redo)
+        api.reprocessed(eid)
+        print(f"[{eid}] reprocess {redo}: local files reset", flush=True)
+
+    api.stage(eid, "downloading")
+    ensure_source(api, eid, src, ep["size_bytes"])
+    info = probe(src)
+    if not info.get("audio"):
+        raise JobError("This file has no audio track.")
+    duration = info["duration"]
+    if duration <= 0:
+        raise JobError("Could not read the length of the audio.")
+
+    frame, _ = audio_boxes(ep, env)
+    session.write_text(yaml.safe_dump(audio_session_config(ep, env), sort_keys=False))
+    work.mkdir(parents=True, exist_ok=True)
+
+    api.stage(eid, "transcribing")
+    if not (work / "transcript.json").exists():
+        if fake:
+            transcript.save(fake_transcript(duration), work / "transcript.json")
+        else:
+            podclip_run("transcribe", session)
+
+    api.stage(eid, "voices")
+    (fw, fh), boxes = audio_boxes(ep, env)
+    base = {"frame": [fw, fh],
+            "hosts": {s: {"box": boxes[s], "face": ((ep.get("setup") or {}).get("hosts", {}).get(s) or {}).get("face")}
+                      for s in ("left", "right")}}
+    setup = _audio_phase_voices(api, ep, env, src, work, base, fake)
+
+    api.stage(eid, "selecting")
+    clips_path = work / "clips.json"
+    if not clips_path.exists():
+        if fake:
+            clips_path.write_text(json.dumps(fake_clips(duration, count), indent=2))
+        else:
+            podclip_run("select", session)
+    clips = json.loads(clips_path.read_text())
+    if not clips:
+        clips_path.unlink()
+        raise JobError("No clips found in this recording")
+    for i, c in enumerate(clips, 1):
+        c.setdefault("id", f"clip{i:02d}")
+
+    api.stage(eid, "planning")
+    shutil.rmtree(work / "plans", ignore_errors=True)
+    podclip_run("plan", session)
+
+    api.stage(eid, "cutting")
+    profile = "balanced"
+    if fake:
+        editlib.save(fake_edit(duration, profile, None), work / "edit.json")
+    else:
+        if not (work / "levels.json").exists():
+            podclip_run("levels", session)
+        podclip_run("tighten", session, "--profile", profile)
+
+    api.stage(eid, "writing")
+    out.mkdir(parents=True, exist_ok=True)
+    if fake:
+        (out / "episode.json").write_text(json.dumps(fake_meta(ep.get("title") or ""), indent=1))
+    else:
+        podclip_run("summarize", session)
+    loud = {"integrated_lufs": None, "true_peak_db": None} if fake else loudness_stats(src)
+
+    api.stage(eid, "uploading")
+    plans = []
+    for c in clips:
+        p = work / "plans" / f"{c['id']}.json"
+        if not p.exists():
+            raise JobError(f"Clip {c['id']} has no shot list")
+        plans.append(json.loads(p.read_text()))
+    words = transcript.load(work / "transcript.json")
+    meta = json.loads((out / "episode.json").read_text())
+    bundle = build_bundle(ep, words, setup or base, plans, editlib.load(work / "edit.json"), meta, loud)
+    api.put_bundle(eid, bundle)
+    api.put_transcript(eid, bundle["transcript"])
+    result = [{"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
+               "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
+               "category": c.get("category") or "other", "score": c.get("score", 50),
+               "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
+               "subtitle_overrides": c.get("subtitle_overrides") or {}} for c in clips]
+    api.done(eid, result, replace=marker.exists())
+    marker.unlink(missing_ok=True)
+    print(f"[{eid}] audio done: {len(result)} clips", flush=True)
+
+
 def process_setup_preview(api: Api, job: dict, env):
     """Adjust moved the boxes: re-render the preview stills with them and upload."""
     eid = job["id"]
@@ -967,7 +1238,7 @@ def run_once(env=None) -> bool:
         return True
     ep = job["episode"]
     try:
-        process(api, ep, env)
+        (process_audio if ep.get("source_kind") == "audio" else process)(api, ep, env)
     except Exception as e:  # noqa: BLE001 - every failure is reported to the user
         traceback.print_exc()
         try:

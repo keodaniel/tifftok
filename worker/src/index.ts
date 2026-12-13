@@ -33,6 +33,10 @@ function notify(ctx: ExecutionContext, env: Env, msg: Message | null, email: boo
 
 const DEFAULT_PART_SIZE = 52428800;
 const MAX_SIZE = 6 * 1024 ** 3;
+const MAX_AUDIO_SIZE = 2 * 1024 ** 3;
+const MAX_ASSET_JSON_BYTES = 10_000;
+const MAX_MOUTH_BYTES = 5_000_000;
+const MAX_BUNDLE_BYTES = 20_000_000;
 const MAX_CLIP_BYTES = 100_000_000;
 const STALE_MS = 2 * 3600_000;
 const EDIT_STALE_MS = 3 * 3600_000;
@@ -53,7 +57,10 @@ const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
 
 const now = () => new Date().toISOString();
 const partSize = (env: Env) => Number(env.PART_SIZE) > 0 ? Number(env.PART_SIZE) : DEFAULT_PART_SIZE;
-const sourceKey = (id: string) => `episodes/${id}/source.mp4`;
+const sourceKey = (id: string, kind: string = "video") => `episodes/${id}/source.${kind === "audio" ? "m4a" : "mp4"}`;
+const sourceType = (kind: string) => (kind === "audio" ? "audio/mp4" : "video/mp4");
+const mouthKey = (id: string) => `episodes/${id}/mouth.json`;
+const bundleKey = (id: string) => `episodes/${id}/bundle.json`;
 const transcriptKey = (id: string) => `episodes/${id}/transcript.json`;
 const clipKey = (id: string, key: string, gen = 0) =>
   gen > 0 ? `episodes/${id}/clips/g${gen}/${key}.mp4` : `episodes/${id}/clips/${key}.mp4`;
@@ -106,6 +113,8 @@ interface EpisodeRow {
   edit_updated_at: string | null;
   edit_upload_id: string | null;
   edit_meta_edited: number;
+  source_kind: string;
+  asset_json: string | null;
   script_json: string | null;
   script_status: string;
   script_feedback: string | null;
@@ -138,19 +147,34 @@ route("POST", "/api/episodes", async (req, env) => {
   if (typeof b.file_name !== "string" || !b.file_name) throw new HttpError(400, "file_name required");
   if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) throw new HttpError(400, "size_bytes must be between 1 byte and 6 GiB");
   const showId = (await checkShowId(env, b.show_id)) ?? (await defaultShowId(env));
+  const kind = b.source === undefined ? "video" : b.source;
+  if (kind !== "audio" && kind !== "video") throw new HttpError(400, "source must be audio or video");
+  if (kind === "audio" && size > MAX_AUDIO_SIZE) throw new HttpError(400, "size_bytes must be at most 2 GiB for audio");
+  let assetJson: string | null = null;
+  if (b.asset !== undefined && b.asset !== null) {
+    if (typeof b.asset !== "object" || Array.isArray(b.asset)) throw new HttpError(400, "asset must be an object");
+    assetJson = JSON.stringify(b.asset);
+    if (assetJson.length > MAX_ASSET_JSON_BYTES) throw new HttpError(413, "asset too large");
+  }
+  let setupJson: string | null = null;
+  if (b.setup !== undefined && b.setup !== null) {
+    setupJson = JSON.stringify(validNewSetup(b.setup));
+    if (setupJson.length > MAX_SETUP_JSON_BYTES) throw new HttpError(413, "Setup too large");
+  }
   const id = crypto.randomUUID();
   const title =
     typeof b.title === "string" && b.title.trim()
       ? b.title.trim()
       : b.file_name.replace(/\.[^./]+$/, "");
   const ps = partSize(env);
-  const mp = await env.BUCKET.createMultipartUpload(sourceKey(id), {
-    httpMetadata: { contentType: "video/mp4" },
+  const mp = await env.BUCKET.createMultipartUpload(sourceKey(id, kind), {
+    httpMetadata: { contentType: sourceType(kind) },
   });
   const t = now();
   await env.DB.prepare(
-    "INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at,want_full,show_id) VALUES (?,?,?,?,?,'uploading',?,?,?,?)",
-  ).bind(id, title, b.file_name, size, mp.uploadId, t, t, b.full === true ? 1 : 0, showId).run();
+    `INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at,want_full,source_kind,asset_json,setup_json,setup_status,setup_source,show_id)
+     VALUES (?,?,?,?,?,'uploading',?,?,?,?,?,?,?,?,?)`,
+  ).bind(id, title, b.file_name, size, mp.uploadId, t, t, b.full === true ? 1 : 0, kind, assetJson, setupJson, setupJson ? "proposed" : "none", setupJson ? "auto" : null, showId).run();
   return json({ id, part_size: ps, part_count: Math.ceil(size / ps) }, 201);
 });
 
@@ -161,7 +185,7 @@ route("PUT", "/api/episodes/:id/parts/:n", async (req, env, [id, nStr]) => {
   const count = Math.ceil(ep.size_bytes / partSize(env));
   if (!Number.isInteger(n) || n < 1 || n > count) throw new HttpError(400, `Part number must be 1..${count}`);
   if (!req.body) throw new HttpError(400, "Empty body");
-  const mp = env.BUCKET.resumeMultipartUpload(sourceKey(id), ep.upload_id);
+  const mp = env.BUCKET.resumeMultipartUpload(sourceKey(id, ep.source_kind), ep.upload_id);
   const part = await mp.uploadPart(n, req.body);
   await env.DB.prepare(
     "INSERT INTO upload_parts (episode_id,n,etag) VALUES (?,?,?) ON CONFLICT(episode_id,n) DO UPDATE SET etag=excluded.etag",
@@ -185,10 +209,10 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
   const parts = r.results.filter((x) => x.n <= count).map((x) => ({ partNumber: x.n, etag: x.etag }));
   if (ep.upload_id) {
     try {
-      await env.BUCKET.resumeMultipartUpload(sourceKey(id), ep.upload_id).complete(parts);
+      await env.BUCKET.resumeMultipartUpload(sourceKey(id, ep.source_kind), ep.upload_id).complete(parts);
     } catch (e) {
       // A concurrent complete may have won; accept if the object exists.
-      if (!(await env.BUCKET.head(sourceKey(id)))) throw e;
+      if (!(await env.BUCKET.head(sourceKey(id, ep.source_kind)))) throw e;
     }
   }
   await env.DB.prepare("UPDATE episodes SET status='queued', upload_id=NULL, updated_at=? WHERE id=? AND status='uploading'").bind(now(), id).run();
@@ -198,7 +222,7 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
 route("GET", "/api/episodes", async (_req, env) => {
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at, e.show_id,
-            e.setup_status, e.edit_status, e.script_status,
+            e.setup_status, e.edit_status, e.script_status, e.source_kind,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
   ).all();
@@ -222,9 +246,9 @@ function publicEpisode(episode: EpisodeRow) {
   const {
     setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
-    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, ...pub
+    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, ...pub
   } = episode;
-  return pub;
+  return { ...pub, asset: parseJson(asset_json) };
 }
 
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
@@ -257,7 +281,7 @@ route("DELETE", "/api/episodes/:id", async (_req, env, [id]) => {
   const rendering = await env.DB.prepare("SELECT 1 AS x FROM clips WHERE episode_id=? AND render_status='rendering' LIMIT 1").bind(id).first();
   if (ep.status === "processing" || ep.edit_status === "processing" || rendering) throw new HttpError(409, BUSY_MSG);
   const uploads: [string, string | null][] = [
-    [sourceKey(id), ep.upload_id],
+    [sourceKey(id, ep.source_kind), ep.upload_id],
     [editKey(id, ep.edit_generation, "episode.mp4"), ep.edit_upload_id],
   ];
   for (const [key, uploadId] of uploads) {
@@ -578,6 +602,47 @@ route("PUT", "/api/settings", async (req, env) => {
   return json({ hosts: { left, right } });
 });
 
+function validNewSetup(v: any): Record<string, any> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "setup must be an object");
+  const fr = v.frame;
+  if (!Array.isArray(fr) || fr.length !== 2 || !fr.every((n: unknown) => typeof n === "number" && Number.isFinite(n) && n > 0))
+    throw new HttpError(400, "setup.frame must be [w, h]");
+  const hosts = v.hosts;
+  if (!hosts || typeof hosts !== "object" || Array.isArray(hosts)) throw new HttpError(400, "setup.hosts required");
+  for (const s of ["left", "right"]) {
+    const box = hosts[s]?.box;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every((n: unknown) => typeof n === "number" && Number.isFinite(n)))
+      throw new HttpError(400, `setup.hosts.${s}.box must be 4 numbers`);
+  }
+  return v;
+}
+
+route("PUT", "/api/episodes/:id/mouth", async (req, env, [id]) => {
+  await getEpisode(env, id);
+  const len = Number(req.headers.get("Content-Length"));
+  if (len > MAX_MOUTH_BYTES) throw new HttpError(413, "Mouth track too large");
+  const buf = await req.arrayBuffer();
+  if (!buf.byteLength) throw new HttpError(400, "Empty body");
+  if (buf.byteLength > MAX_MOUTH_BYTES) throw new HttpError(413, "Mouth track too large");
+  let m: any;
+  try {
+    m = JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    throw new HttpError(400, "Invalid JSON body");
+  }
+  if (!m || typeof m !== "object" || typeof m.rate !== "number" || !Number.isFinite(m.rate) || !Array.isArray(m.samples))
+    throw new HttpError(400, "Mouth track needs numeric rate and samples array");
+  await env.BUCKET.put(mouthKey(id), buf, { httpMetadata: { contentType: "application/json" } });
+  return json({ ok: true });
+});
+
+route("GET", "/api/episodes/:id/bundle", async (_req, env, [id]) => {
+  await getEpisode(env, id);
+  const obj = await env.BUCKET.get(bundleKey(id));
+  if (!obj) throw new HttpError(404, "Bundle not found");
+  return new Response(obj.body, { headers: { "Content-Type": "application/json", "Cache-Control": "private, no-cache" } });
+});
+
 route("GET", "/api/episodes/:id/transcript", async (_req, env, [id]) => {
   const obj = await env.BUCKET.get(transcriptKey(id));
   if (!obj) throw new HttpError(404, "Transcript not found");
@@ -656,8 +721,11 @@ function validOverrides(v: unknown): Record<string, string> | null {
   return v as Record<string, string>;
 }
 
+const RENDERED_ON_IPHONE = "Rendered on iPhone";
+
 route("POST", "/api/clips/:id/render", async (_req, env, [id]) => {
-  await editableClip(env, id);
+  const clip = await editableClip(env, id);
+  if ((await getEpisode(env, clip.episode_id)).source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
   await env.DB.prepare("UPDATE clips SET render_status='queued', render_error=NULL, render_claimed_at=NULL WHERE id=?").bind(id).run();
   return json({ render_status: "queued" });
 });
@@ -709,7 +777,7 @@ async function serveObject(req: Request, env: Env, key: string, contentType: str
 
 route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
   const clip = await env.DB.prepare("SELECT video_key FROM clips WHERE id=?").bind(id).first<{ video_key: string }>();
-  if (!clip) throw new HttpError(404, "Clip not found");
+  if (!clip || !clip.video_key) throw new HttpError(404, clip ? "Video not found" : "Clip not found");
   return serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video");
 });
 
@@ -750,6 +818,8 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
   const mode = b.mode;
   if (typeof mode !== "string" || !REPROCESS_MODES.includes(mode)) throw new HttpError(400, "mode must be render, clips or full");
   const ep = await getEpisode(env, id);
+  const audio = ep.source_kind === "audio";
+  if (audio && mode === "render") throw new HttpError(409, RENDERED_ON_IPHONE);
   if (ep.status === "uploading" || ep.status === "queued") throw new HttpError(409, `Episode is ${ep.status}`);
   if (ep.status === "processing" && ep.claimed_at && ep.claimed_at >= new Date(Date.now() - STALE_MS).toISOString())
     throw new HttpError(409, "Episode is processing");
@@ -758,7 +828,7 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
     env.DB.prepare(
       `UPDATE episodes SET status='queued', stage=NULL, error=NULL, claimed_at=NULL, reprocess=?, generation=generation+1, updated_at=?
          ${mode === "clips" || mode === "full" ? ", script_status='none', script_json=NULL, script_feedback=NULL" : ""}
-         ${mode === "full" ? ", setup_json=NULL, setup_source=NULL, setup_status='none', swap_speakers=0, setup_preview_pending=0" : ""}
+         ${mode === "full" && !audio ? ", setup_json=NULL, setup_source=NULL, setup_status='none', swap_speakers=0, setup_preview_pending=0" : ""}
        WHERE id=?`,
     ).bind(mode, t, id),
     env.DB.prepare(
@@ -828,6 +898,7 @@ route("POST", "/api/episodes/:id/edit", async (req, env, [id]) => {
   if (profile !== undefined && (typeof profile !== "string" || !EDIT_PROFILES.includes(profile)))
     throw new HttpError(400, "profile must be light, balanced or tight");
   const ep = await getEpisode(env, id);
+  if (ep.source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
   if (ep.status === "uploading") throw new HttpError(409, "Episode is uploading");
   if (ep.edit_status === "processing" && ep.edit_claimed_at && ep.edit_claimed_at >= new Date(Date.now() - EDIT_STALE_MS).toISOString())
     throw new HttpError(409, "Full episode is being made");
@@ -1232,7 +1303,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
   const e = await env.DB.prepare(
     `UPDATE episodes SET edit_status='processing', edit_claimed_at=?1, edit_stage=NULL, edit_error=NULL, edit_updated_at=?1
      WHERE id = (SELECT id FROM episodes
-                 WHERE status='ready' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
+                 WHERE status='ready' AND source_kind='video' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
                  ORDER BY edit_updated_at, created_at LIMIT 1)
      RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
   ).bind(t, stale).first<any>();
@@ -1259,7 +1330,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
   const t = now();
   const sp = await env.DB.prepare(
     `UPDATE episodes SET setup_preview_pending=0
-     WHERE id = (SELECT id FROM episodes WHERE setup_preview_pending=1 AND status != 'uploading' ORDER BY updated_at LIMIT 1)
+     WHERE id = (SELECT id FROM episodes WHERE setup_preview_pending=1 AND status != 'uploading' AND source_kind='video' ORDER BY updated_at LIMIT 1)
      RETURNING id, title, size_bytes, swap_speakers, setup_json, show_id`,
   ).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; setup_json: string | null; show_id: string }>();
   if (sp) {
@@ -1274,8 +1345,9 @@ route("POST", "/api/worker/claim", async (_req, env) => {
      RETURNING id, title, size_bytes, swap_speakers, reprocess, show_id`,
   ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; reprocess: string | null; show_id: string }>();
   if (row) {
-    const full = await env.DB.prepare("SELECT setup_status, setup_json, script_status, script_json, script_feedback FROM episodes WHERE id=?").bind(row.id).first<{
+    const full = await env.DB.prepare("SELECT setup_status, setup_json, script_status, script_json, script_feedback, source_kind, asset_json FROM episodes WHERE id=?").bind(row.id).first<{
       setup_status: string; setup_json: string | null; script_status: string; script_json: string | null; script_feedback: string | null;
+      source_kind: string; asset_json: string | null;
     }>();
     const last = await env.DB.prepare(
       "SELECT setup_json FROM episodes WHERE id != ? AND setup_status='confirmed' AND setup_json IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
@@ -1285,6 +1357,8 @@ route("POST", "/api/worker/claim", async (_req, env) => {
       episode: {
         ...rowRest,
         show: await showForEpisode(env, show_id),
+        source_kind: full?.source_kind ?? "video",
+        asset: parseJson(full?.asset_json ?? null),
         setup_status: full?.setup_status ?? "none",
         setup: parseSetup(full?.setup_json ?? null),
         last_setup: parseSetup(last?.setup_json ?? null),
@@ -1299,7 +1373,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
   const c = await env.DB.prepare(
     `UPDATE clips SET render_status='rendering', render_claimed_at=?1
      WHERE id = (SELECT c.id FROM clips c JOIN episodes e ON e.id = c.episode_id
-                 WHERE e.status='ready'
+                 WHERE e.status='ready' AND e.source_kind='video'
                    AND (c.render_status='queued' OR (c.render_status='rendering' AND c.render_claimed_at < ?2))
                  ORDER BY c.created_at, c.start_s LIMIT 1)
      RETURNING id, episode_id, key, start_s, end_s, layout, hook, subtitle_overrides`,
@@ -1363,12 +1437,37 @@ route("POST", "/api/worker/clips/:id/fail", async (req, env, [id], ctx) => {
 }, true);
 
 route("GET", "/api/worker/episodes/:id/source", async (_req, env, [id]) => {
-  await getEpisode(env, id);
-  const obj = await env.BUCKET.get(sourceKey(id));
+  const ep = await getEpisode(env, id);
+  const obj = await env.BUCKET.get(sourceKey(id, ep.source_kind));
   if (!obj) throw new HttpError(404, "Source not found");
   return new Response(obj.body, {
-    headers: { "Content-Type": "video/mp4", "Content-Length": String(obj.size) },
+    headers: { "Content-Type": sourceType(ep.source_kind), "Content-Length": String(obj.size) },
   });
+}, true);
+
+route("GET", "/api/worker/episodes/:id/mouth", async (_req, env, [id]) => {
+  await getEpisode(env, id);
+  const obj = await env.BUCKET.get(mouthKey(id));
+  if (!obj) throw new HttpError(404, "Mouth track not found");
+  return new Response(obj.body, { headers: { "Content-Type": "application/json" } });
+}, true);
+
+route("PUT", "/api/worker/episodes/:id/bundle", async (req, env, [id]) => {
+  await getEpisode(env, id);
+  const len = Number(req.headers.get("Content-Length"));
+  if (len > MAX_BUNDLE_BYTES) throw new HttpError(413, "Bundle too large");
+  const buf = await req.arrayBuffer();
+  if (!buf.byteLength) throw new HttpError(400, "Empty body");
+  if (buf.byteLength > MAX_BUNDLE_BYTES) throw new HttpError(413, "Bundle too large");
+  let m: any;
+  try {
+    m = JSON.parse(new TextDecoder().decode(buf));
+  } catch {
+    throw new HttpError(400, "Invalid JSON body");
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m) || m.version === undefined) throw new HttpError(400, "Bundle must be an object with version");
+  await env.BUCKET.put(bundleKey(id), buf, { httpMetadata: { contentType: "application/json" } });
+  return json({ ok: true });
 }, true);
 
 // ---------- setup (worker) ----------
@@ -1523,6 +1622,8 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id], ctx) => {
   const b = await body(req);
   const ep = await getEpisode(env, id);
   if (!Array.isArray(b.clips)) throw new HttpError(400, "clips array required");
+  const audio = ep.source_kind === "audio";
+  if (audio && !(await env.BUCKET.head(bundleKey(id)))) throw new HttpError(400, "Episode has no uploaded bundle");
   const t = now();
   const replace = b.replace === true;
   const existing = await env.DB.prepare("SELECT key, video_key FROM clips WHERE episode_id=?").bind(id).all<{ key: string; video_key: string }>();
@@ -1535,10 +1636,10 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id], ctx) => {
   for (const c of b.clips) {
     if (!c || typeof c.key !== "string" || !/^[a-z0-9_-]{1,40}$/.test(c.key)) throw new HttpError(400, "Invalid clip key");
     if (typeof c.start !== "number" || typeof c.end !== "number") throw new HttpError(400, `Clip ${c.key}: start and end must be numbers`);
-    const vk = clipKey(id, c.key, ep.generation);
+    const vk = audio ? "" : clipKey(id, c.key, ep.generation);
     newVideoKeys.add(vk);
-    if (!(await env.BUCKET.head(vk))) throw new HttpError(400, `Clip ${c.key} has no uploaded video`);
-    const hasPoster = (await env.BUCKET.head(posterKeyFor(vk))) ? 1 : 0;
+    if (!audio && !(await env.BUCKET.head(vk))) throw new HttpError(400, `Clip ${c.key} has no uploaded video`);
+    const hasPoster = !audio && (await env.BUCKET.head(posterKeyFor(vk))) ? 1 : 0;
     const f = clipFields(c);
     const ov = c.subtitle_overrides === undefined ? null : validOverrides(c.subtitle_overrides);
     const ovJson = ov ? JSON.stringify(ov) : null;

@@ -10,6 +10,9 @@ export const REPROCESS_MODES: { mode: ReprocessMode; label: string; note: string
   },
 ];
 
+/** Audio episodes are rendered on the phone, so the server-side "Re-render" does not exist for them. */
+export const modesFor = (audio: boolean) => (audio ? REPROCESS_MODES.filter((m) => m.mode !== 'render') : REPROCESS_MODES);
+
 export const replacesClips = (mode: ReprocessMode) => mode === 'clips' || mode === 'full';
 
 /** Confirm is needed only when clips would be replaced and there are clips to lose. */

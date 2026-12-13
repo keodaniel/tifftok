@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from clipworker import worker
-from clipworker.worker import fake_clips, fake_transcript, session_config
+from clipworker.worker import fake_clips, fake_edit, fake_transcript, session_config
 
 
 def test_session_config_boxes_and_values():
@@ -70,6 +70,7 @@ class Stub:
         self.setup_files = {}
         self.edit_parts = {}
         self.edit_srt = b""
+        self.mouth = None
         stub = self
 
         class H(BaseHTTPRequestHandler):
@@ -136,7 +137,11 @@ class Stub:
                     stub.events.append(("reprocessed", {}))
                     return self.reply(200, b'{"ok":true}')
                 if what == "source":
-                    return self.reply(200, stub.source, "video/mp4")
+                    return self.reply(200, stub.source, "audio/mp4" if stub.episode.get("source_kind") == "audio" else "video/mp4")
+                if what == "mouth":
+                    if stub.mouth is None:
+                        return self.reply(404, b'{"error":"none"}')
+                    return self.reply(200, json.dumps(stub.mouth).encode())
                 data = self.body()
                 if what == "clips" and len(parts) > 7 and parts[7] == "poster":
                     stub.uploads.append("poster")
@@ -575,6 +580,119 @@ def test_edit_job_failure_calls_edit_fail(stub_env, monkeypatch):
     fails = [b for w, b in stub.events if w == "edit_fail"]
     assert fails == [{"error": "cutting exploded"}]
     assert not [1 for w, _ in stub.events if w in ("edit_done", "fail")]
+
+
+# --- audio-only episodes (task 12) ---------------------------------------------------------
+
+@pytest.fixture
+def audio_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    src = tmp_path / "gen.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "60",
+                    "-c:a", "aac", str(src)], check=True)
+    stub = Stub(src.read_bytes())
+    stub.episode.update(source_kind="audio", asset={"duration": 60, "width": 3840, "height": 2160, "fps": 30},
+                        setup={"frame": [3840, 2160],
+                               "hosts": {"left": {"box": [100, 200, 1400, 1700], "face": [500, 400, 300, 300]},
+                                         "right": {"box": [2300, 200, 1400, 1700], "face": None}}})
+    env = {"API_URL": stub.url, "WORKER_TOKEN": "tok", "DATA_DIR": str(tmp_path / "data"),
+           "FAKE_PIPELINE": "1", "CLIP_COUNT": "2"}
+    yield stub, env
+    stub.httpd.shutdown()
+
+
+def mouth_track(duration, left_label_side="left", step=0.2):
+    """fake_transcript alternates SPEAKER_00 (0-6 s), SPEAKER_01 (6-12 s)...; SPEAKER_00 moves the left mouth."""
+    samples = []
+    t = 0.0
+    while t < duration:
+        first = int(t // 6) % 2 == 0
+        left_on = first if left_label_side == "left" else not first
+        samples.append({"t": round(t, 3), "left": 0.2 if left_on else 0.01, "right": 0.01 if left_on else 0.2})
+        t += step
+    return {"rate": 5, "samples": samples}
+
+
+def test_build_bundle_shape():
+    words = fake_transcript(20)
+    ep = {"id": "e1", "title": "Ep", "asset": {"duration": 20}}
+    setup = {"frame": [3840, 2160], "hosts": {"left": {"box": [1, 2, 3, 4], "face": None, "seen": 1.0}},
+             "voices": {"SPEAKER_00": "left"}, "voice_confidence": 0.7, "status": "confirmed", "previews": {}}
+    plan = {"id": "clip01", "start": 1.0, "end": 21.0, "title": "T", "hook": "H", "score": 80,
+            "shots": [{"start": 1.0, "end": 21.0, "layout": "single", "speakers": ["left"]}]}
+    edit = fake_edit(20, "balanced", None)
+    b = worker.build_bundle(ep, words, setup, [plan], edit, {"title": "X"}, {"integrated_lufs": -19.2, "true_peak_db": -3.1})
+    assert set(b) == {"version", "episode", "transcript", "setup", "clips", "edit", "meta", "loudness"}
+    assert b["version"] == 1
+    assert b["episode"] == {"id": "e1", "title": "Ep", "source": "audio", "duration": edit["source_duration"]}
+    assert b["transcript"][0] == [words[0].start, words[0].end, "word0", "SPEAKER_00"]
+    assert set(b["setup"]) == {"frame", "hosts", "voices", "voice_confidence"}
+    assert b["setup"]["hosts"]["left"] == {"box": [1, 2, 3, 4], "face": None}
+    c = b["clips"][0]
+    assert c["shots"] and c["category"] == "other" and c["layout"] == "active_speaker" and c["caption"] == "H"
+    assert set(worker.CLIP_KEYS) <= set(c)
+    assert b["edit"]["keep"] and b["edit"]["profile"] == "balanced"
+    json.dumps(b)
+
+
+def test_audio_voices_from_mouth_track():
+    words = fake_transcript(60)
+    turns = [(t.start, t.end, t.speaker) for t in worker.shots_turns(words, 0, float("inf"), 0.6)]
+    voices, conf = worker.audio_voices(turns, mouth_track(60), None)
+    assert voices == {"SPEAKER_00": "left", "SPEAKER_01": "right"} and conf > 0.9
+    voices, _ = worker.audio_voices(turns, mouth_track(60, "right"), None)
+    assert voices == {"SPEAKER_00": "right", "SPEAKER_01": "left"}
+    assert worker.audio_voices(turns, None, None) == ({}, None)
+
+
+def test_audio_boxes_fallback_scaling():
+    frame, boxes = worker.audio_boxes({"asset": {"width": 1000, "height": 500}}, {})
+    assert frame == [1000, 500] and boxes["left"] == [50, 50, 400, 400]
+    frame, boxes = worker.audio_boxes({}, {})
+    assert frame == [3840, 2160]
+
+
+def test_audio_episode_end_to_end(audio_env, tmp_path):
+    stub, env = audio_env
+    stub.mouth = mouth_track(60)
+    assert worker.run_once(env) is True
+    assert stub.stages() == ["downloading", "transcribing", "voices", "selecting", "planning", "cutting",
+                             "writing", "uploading"]
+    assert not stub.clips
+    assert not [1 for w, _ in stub.events if w == "fail"], stub.events
+    names = [w for w, _ in stub.events]
+    assert names.index("bundle") < names.index("done") and names.index("transcript") < names.index("done")
+    bundle = next(b for w, b in stub.events if w == "bundle")
+    assert bundle["version"] == 1 and bundle["setup"]["voices"] == {"SPEAKER_00": "left", "SPEAKER_01": "right"}
+    assert bundle["clips"] and all(c["shots"] for c in bundle["clips"])
+    assert bundle["edit"]["keep"] and bundle["meta"]["chapters"] and bundle["loudness"]["integrated_lufs"] is None
+    assert bundle["setup"]["hosts"]["left"]["box"] == [100, 200, 1400, 1700]
+    done = [b for w, b in stub.events if w == "done"]
+    assert len(done) == 1 and [c["key"] for c in done[0]["clips"]] == ["clip01", "clip02"]
+    put = [b for w, b in stub.events if w == "setup"]
+    assert put and put[-1]["setup"]["voices"]["SPEAKER_00"] == "left"
+    assert stub.setup["status"] == "proposed"
+    assert worker.run_once(env) is False
+
+
+def test_audio_episode_without_mouth_track_needs_tiff(audio_env):
+    stub, env = audio_env
+    stub.mouth = None
+    assert worker.run_once(env) is True
+    bundle = next(b for w, b in stub.events if w == "bundle")
+    assert bundle["setup"]["voices"] == {}
+    assert stub.setup["status"] == "needs_tiff"
+    assert [1 for w, _ in stub.events if w == "done"]
+
+
+def test_loudness_stats_real_audio(tmp_path):
+    f = tmp_path / "a.m4a"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "3",
+                    "-c:a", "aac", str(f)], check=True)
+    r = worker.loudness_stats(f)
+    assert isinstance(r["integrated_lufs"], float) and isinstance(r["true_peak_db"], float)
+    assert worker.loudness_stats(tmp_path / "missing.m4a") == {"integrated_lufs": None, "true_peak_db": None}
 
 
 # --- task 11: script review -------------------------------------------------

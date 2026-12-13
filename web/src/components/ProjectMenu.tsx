@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { deleteEpisode, type ReprocessMode } from '../api';
-import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
+import { confirmText, modesFor, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, shows, showId, onMove, onRename, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, audio = false, shows, showId, onMove, onRename, onSwap, onRun, onClose }: {
   id: string;
   title: string;
   /** Check framing, swap, re-render and the like (only when the episode is ready or failed). */
   actions: boolean;
   /** Show "Open the script" (task 11) once the episode's script is approved. */
   scriptApproved?: boolean;
+  audio?: boolean;
   onRename: () => void;
   /** Other shows this episode could belong to (empty when there is only one). */
   shows: { id: string; name: string }[];
@@ -123,7 +124,7 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
                   Swap speakers<span className="muted">Wrong person on screen. Clips re-render.</span>
                 </button>
               </li>}
-              {actions && REPROCESS_MODES.map((m) => (
+              {actions && modesFor(audio).map((m) => (
                 <li key={m.mode}>
                   <button className="pj-row" disabled={disabled} onClick={() => pickMode(m.mode)}>
                     {m.mode === 'render' ? 'Re-render clips' : m.label}

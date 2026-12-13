@@ -1,0 +1,50 @@
+name: TiffTok
+options:
+  bundleIdPrefix: com.tanktiff
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+packages:
+  TiffTokCore:
+    path: TiffTokCore
+targets:
+  TiffTok:
+    type: application
+    platform: iOS
+    sources:
+      - TiffTok
+    dependencies:
+      - package: TiffTokCore
+        product: TiffTokCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tanktiff.tifftok
+        PRODUCT_NAME: TiffTok
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: TiffTok/Info.plist
+      properties:
+        CFBundleDisplayName: TiffTok
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSPhotoLibraryUsageDescription: TiffTok reads the episode video you pick so it can extract the audio and, later, render your clips on this phone.
+        ITSAppUsesNonExemptEncryption: false
+schemes:
+  TiffTok:
+    build:
+      targets:
+        TiffTok: all
+    run:
+      config: Debug
+    test:
+      config: Debug
