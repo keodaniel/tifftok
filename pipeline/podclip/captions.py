@@ -139,11 +139,24 @@ def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_b
     hook = str(clip.get("hook") or "").strip()
     margin_v = max(b.hook_margin_v, round((logo_bottom + 40) * height / 1920) if logo_bottom else 0)
     box = bool(b.hook_box)
-    hook_style = (f"Style: Hook,{b.hook_font},{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
-                  f"{_ass_color(b.hook_box) if box else '&H00000000'},"
-                  f"{_ass_color(b.hook_box) if box else '&H80000000'},"
-                  f"{-1 if b.hook_bold else 0},{-1 if b.hook_italic else 0},0,0,100,100,0,0,{4 if box else 1},{18 if box else 6},0,8,60,60,{margin_v},1")
-    end_style = hook_style.replace("Style: Hook", "Style: End")
+    bold = -1 if b.hook_bold else 0
+    italic = -1 if b.hook_italic else 0
+    if box:
+        # libass sizes a BorderStyle 4 box from the upright glyphs but draws faux-italic text sheared to the
+        # right, and outlines the sheared glyphs in the box colour: the text sat off-centre and poked out of
+        # the box. So the box comes from an upright, invisible copy (layer 0) and the text (layer 1) has no
+        # outline, nudged left by half its slant.
+        hook_style = (f"Style: Hook,{b.hook_font},{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
+                      f"&H00000000,&H00000000,{bold},{italic},0,0,100,100,0,0,1,0,0,8,60,60,{margin_v},1")
+        box_style = (f"Style: HookBox,{b.hook_font},{b.hook_size},&HFF000000,&HFF000000,"
+                     f"{_ass_color(b.hook_box)},{_ass_color(b.hook_box)},"
+                     f"{bold},0,0,0,100,100,0,0,4,18,0,8,60,60,{margin_v},1")
+    else:
+        hook_style = (f"Style: Hook,{b.hook_font},{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
+                      f"&H00000000,&H80000000,{bold},{italic},0,0,100,100,0,0,1,6,0,8,60,60,{margin_v},1")
+        box_style = ""
+    nudge = round(b.hook_size * 0.05) if box and b.hook_italic else 0
+    styles = "\n".join(x for x in (hook_style, box_style) if x)
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -153,8 +166,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-{hook_style}
-{end_style}
+{styles}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -162,17 +174,21 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # average em per uppercase letter, inside 60 px side margins and the box padding
     max_chars = max(8, int((width - 120 - (36 if box else 0)) / (b.hook_size * _letter_em(b.hook_font))))
 
-    def event(style: str, text: str, start: float, end: float) -> str:
+    def event(text: str, start: float, end: float) -> str:
         t = "\\N".join(_clean(x, True) for x in wrap(text, max_chars))
-        return f"Dialogue: 1,{_ts(start)},{_ts(end)},{style},,0,0,0,,{{\\fad(200,200)}}{t}"
+        head = f"{{\\fad(200,200)}}{t}"
+        text_ev = f"Dialogue: 1,{_ts(start)},{_ts(end)},Hook,,{60 - nudge},{60 + nudge},0,,{head}"
+        if not box_style:
+            return text_ev
+        return f"Dialogue: 0,{_ts(start)},{_ts(end)},HookBox,,0,0,0,,{head}\n" + text_ev
 
     events = []
     hook_end = 0.0
     if b.hook_title and hook:
         hook_end = min(b.hook_seconds, duration)
-        events.append(event("Hook", hook, 0.0, hook_end))
+        events.append(event(hook, 0.0, hook_end))
     if b.end_text.strip():
         start = max(duration - b.end_seconds, hook_end)
         if duration - start >= 1.0:  # a clip too short for both: the hook wins
-            events.append(event("End", b.end_text.strip(), start, duration))
+            events.append(event(b.end_text.strip(), start, duration))
     return head + "\n".join(events) + "\n"

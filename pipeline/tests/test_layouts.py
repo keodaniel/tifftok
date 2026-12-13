@@ -51,7 +51,8 @@ def test_wide():
 
 # --- brand ASS -------------------------------------------------------------
 def events(ass):
-    return [l for l in ass.splitlines() if l.startswith("Dialogue")]
+    """Text events (the box under each one is its own event, see test_brand_box_centred)."""
+    return [l for l in ass.splitlines() if l.startswith("Dialogue") and ",HookBox," not in l]
 
 
 def test_brand_hook_and_end():
@@ -59,7 +60,7 @@ def test_brand_hook_and_end():
     ev = events(captions.brand({"hook": "Stop chasing PRs."}, b, 1080, 1920, 30.0))
     assert len(ev) == 2
     assert ",0:00:00.00,0:00:02.50,Hook," in ev[0] and "STOP CHASING PRS." in ev[0] and "\\fad(200,200)" in ev[0]
-    assert ",0:00:28.00,0:00:30.00,End," in ev[1] and "FOLLOW @TANKTIFF" in ev[1]
+    assert ",0:00:28.00,0:00:30.00,Hook," in ev[1] and "FOLLOW @TANKTIFF" in ev[1]
 
 
 def test_brand_no_hook_or_disabled():
@@ -76,12 +77,26 @@ def test_brand_wrap_and_truncate():
     assert ev.count("\\N") == 1 and "…" in ev
 
 
+def test_brand_box_centred():
+    """The box comes from an upright invisible copy; the italic text has no outline and is nudged left."""
+    ass = captions.brand({"hook": "The squat fix that changed everything"}, Brand(), 1080, 1920, 30)
+    lines = [l for l in ass.splitlines() if l.startswith("Dialogue")]
+    assert len(lines) == 2 and ",HookBox,,0,0,0," in lines[0] and lines[0].startswith("Dialogue: 0,")
+    assert lines[1].startswith("Dialogue: 1,") and ",Hook,,55,65,0," in lines[1]
+    styles = {l.split(",")[0]: l.split(",") for l in ass.splitlines() if l.startswith("Style:")}
+    assert styles["Style: HookBox"][8] == "0" and styles["Style: HookBox"][15] == "4"  # upright, box
+    assert styles["Style: Hook"][8] == "-1" and styles["Style: Hook"][16] == "0"  # italic, no outline
+    plain = [l for l in captions.brand({"hook": "Hi"}, Brand(hook_box=""), 1080, 1920, 30).splitlines()
+             if l.startswith("Dialogue")]
+    assert len(plain) == 1 and ",Hook,,60,60,0," in plain[0]
+
+
 def test_brand_short_clip():
     b = Brand(end_text="Follow us")
     ev = events(captions.brand({"hook": "Hello there"}, b, 1080, 1920, 3.0))
     assert len(ev) == 1 and ",Hook," in ev[0] and ",0:00:00.00,0:00:02.50," in ev[0]  # end text skipped
     ev = events(captions.brand({"hook": "Hello"}, b, 1080, 1920, 4.0))
-    assert len(ev) == 2 and ",0:00:02.50,0:00:04.00,End," in ev[1]  # starts after the hook ends
+    assert len(ev) == 2 and ",0:00:02.50,0:00:04.00,Hook," in ev[1]  # starts after the hook ends
 
 
 # --- session fixture -------------------------------------------------------

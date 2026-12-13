@@ -211,10 +211,11 @@ def test_brand_config():
 
 def test_brand_default_logo(tmp_path):
     logo = tmp_path / "logo.png"
-    assert worker.brand_config({}, logo) == {"hook_title": True}  # no file, no logo
+    assert worker.brand_config({"BRAND_LOGO": "default"}, logo) == {"hook_title": True}  # no file, no logo
     logo.write_bytes(b"png")
-    assert worker.brand_config({}, logo)["logo"] == str(logo)
-    assert worker.brand_config({"BRAND_LOGO": ""}, logo)["logo"] == str(logo)
+    assert "logo" not in worker.brand_config({}, logo)  # no logo unless asked for
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": ""}, logo)
+    assert worker.brand_config({"BRAND_LOGO": "default"}, logo)["logo"] == str(logo)
     assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"}, logo)
     assert worker.brand_config({"BRAND_LOGO": "/x.png"}, logo)["logo"] == "/x.png"
 
