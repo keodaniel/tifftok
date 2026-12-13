@@ -107,6 +107,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   );
   const dirty = !!original && isRenderDirty(original, draft);
   const locked = isRendering || busy;
+  const audio = episode?.source_kind === 'audio';
 
   const cws = useMemo(() => (words ? clipWords(words, start, end, overrides) : []), [words, start, end, overrides]);
   const ctx = useMemo(() => (words ? contextWords(words, start, end, 15) : { before: [], after: [] }), [words, start, end]);
@@ -150,8 +151,12 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     setErr(null);
     try {
       if (dirty) await patchClip(clip.id, draft);
-      await renderClip(clip.id);
-      setClip({ ...clip, ...draft, render_status: 'queued', render_error: null });
+      if (audio) {
+        setClip({ ...clip, ...draft });
+      } else {
+        await renderClip(clip.id);
+        setClip({ ...clip, ...draft, render_status: 'queued', render_error: null });
+      }
     } catch (e) {
       setErr(errMsg(e));
     } finally {
@@ -219,7 +224,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     <div className="editor">
       <a className="back" href={`#/e/${episodeId}`} onClick={leave}>← Back to clips</a>
 
-      <div className="video-box ed-video">
+      {audio && <p className="small muted">Rendered on iPhone. Changes here are saved for the app.</p>}
+      {!audio && <div className="video-box ed-video">
         <video
           key={`${clip.id}-${clip.version}-${videoKey}`}
           controls
@@ -234,7 +240,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
             <p>Re-rendering… (about a minute)</p>
           </div>
         )}
-      </div>
+      </div>}
 
       {failed && (
         <div className="card error-card ed-fail" role="alert">
@@ -358,9 +364,9 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
       </div>
 
       <button className="btn btn-primary btn-big ed-render" disabled={!dirty || locked} onClick={rerender}>
-        {busy ? 'Starting…' : isRendering ? 'Re-rendering…' : 'Save and re-render'}
+        {busy ? (audio ? 'Saving…' : 'Starting…') : isRendering ? 'Re-rendering…' : audio ? 'Save changes' : 'Save and re-render'}
       </button>
-      {!dirty && !isRendering && <p className="small muted ed-hint">Change the trim, layout, title or subtitles to re-render.</p>}
+      {!dirty && !isRendering && <p className="small muted ed-hint">Change the trim, layout, title or subtitles to {audio ? 'save' : 're-render'}.</p>}
 
       {sheet && (
         <WordSheet

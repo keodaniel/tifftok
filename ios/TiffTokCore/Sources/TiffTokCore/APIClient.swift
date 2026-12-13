@@ -1,0 +1,176 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+public enum APIError: Error, Equatable, LocalizedError {
+    case signedOut
+    case server(status: Int, message: String)
+    case badResponse
+
+    public var errorDescription: String? {
+        switch self {
+        case .signedOut: return "Please sign in again."
+        case .server(_, let message): return message
+        case .badResponse: return "Unexpected response from the server."
+        }
+    }
+}
+
+public struct CreatedEpisode: Equatable, Sendable {
+    public var id: String
+    public var partSize: Int
+    public var partCount: Int
+}
+
+public final class APIClient: @unchecked Sendable {
+    public typealias AuthProvider = @Sendable () async -> [String: String]
+
+    public let baseURL: URL
+    private let auth: AuthProvider
+    private let session: URLSession
+    private let decoder = JSONDecoder()
+
+    public init(baseURL: URL, session: URLSession = .shared, auth: @escaping AuthProvider) {
+        self.baseURL = baseURL
+        self.session = session
+        self.auth = auth
+    }
+
+    // MARK: Endpoints
+
+    public func listEpisodes() async throws -> [EpisodeSummary] {
+        struct R: Decodable { let episodes: [EpisodeSummary] }
+        let r: R = try await send("GET", "/api/episodes")
+        return r.episodes
+    }
+
+    public func episode(_ id: String) async throws -> EpisodeDetail {
+        try await send("GET", "/api/episodes/\(id)")
+    }
+
+    /// `source` is "audio" or "video". `asset` and `setup` are optional JSON objects.
+    public func createEpisode(
+        fileName: String, sizeBytes: Int, title: String? = nil,
+        source: String = "video", asset: [String: Double]? = nil, setup: Setup? = nil
+    ) async throws -> CreatedEpisode {
+        struct Body: Encodable {
+            let file_name: String
+            let size_bytes: Int
+            let title: String?
+            let source: String
+            let asset: [String: Double]?
+            let setup: Setup?
+        }
+        struct R: Decodable { let id: String; let part_size: Int; let part_count: Int }
+        let r: R = try await send("POST", "/api/episodes", body: Body(
+            file_name: fileName, size_bytes: sizeBytes, title: title, source: source, asset: asset, setup: setup))
+        return CreatedEpisode(id: r.id, partSize: r.part_size, partCount: r.part_count)
+    }
+
+    public func uploadPart(_ id: String, n: Int, data: Data) async throws {
+        _ = try await raw("PUT", "/api/episodes/\(id)/parts/\(n)", body: data, contentType: "application/octet-stream")
+    }
+
+    public func uploadedParts(_ id: String) async throws -> [Int] {
+        struct R: Decodable { let parts: [Int] }
+        let r: R = try await send("GET", "/api/episodes/\(id)/parts")
+        return r.parts
+    }
+
+    @discardableResult
+    public func complete(_ id: String) async throws -> String {
+        struct R: Decodable { let status: String }
+        let r: R = try await send("POST", "/api/episodes/\(id)/complete")
+        return r.status
+    }
+
+    public func putMouth(_ id: String, _ track: MouthTrack) async throws {
+        let data = try JSONEncoder().encode(track)
+        _ = try await raw("PUT", "/api/episodes/\(id)/mouth", body: data, contentType: "application/json")
+    }
+
+    public func bundle(_ id: String) async throws -> EditBundle {
+        try await send("GET", "/api/episodes/\(id)/bundle")
+    }
+
+    /// Fields to change on a clip: start_s, end_s, layout, hook, caption, subtitle_overrides.
+    public func patchClip(_ id: String, fields: [String: JSONValue]) async throws -> Clip {
+        try await send("PATCH", "/api/clips/\(id)", body: fields)
+    }
+
+    /// Fields to change on the full-episode edit: meta, restored.
+    public func patchEdit(_ id: String, fields: [String: JSONValue]) async throws {
+        _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
+    }
+
+    // MARK: Transport
+
+    private func send<T: Decodable>(_ method: String, _ path: String) async throws -> T {
+        let data = try await raw(method, path, body: nil, contentType: nil)
+        return try decode(data)
+    }
+
+    private func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
+        let data = try await raw(method, path, body: try JSONEncoder().encode(body), contentType: "application/json")
+        return try decode(data)
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do { return try decoder.decode(T.self, from: data) } catch { throw APIError.badResponse }
+    }
+
+    private func raw(_ method: String, _ path: String, body: Data?, contentType: String?) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: baseURL) else { throw APIError.badResponse }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        for (k, v) in await auth() { req.setValue(v, forHTTPHeaderField: k) }
+        if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        req.httpBody = body
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }
+        if http.statusCode == 401 || http.statusCode == 403 { throw APIError.signedOut }
+        // Cloudflare Access answers an expired session with a redirect to an HTML login page.
+        if let type = http.value(forHTTPHeaderField: "Content-Type"), type.contains("text/html"), http.statusCode < 300 {
+            throw APIError.signedOut
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            struct E: Decodable { let error: String }
+            let message = (try? decoder.decode(E.self, from: data))?.error ?? "Request failed (\(http.statusCode))"
+            throw APIError.server(status: http.statusCode, message: message)
+        }
+        return data
+    }
+}
+
+/// Minimal JSON value for PATCH bodies.
+public enum JSONValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case array([JSONValue])
+    case object([String: JSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .bool(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        case .null: try c.encodeNil()
+        }
+    }
+}

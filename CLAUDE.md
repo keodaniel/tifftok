@@ -3,7 +3,8 @@
 Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels and a tightened 1920×1080 full episode. Goal: replace most of her CapCut work. Full spec: `docs/spec.md` (v0.3: Reels plus the full episode in landscape); read the section you need, not the whole file.
 
 ## Architecture (decided)
-- **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export. No native app unless the Safari upload test fails.
+- **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export.
+- **iPhone app** (`ios/`, task 12, 2026-12-13): uploads audio only (`source_kind='audio'`); the OptiPlex returns an edit bundle and the phone renders. See `docs/ios.md`.
 - **API**: Cloudflare Worker (TS) + D1. Serves the web app, runs R2 multipart uploads, hands out jobs, sends push + email.
 - **Storage**: R2. The phone uploads 50 MiB parts through the Worker (under its 100 MB request limit; task 01 chose this over presigned URLs, so no R2 keys).
 - **Processing**: Python worker on the home server (OptiPlex, Docker Compose). It polls the API and connects outbound only; nothing is exposed.
@@ -14,6 +15,7 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 - `worker/`: Cloudflare Worker (TS, no framework): API on D1 + R2 and serves `web/dist`. Deploy + Access steps: `worker/README.md`.
 - `web/`: React + TS + Vite app: upload (resumable 50 MiB parts through the Worker), clip review, and the clip editor (`#/e/<id>/c/<clipId>`: trims snapped to words, layout, on-screen title, per-word subtitle fixes, caption; re-renders one clip on the OptiPlex), Home Screen app (manifest, icons) and push notifications (`public/sw.js`: push only, no caching). Specs: `docs/tasks/0N-*.md`.
 - `server/`: `tankclip` worker for the OptiPlex (Docker Compose): polls the API, runs podclip, uploads clips. Setup: `server/README.md`.
+- `ios/`: native iPhone app (SwiftUI, XcodeGen `project.yml`, `TiffTokCore` Swift package). Built only on the GitHub macOS runner (`.github/workflows/ios.yml`); no Mac here. Plan: `docs/ios.md`.
 - `docs/spec.md`: MVP spec v0.2. `docs/tasks/01-mvp-test.md`: the thin end-to-end slice for Tiff's first test (API contract, D1 schema).
 
 ## Commands

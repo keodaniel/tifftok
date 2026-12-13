@@ -4,7 +4,7 @@ import { mmss } from '../format';
 import { countDecisions, filterClips, FILTERS, summaryText, type ClipFilter } from '../project';
 import '../styles/project.css';
 
-export default function ClipGrid({ clips, episodeId }: { clips: Clip[]; episodeId: string }) {
+export default function ClipGrid({ clips, episodeId, audio = false }: { clips: Clip[]; episodeId: string; audio?: boolean }) {
   const [filter, setFilter] = useState<ClipFilter>('all');
   const counts = countDecisions(clips);
   const shown = filterClips(clips, filter);
@@ -30,7 +30,9 @@ export default function ClipGrid({ clips, episodeId }: { clips: Clip[]; episodeI
               aria-label={c.title}
             >
               <div className="pj-thumb">
-                {c.has_poster ? (
+                {audio ? (
+                  <div className="pj-iphone">Rendered on iPhone</div>
+                ) : c.has_poster ? (
                   <img src={clipPosterUrl(c.id, c.version)} loading="lazy" alt="" />
                 ) : (
                   <video src={clipVideoUrl(c.id, c.version) + '#t=1'} preload="metadata" muted playsInline />

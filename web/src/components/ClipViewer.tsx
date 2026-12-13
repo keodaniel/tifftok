@@ -16,6 +16,7 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
   const [sheet, setSheet] = useState(false);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [audio, setAudio] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const start = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -24,6 +25,7 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
     try {
       const r = await getEpisode(episodeId);
       setClips(r.clips);
+      setAudio(r.episode.source_kind === 'audio');
       setLoadError(null);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
@@ -199,6 +201,9 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
           onPointerUp={onUp}
           onPointerCancel={() => (start.current = null)}
         >
+          {audio ? (
+            <div className="vw-iphone muted">Rendered on iPhone. Open the episode in the iPhone app to play and export this clip.</div>
+          ) : (
           <video
             key={`${clip.id}-${clip.version}`}
             ref={videoRef}
@@ -216,6 +221,7 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
               if (barRef.current && v.duration) barRef.current.style.width = `${(v.currentTime / v.duration) * 100}%`;
             }}
           />
+          )}
           {paused && !busy && <div className="vw-play" aria-hidden="true">▶</div>}
           {busy && (
             <div className="vw-busy" role="status">

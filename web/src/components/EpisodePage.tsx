@@ -188,7 +188,9 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
 
       {ep && <ProjectTabs id={id} tab={tab} clipCount={clips.length} editStatus={ep.edit_status} />}
 
-      {ep && tab === 'full' && <FullEpisodeTab id={id} episodeStatus={ep.status} />}
+      {ep && tab === 'full' && (ep.source_kind === 'audio'
+        ? <p className="muted">This episode was uploaded from the iPhone app. Its full episode is edited and exported there.</p>
+        : <FullEpisodeTab id={id} episodeStatus={ep.status} />)}
 
       {ep && tab === 'clips' && (
         <>
@@ -207,12 +209,12 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
             <p className="muted">Showing the previous clips until the new ones are ready.</p>
           )}
 
-          {clips.length > 0 && <ClipGrid clips={clips} episodeId={id} />}
+          {clips.length > 0 && <ClipGrid clips={clips} episodeId={id} audio={ep.source_kind === 'audio'} />}
         </>
       )}
 
       {menu && ep && (
-        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
+        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} audio={ep.source_kind === 'audio'} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
       )}
     </>
   );

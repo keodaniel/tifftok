@@ -81,3 +81,5 @@
 }
 .pj-err { margin: 4px 0 8px; color: #ff8a8a; overflow-wrap: anywhere; }
 .pj-row-danger { color: #ff6b6b; font-weight: 600; }
+.pj-iphone { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 12px; color: #c9b6f2; background: linear-gradient(160deg, #2a0d52, #12051f); font-size: 0.85rem; }
+.vw-iphone { display: flex; align-items: center; justify-content: center; text-align: center; height: 100%; padding: 24px; }
