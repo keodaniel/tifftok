@@ -1,6 +1,7 @@
 from podclip import captions, shots
 from podclip.config import Captions, Rules
-from podclip.render import fit
+from podclip.config import Brand
+from podclip.render import REELS_SAFE, fit, logo_position
 from podclip.select import snap
 from podclip.transcript import Word, from_whisperx, sentences
 
@@ -97,3 +98,19 @@ def test_whisperx_normalize_fills_gaps():
     ws = from_whisperx(r)
     assert [x.text for x in ws] == ["I", "2024", "ok"]
     assert all(x.speaker == "S0" for x in ws) and ws[1].start >= ws[0].end
+
+
+def test_logo_default_clear_of_reels_ui():
+    b = Brand()
+    assert b.logo_corner == "tl"
+    x, y = logo_position(b.logo_corner, b.logo_margin)
+    assert int(x) >= REELS_SAFE["left"] and int(y) >= REELS_SAFE["top"]
+    assert int(x) + b.logo_width <= 1080 - REELS_SAFE["right"]
+
+
+def test_logo_corners_never_inside_reels_ui():
+    assert logo_position("tl", 0) == ("65", "250")
+    assert logo_position("tr", 48) == ("W-w-184", "250")
+    assert logo_position("bl", 48) == ("65", "H-h-422")
+    assert logo_position("br", 300) == ("W-w-300", "H-h-422")
+    assert logo_position("tl", 65, 0.5) == ("32", "125")  # preview scale

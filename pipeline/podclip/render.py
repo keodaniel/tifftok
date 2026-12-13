@@ -25,6 +25,22 @@ def _even(v: float) -> int:
     return max(2, int(round(v / 2)) * 2)
 
 
+# Instagram Reels UI (px at 1080x1920; the ffmpeg skill's `reels.safe`): top bar, right-hand
+# buttons, left edge and the caption/username block at the bottom cover these bands.
+REELS_SAFE = {"top": 250, "bottom": 422, "left": 65, "right": 184}
+
+
+def logo_position(corner: str, margin: int, scale: float = 1.0) -> tuple[str, str]:
+    """ffmpeg overlay x, y for the logo: `margin` px from the corner's edges, never inside the Reels UI."""
+    s = REELS_SAFE
+    mx = max(margin, s["right"] if corner[1] == "r" else s["left"])
+    my = max(margin, s["top"] if corner[0] == "t" else s["bottom"])
+    mx, my = round(mx * scale), round(my * scale)
+    x = f"W-w-{mx}" if corner[1] == "r" else str(mx)
+    y = str(my) if corner[0] == "t" else f"H-h-{my}"
+    return x, y
+
+
 def fit(box: list[int] | None, aspect: float, fw: int, fh: int) -> tuple[int, int, int, int]:
     """Grow `box` around its center to the target aspect (w/h), shrinking only if it leaves the frame."""
     x, y, w, h = box if box else (0, 0, fw, fh)
@@ -113,10 +129,8 @@ def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: b
         vout = f"[vs{k}]"
     if logo:
         sc = W / 1080  # logo sizes are given at 1080 wide
-        lw, m = _even(b.logo_width * sc), round(b.logo_margin * sc)
-        top = round(max(b.logo_margin, 120) * sc)  # clear Instagram's top bar
-        x = f"W-w-{m}" if b.logo_corner[1] == "r" else str(m)
-        y = str(top) if b.logo_corner[0] == "t" else f"H-h-{m}"
+        lw = _even(b.logo_width * sc)
+        x, y = logo_position(b.logo_corner, b.logo_margin, sc)
         chains.append(f"[{len(order)}:v]scale={lw}:-1,format=rgba,colorchannelmixer=aa={b.logo_opacity}[lg]")
         chains.append(f"{vout}[lg]overlay={x}:{y}:shortest=1[vl]")
         vout = "[vl]"

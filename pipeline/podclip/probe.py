@@ -1,6 +1,7 @@
 """Input check: is the source a plain H.264 SDR file the pipeline can handle?
 
-`probe` runs ffprobe; `problems` is pure and returns plain-English messages for Tiff.
+`probe` runs ffprobe; `problems` (blocking) and `warnings` (not blocking) are pure and return
+plain-English messages for Tiff.
 """
 from __future__ import annotations
 
@@ -20,6 +21,15 @@ def _num(v, default=0.0) -> float:
         return float(v)
     except (TypeError, ValueError):
         return default
+
+
+def _rate(v) -> float:
+    """ffprobe rate such as "30000/1001" as fps; 0 when unknown ("0/0")."""
+    try:
+        n, _, d = str(v).partition("/")
+        return float(n) / float(d or 1)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
 
 
 def _rotation(stream: dict) -> int:
@@ -45,7 +55,8 @@ def probe(path) -> dict:
         bits = int(_num(v.get("bits_per_raw_sample")))
         video = {"codec": v.get("codec_name"), "width": int(v.get("width", 0)), "height": int(v.get("height", 0)),
                  "pix_fmt": v.get("pix_fmt", ""), "color_transfer": v.get("color_transfer", ""),
-                 "bits": bits, "rotation": _rotation(v)}
+                 "bits": bits, "rotation": _rotation(v),
+                 "r_frame_rate": _rate(v.get("r_frame_rate")), "avg_frame_rate": _rate(v.get("avg_frame_rate"))}
     return {"duration": dur, "video": video, "audio": {"codec": a.get("codec_name")} if a else None}
 
 
@@ -76,4 +87,15 @@ def problems(info: dict, max_seconds: float = MAX_SECONDS) -> list[str]:
     if dur > max_seconds:
         out.append(f"This video is {dur / 60:.1f} minutes long; the limit is {max_seconds / 60:g} minutes. "
                    "Please pick a shorter recording.")
+    return out
+
+
+def warnings(info: dict) -> list[str]:
+    """Things worth knowing that the pipeline handles anyway."""
+    out: list[str] = []
+    v = info.get("video") or {}
+    r, avg = v.get("r_frame_rate") or 0, v.get("avg_frame_rate") or 0
+    if r and avg and abs(r - avg) / r > 0.01:
+        out.append(f"This video has a variable frame rate (about {avg:.2f} fps on average, up to {r:.2f}), "
+                   "as iPhones record. That's fine: the clips are rendered at a steady 30 fps.")
     return out
