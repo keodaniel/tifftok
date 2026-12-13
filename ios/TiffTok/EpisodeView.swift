@@ -50,6 +50,9 @@ struct EpisodeView: View {
     private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
     private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
 
+    private var showId: String? { model.detail?.episode.showId ?? summary.showId }
+    private var hostNames: HostNames { auth.hostNames(forShow: showId) }
+
     private var assetId: String? { LocalStore.shared.assetId(forEpisode: summary.id) }
 
     /// Audio episodes with clips and the original video on this phone get the full-height paging feed.
@@ -73,7 +76,7 @@ struct EpisodeView: View {
                     Image(systemName: "person.2.crop.square.stack").font(.title3).foregroundStyle(Theme.highlight)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Check speakers").font(.headline)
-                        Text("Make sure \(auth.hosts.left) and \(auth.hosts.right) are on the right sides.")
+                        Text("Make sure \(hostNames.left) and \(hostNames.right) are on the right sides.")
                             .font(.caption).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer(minLength: 0)
@@ -97,7 +100,8 @@ struct EpisodeView: View {
                     }
                     speakerCheck
                     ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
-                                 serverClips: model.detail?.clips ?? [])
+                                 serverClips: model.detail?.clips ?? [],
+                                 style: auth.captionStyle(forShow: showId))
                         .id(summary.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -113,7 +117,7 @@ struct EpisodeView: View {
                         speakerCheck
                         switch tab {
                         case .clips: clipsGrid
-                        case .full: FullEpisodeSection(meta: model.bundle?.meta)
+                        case .full: fullTab
                         }
                     }
                     .padding(16)
@@ -124,7 +128,7 @@ struct EpisodeView: View {
         .task { await model.load(id: summary.id, auth: auth) }
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showSetup) {
-            SetupSheet(episodeId: summary.id) {
+            SetupSheet(episodeId: summary.id, showId: showId) {
                 Task { await model.load(id: summary.id, auth: auth) }
             }
             .environmentObject(auth)
@@ -144,6 +148,19 @@ struct EpisodeView: View {
         }
     }
 
+    @ViewBuilder private var fullTab: some View {
+        if isAudio, let bundle = model.bundle {
+            FullEpisodeView(episodeId: summary.id, assetId: assetId, bundle: bundle, showId: showId,
+                            names: hostNames)
+                .id(summary.id)
+        } else if isAudio && model.bundleNotReady {
+            EmptyState(icon: "waveform", title: "The full episode is on the way",
+                       message: "The transcript and edit show up here when processing finishes. Pull down to refresh in a few minutes.")
+        } else {
+            FullEpisodeSection(meta: model.bundle?.meta)
+        }
+    }
+
     @ViewBuilder private var clipsGrid: some View {
         let clips = (isAudio ? model.bundle?.clips : nil) ?? model.detail?.clips ?? []
         if isAudio && model.bundle != nil && !clips.isEmpty && assetId == nil {
@@ -152,7 +169,7 @@ struct EpisodeView: View {
         } else if clips.isEmpty {
             if isAudio && model.bundleNotReady {
                 EmptyState(icon: "waveform", title: "Your clips are on the way",
-                           message: "TiffTok is listening to the episode. Pull down to refresh in a few minutes.")
+                           message: "The server is listening to the episode. Pull down to refresh in a few minutes.")
             } else {
                 EmptyState(icon: "scissors", title: "No clips yet",
                            message: "Clips show up here as soon as the episode finishes processing.")

@@ -39,9 +39,11 @@ final class ClipFeedModel: ObservableObject {
 
     private var asset: AVAsset?
     private var info: VideoInfo?
-    let style = CaptionStyle.standard
+    let style: CaptionStyle
 
-    init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip]) {
+    init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip],
+         style: CaptionStyle = .standard) {
+        self.style = style
         self.episodeId = episodeId
         self.assetId = assetId
         self.bundle = bundle

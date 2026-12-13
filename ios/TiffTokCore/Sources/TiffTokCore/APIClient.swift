@@ -141,6 +141,32 @@ public final class APIClient: @unchecked Sendable {
         _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
     }
 
+    /// The full-episode edit state (restored cuts, edited meta).
+    public func edit(_ id: String) async throws -> EditState {
+        try await send("GET", "/api/episodes/\(id)/edit")
+    }
+
+    /// Saves which cuts the user put back (ids of restored cuts).
+    public func patchRestored(_ id: String, restored: [String]) async throws {
+        let ids: [JSONValue] = restored.sorted().map { JSONValue.string($0) }
+        try await patchEdit(id, fields: ["restored": .array(ids)])
+    }
+
+    /// Saves the edited title, summary, chapters. `base` is the stored meta object so other keys survive.
+    public func patchMeta(_ id: String, meta: EpisodeMeta, base: [String: JSONValue]? = nil) async throws {
+        try await patchEdit(id, fields: ["meta": JSONValue.metaObject(meta, base: base)])
+    }
+
+    /// GET /api/shows; nil when the server doesn't have shows yet (404).
+    public func shows() async throws -> ShowList? {
+        do {
+            let list: ShowList = try await send("GET", "/api/shows")
+            return list
+        } catch APIError.server(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
     // MARK: Transport
 
     private func send<T: Decodable>(_ method: String, _ path: String) async throws -> T {

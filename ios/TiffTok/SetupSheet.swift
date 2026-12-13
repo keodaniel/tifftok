@@ -16,9 +16,9 @@ final class SetupModel: ObservableObject {
     var leftName: String { names.onScreen(swapped: swapped).left }
     var rightName: String { names.onScreen(swapped: swapped).right }
 
-    func load(id: String, auth: AuthStore) async {
+    func load(id: String, showId: String? = nil, auth: AuthStore) async {
         do {
-            names = auth.hosts
+            names = auth.hostNames(forShow: showId)
             let state = try await auth.makeClient().setupState(id)
             setup = state.setup
             swapped = (state.swapSpeakers ?? 0) == 1
@@ -55,6 +55,7 @@ final class SetupModel: ObservableObject {
 /// One still from the phone's own video with both hosts' boxes drawn, to confirm or swap.
 struct SetupSheet: View {
     let episodeId: String
+    var showId: String?
     var onDone: () -> Void
 
     @EnvironmentObject var auth: AuthStore
@@ -106,7 +107,7 @@ struct SetupSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
-            .task { await model.load(id: episodeId, auth: auth) }
+            .task { await model.load(id: episodeId, showId: showId, auth: auth) }
         }
         .preferredColorScheme(.dark)
     }
