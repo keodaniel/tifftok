@@ -14,6 +14,7 @@
   podclip voices     session.yaml   match diarization voices to hosts by mouth movement -> setup.json,
                                     plus a 5 s audio sample per voice (needs transcript.json and setup.json)
   podclip preview    session.yaml   one still per layout -> work/previews/*.jpg (--at SECONDS)
+  podclip stats      transcript.json   speakers, fillers ("um", "uh") and word counts of a transcript
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 """
 from __future__ import annotations
@@ -319,7 +320,12 @@ def main(argv=None):
         if name in ("render", "run"):
             p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
                            help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
+    p = sub.add_parser("stats", help="summarize a transcript.json (speakers, fillers)")
+    p.add_argument("transcript")
     a = ap.parse_args(argv)
+    if a.cmd == "stats":
+        print(json.dumps(transcript.stats(transcript.load(a.transcript)), indent=1))
+        return
     cfg = config.load(a.config)
     cfg.work.mkdir(parents=True, exist_ok=True)
     globals()[f"cmd_{a.cmd}"](cfg, a)

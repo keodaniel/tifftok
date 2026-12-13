@@ -160,6 +160,9 @@ Set `FAKE_PIPELINE=0` in `.env`, then `docker compose up -d`. Use a real 3–5 m
 2. [ ] Clips have real subtitles that match the speech, and the right person is on screen. If not: **Swap speakers** once; if heads are cut off, adjust `BOX_LEFT` / `BOX_RIGHT` (Troubleshooting).
 3. [ ] Each card shows a sensible score, category, title, caption and "Why".
 4. [ ] Edit → subtitles show the real words; fixing a misheard word re-renders with the fix.
+5. [ ] Fillers: on the OptiPlex, `ls server/data` shows one folder per episode (newest last with `ls -t`). Run
+   `docker compose exec worker podclip stats /data/<episode-id>/work/transcript.json` and send me its output.
+   `fillers` above 0 (a few per minute is normal speech) means Whisper kept the "um"s; `speakers` should show two labels with similar word counts; `no_speaker` should be near 0.
 
 This is milestone 1, task 6 (WhisperX on real audio). If transcription fails, send me the last 30 lines of `docker compose logs`.
 

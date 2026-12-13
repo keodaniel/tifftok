@@ -57,6 +57,34 @@ def sentences(words: list[Word], max_gap: float = 1.2) -> list[Sentence]:
     return out
 
 
+FILLERS = frozenset({"um", "uh", "er", "erm", "ah", "hmm", "mm", "umm", "uhm", "mhm"})
+
+
+def is_filler(text: str) -> bool:
+    """Standalone hesitation word, ignoring case and punctuation ("Um," -> True)."""
+    return re.sub(r"[^a-z]", "", text.lower()) in FILLERS
+
+
+def stats(words: list[Word]) -> dict:
+    """What a real transcript looks like: speakers, fillers, untimed gaps. For verifying WhisperX."""
+    speakers: dict = {}
+    for w in words:
+        s = speakers.setdefault(str(w.speaker), {"words": 0, "seconds": 0.0})
+        s["words"] += 1
+        s["seconds"] = round(s["seconds"] + (w.end - w.start), 1)
+    fillers = [w for w in words if is_filler(w.text)]
+    counts: dict = {}
+    for w in fillers:
+        k = re.sub(r"[^a-z]", "", w.text.lower())
+        counts[k] = counts.get(k, 0) + 1
+    minutes = (words[-1].end - words[0].start) / 60 if words else 0
+    return {"words": len(words), "minutes": round(minutes, 1), "speakers": speakers,
+            "fillers": len(fillers), "filler_counts": counts,
+            "fillers_per_min": round(len(fillers) / minutes, 1) if minutes else 0,
+            "filler_examples": [f"[{w.start:.1f}] {w.text}" for w in fillers[:10]],
+            "no_speaker": sum(1 for w in words if w.speaker is None)}
+
+
 def from_whisperx(result: dict) -> list[Word]:
     """Normalize a WhisperX result: fill missing word times and speakers."""
     words: list[Word] = []
@@ -91,7 +119,10 @@ def transcribe(cfg) -> list[Word]:
     t = cfg.transcription
     src = cfg.sources[cfg.audio]
     audio = whisperx.load_audio(str(cfg.path(src.path)))
-    model = whisperx.load_model(t.model, t.device, compute_type=t.compute_type, language=t.language)
+    # Whisper drops "um"/"uh" unless the prompt shows them; the full-episode edit needs them.
+    asr_options = {"initial_prompt": t.initial_prompt} if t.initial_prompt else None
+    model = whisperx.load_model(t.model, t.device, compute_type=t.compute_type, language=t.language,
+                                asr_options=asr_options)
     result = model.transcribe(audio, batch_size=t.batch_size)
     lang = result["language"]
     align_model, meta = whisperx.load_align_model(language_code=lang, device=t.device)
@@ -102,9 +133,12 @@ def transcribe(cfg) -> list[Word]:
     if not token:
         raise SystemExit(f"Set ${t.hf_token_env} to a Hugging Face token with access to "
                          "its pyannote diarization model (accept the terms on Hugging Face)")
-    # The diarization class has moved between WhisperX releases.
-    Pipeline = getattr(getattr(whisperx, "diarize", whisperx), "DiarizationPipeline", None) \
-        or getattr(whisperx, "DiarizationPipeline")
+    # The diarization class has moved between WhisperX releases; 3.4+ only has it in
+    # whisperx.diarize, which the package imports lazily, so import the module itself.
+    try:
+        from whisperx.diarize import DiarizationPipeline as Pipeline
+    except ImportError:
+        Pipeline = whisperx.DiarizationPipeline
     try:
         diarizer = Pipeline(use_auth_token=token, device=t.device)
     except TypeError:
