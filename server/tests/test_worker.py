@@ -109,6 +109,9 @@ class Stub:
                     stub.events.append(("wait_setup", {}))
                     status = "queued" if stub.setup["status"] == "confirmed" else "waiting_setup"
                     return self.reply(200, json.dumps({"ok": True, "status": status}).encode())
+                if what == "reprocessed":
+                    stub.events.append(("reprocessed", {}))
+                    return self.reply(200, b'{"ok":true}')
                 if what == "source":
                     return self.reply(200, stub.source, "video/mp4")
                 data = self.body()
@@ -371,3 +374,89 @@ def test_setup_preview_claim_uploads_stills(stub_env, tmp_path):
     assert put[0]["setup"]["previews"]["wide"] == "previews/wide.jpg"
     assert not [1 for w, _ in stub.events if w in ("fail", "done")]
     assert worker.run_once(env) is False
+
+
+def test_reset_work_modes(tmp_path):
+    d = tmp_path / "ep"
+    work = d / "work"
+    work.mkdir(parents=True)
+    (d / "source.mp4").write_bytes(b"x")
+    (work / "transcript.json").write_text("[]")
+    (work / "clips.json").write_text("[]")
+    worker.reset_work(work, "render")
+    assert (work / "clips.json").exists()
+    worker.reset_work(work, "clips")
+    assert not (work / "clips.json").exists() and (work / "transcript.json").exists()
+    worker.reset_work(work, "clips")  # nothing to delete: fine
+    worker.reset_work(work, "full")
+    assert not work.exists() and (d / "source.mp4").exists()
+    worker.reset_work(work, "full")
+    with pytest.raises(worker.JobError):
+        worker.reset_work(work, "bogus")
+
+
+def done_bodies(stub):
+    return [b for w, b in stub.events if w == "done"]
+
+
+def test_plain_requeue_sends_no_replace(stub_env):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    assert "reprocessed" not in [w for w, _ in stub.events]
+    assert "replace" not in done_bodies(stub)[0]
+
+
+def test_reprocess_clips_keeps_transcript(stub_env, tmp_path):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    work = tmp_path / "data" / "ep1" / "work"
+    tr = work / "transcript.json"
+    mtime = tr.stat().st_mtime_ns
+    (work / "clips.json").write_text(json.dumps([{"id": "old", "start": 0, "end": 5}]))
+    stub.events.clear()
+    stub.clips.clear()
+    stub.episode["reprocess"] = "clips"
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    names = [w for w, _ in stub.events]
+    assert names.count("reprocessed") == 1
+    assert tr.stat().st_mtime_ns == mtime
+    assert list(stub.clips) == ["clip01"]  # reselected, not the stale "old"
+    assert done_bodies(stub)[0]["replace"] is True
+    assert not (tmp_path / "data" / "ep1" / "replace_clips").exists()
+
+
+def test_reprocess_full_redoes_everything(stub_env, tmp_path):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    d = tmp_path / "data" / "ep1"
+    old = (d / "work" / "transcript.json").stat().st_mtime_ns
+    # The API resets setup for a full reprocess.
+    stub.setup.update(status="none", source=None, setup=None)
+    stub.episode.pop("setup_status", None)
+    stub.episode["reprocess"] = "full"
+    stub.queue.append({"episode": stub.episode})
+    stub.events.clear()
+    assert worker.run_once(env) is True
+    names = [w for w, _ in stub.events]
+    assert "reprocessed" in names and "setup" in names and "transcript" in names
+    assert (d / "work" / "transcript.json").stat().st_mtime_ns != old
+    assert done_bodies(stub)[0]["replace"] is True
+    assert (d / "source.mp4").exists() and not (d / "replace_clips").exists()
+
+
+def test_reprocess_full_replace_survives_setup_wait(stub_env, tmp_path):
+    stub, env = stub_env
+    stub.episode["reprocess"] = "full"
+    assert worker.run_once(env) is True
+    assert stub.stages()[-1] == "waiting_setup" and not done_bodies(stub)
+    assert (tmp_path / "data" / "ep1" / "replace_clips").exists()
+    stub.episode.pop("reprocess")  # acked: the re-claim after Tiff confirms carries none
+    stub.confirm()
+    stub.events.clear()
+    assert worker.run_once(env) is True
+    assert "reprocessed" not in [w for w, _ in stub.events]
+    assert done_bodies(stub)[0]["replace"] is True

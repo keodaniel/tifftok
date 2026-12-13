@@ -158,8 +158,12 @@ class Api:
     def fail(self, eid, msg):
         self.json("POST", f"/api/worker/episodes/{eid}/fail", {"error": msg[:2000]})
 
-    def done(self, eid, clips):
-        self.json("POST", f"/api/worker/episodes/{eid}/done", {"clips": clips})
+    def done(self, eid, clips, replace=False):
+        self.json("POST", f"/api/worker/episodes/{eid}/done", {"clips": clips, **({"replace": True} if replace else {})})
+
+    def reprocessed(self, eid):
+        """Ack: the local files for a reprocess are reset."""
+        self.json("POST", f"/api/worker/episodes/{eid}/reprocessed")
 
     def download(self, eid, dest: Path):
         part = dest.with_name(dest.name + ".part")
@@ -359,6 +363,22 @@ def write_confirmed(api: Api, eid: str, work: Path) -> bool:
     return True
 
 
+REPROCESS_MODES = ("render", "clips", "full")
+
+
+def reset_work(work: Path, mode: str):
+    """Reprocess reset: render keeps everything, clips drops the selection, full drops all of work/.
+    source.mp4 lives in the episode dir, outside work/, and is never touched."""
+    if mode == "render":
+        return
+    if mode == "clips":
+        (work / "clips.json").unlink(missing_ok=True)
+    elif mode == "full":
+        shutil.rmtree(work, ignore_errors=True)
+    else:
+        raise JobError(f"Unknown reprocess mode '{mode}'")
+
+
 def process(api: Api, ep: dict, env):
     eid = ep["id"]
     d = Path(env.get("DATA_DIR", "/data")) / eid
@@ -366,6 +386,18 @@ def process(api: Api, ep: dict, env):
     src = d / "source.mp4"
     session = d / "session.yaml"
     work, out = d / "work", d / "out"
+    # Survives the ack and the setup wait: clips/full replace the old clips when done is finally sent.
+    marker = d / "replace_clips"
+
+    redo = ep.get("reprocess")
+    if redo:
+        if redo not in REPROCESS_MODES:
+            raise JobError(f"Unknown reprocess mode '{redo}'")
+        if redo in ("clips", "full"):
+            marker.write_text(redo)
+        reset_work(work, redo)
+        api.reprocessed(eid)
+        print(f"[{eid}] reprocess {redo}: local files reset", flush=True)
 
     api.stage(eid, "downloading")
     ensure_source(api, eid, src, ep["size_bytes"])
@@ -434,7 +466,9 @@ def process(api: Api, ep: dict, env):
                        "category": c.get("category") or "other", "score": c.get("score", 50),
                        "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
                        "subtitle_overrides": c.get("subtitle_overrides") or {}})
-    api.done(eid, result)
+    replace = marker.exists()
+    api.done(eid, result, replace=replace)
+    marker.unlink(missing_ok=True)
     print(f"[{eid}] done: {len(result)} clips", flush=True)
 
 

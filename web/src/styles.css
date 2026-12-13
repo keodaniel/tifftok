@@ -226,3 +226,13 @@ a, button, label, input, textarea, select { -webkit-tap-highlight-color: transpa
 .voice-row:first-of-type { border-top: 0; }
 .voice-row audio { width: 100%; }
 .voice-row .seg { max-width: 280px; }
+
+/* run again */
+.rerun { max-width: 420px; margin: 16px auto 0; }
+.rerun h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.rerun .btn { width: 100%; margin-top: 10px; }
+.rerun-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px; min-height: 44px; border: 1px solid #3a3a3a; border-radius: 12px; margin-top: 8px; cursor: pointer; }
+.rerun-opt.is-on { border-color: var(--accent); }
+.rerun-opt input { margin-top: 4px; width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.rerun-opt span { display: flex; flex-direction: column; gap: 2px; }
+.rerun-opt .muted { font-size: 0.9rem; }
