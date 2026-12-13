@@ -1,0 +1,25 @@
+/* Full episode tab: transcript with cuts (task 09 D) */
+.fe-intro p { margin: 8px 0; }
+.tx-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.tx-chip {
+  min-height: 44px; padding: 0 14px; border-radius: 22px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.tx-chip.is-static { display: inline-flex; align-items: center; background: none; color: var(--muted); cursor: default; }
+.tx-hint { margin: 6px 0; }
+.tx-body { padding: 8px 14px; overflow-wrap: anywhere; line-height: 1.7; }
+.tx-p { margin: 0 0 12px; }
+.tx-spk {
+  display: block; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted); margin-bottom: 2px;
+}
+.tx-w.is-cut, .tx-w.is-restored { cursor: pointer; border-radius: 4px; }
+.tx-w.is-cut { text-decoration: line-through; color: var(--muted); opacity: 0.6; background: rgba(204, 0, 0, 0.12); }
+.tx-w.is-restored { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ok); }
+.tx-pause {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 0 10px; margin: 2px 4px 2px 0;
+  border-radius: 16px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text);
+  font: inherit; font-size: 0.85rem; font-variant-numeric: tabular-nums; cursor: pointer; vertical-align: middle;
+}
+.tx-pause.is-cut { text-decoration: line-through; color: var(--muted); }
+.tx-pause.is-restored { text-decoration: none; border-color: var(--ok); }

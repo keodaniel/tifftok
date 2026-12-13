@@ -1,17 +1,28 @@
-import { useEffect, useState } from 'react';
+import '../styles/library.css';
+import { useEffect, useRef, useState } from 'react';
 import { listEpisodes, type EpisodeSummary } from '../api';
-import { isBusy, statusWord } from '../format';
+import { isBusy, sizeLabel, statusWord } from '../format';
 import { needsTiff } from '../setup';
 import { editStatusWord } from '../fullEpisode';
+import { useUpload } from '../uploadStore';
+
+export function rowStatus(e: EpisodeSummary): string {
+  const base = e.status === 'waiting_setup' ? 'Needs your check' : statusWord(e.status, e.stage, e.clip_count);
+  const full = e.edit_status && e.edit_status !== 'none' ? editStatusWord(e.edit_status) : '';
+  return full ? `${base} · Full episode: ${full}` : base;
+}
 
 export default function EpisodeList() {
   const [eps, setEps] = useState<EpisodeSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const upload = useUpload();
+  const reload = useRef<() => void>(() => {});
 
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
     const load = async () => {
+      window.clearTimeout(timer);
       let busy = false;
       try {
         const list = await listEpisodes();
@@ -26,49 +37,74 @@ export default function EpisodeList() {
       }
       if (alive && busy) timer = window.setTimeout(load, 10_000);
     };
+    reload.current = load;
     const onVis = () => {
-      if (document.visibilityState === 'visible') {
-        window.clearTimeout(timer);
-        load();
-      }
+      if (document.visibilityState === 'visible') load();
     };
     load();
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onVis);
     return () => {
       alive = false;
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onVis);
     };
   }, []);
 
+  // Refetch when an upload starts (so its episode shows) and when it finishes.
+  const phase = upload.kind === 'done' ? `done:${upload.id}` : upload.kind === 'uploading' ? `up:${upload.id ?? ''}` : '';
+  useEffect(() => {
+    if (phase) reload.current();
+  }, [phase]);
+
+  const uploading = upload.kind === 'uploading' ? upload : null;
+  // The store's row stands in for the server's "uploading" episode.
+  const rows = (eps ?? []).filter((e) => !(uploading && e.status === 'uploading'));
+  const empty = eps !== null && rows.length === 0 && !uploading;
+
   return (
     <section aria-labelledby="eps-h">
-      <h2 id="eps-h">Episodes</h2>
+      <h2 id="eps-h" className="sr-only">Episodes</h2>
       {err && <p className="small muted" role="status">{err}</p>}
-      {eps && eps.length === 0 && <p className="muted">No videos yet. Upload one to get started.</p>}
-      {eps && eps.length > 0 && (
-        <ul className="list">
-          {eps.map((e) => (
+      {empty && (
+        <div className="lib-empty">
+          <strong>No episodes yet</strong>
+          Tap New episode and pick a recording. We'll find the best moments for you.
+        </div>
+      )}
+      <ul className="lib-list">
+        {uploading && (
+          <li>
+            <a className="lib-row" href="#/">
+              <span className="lib-main">
+                <span className="lib-title">{uploading.title}</span>
+                <span className="lib-sub">
+                  Uploading {Math.floor((uploading.sent / Math.max(1, uploading.total)) * 100)}% · {sizeLabel(uploading.sent, uploading.total)}
+                </span>
+                <span className="lib-bar" aria-hidden="true">
+                  <div style={{ width: `${Math.floor((uploading.sent / Math.max(1, uploading.total)) * 100)}%` }} />
+                </span>
+              </span>
+            </a>
+          </li>
+        )}
+        {rows.map((e) => {
+          const check = needsTiff(e.setup_status);
+          return (
             <li key={e.id}>
-              <a className="row" href={`#/e/${e.id}`}>
-                <span className="row-main">
-                  <span className="row-title">{e.title}</span>
-                  {e.edit_status && e.edit_status !== 'none' && (
-                    <span className={`small full-line is-${e.edit_status}`}>
-                      Full episode: {editStatusWord(e.edit_status)}
-                    </span>
-                  )}
+              <a className="lib-row" href={`#/e/${e.id}`}>
+                <span className="lib-main">
+                  <span className="lib-title">{e.title}</span>
+                  <span className={`lib-sub is-${e.status}`}>{rowStatus(e)}</span>
                 </span>
-                {needsTiff(e.setup_status) && <span className="badge badge-check">Check framing</span>}
-                <span className={`status status-${e.status}`}>
-                  {statusWord(e.status, e.stage, e.clip_count)}
-                </span>
+                {check && <span className="badge badge-check">Check framing</span>}
                 <span className="chev" aria-hidden="true">›</span>
               </a>
             </li>
-          ))}
-        </ul>
-      )}
+          );
+        })}
+      </ul>
     </section>
   );
 }

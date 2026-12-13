@@ -1,23 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../styles/full.css';
 import {
-  editSrtUrl, editVideoUrl, getEdit, patchEdit, startEdit,
-  type EditInfo, type EditProfile,
+  editSrtUrl, editVideoUrl, getEdit, getTranscript, patchEdit, startEdit,
+  type EditCut, type EditInfo, type EditProfile, type Status, type Word,
 } from '../api';
 import {
   changedCount, chapterErrors, clock, cutLabel, descriptionText, draftFromMeta, ESTIMATE_TEXT, groupCuts,
   initialRestored, isDirty, parseClock, restoreNote, rowsToChapters, seekTarget, sortRows, stageLabel,
-  stageStep, summaryLine, toEdited, EDIT_STAGES, type ChapterRow, type MetaDraft,
+  stageStep, summaryLine, toEdited, EDIT_STAGES, cutTotals, paragraphs, savedText, speakerLabel,
+  transcriptWithCuts, type ChapterRow, type MetaDraft, type Paragraph, type TranscriptToken,
 } from '../fullEpisode';
 
 const PROFILES: { id: EditProfile; label: string; note: string }[] = [
-  { id: 'light', label: 'Lighter edit', note: 'Only the longest pauses and clear fillers.' },
+  { id: 'light', label: 'Light', note: 'Only the longest pauses and clear fillers.' },
   { id: 'balanced', label: 'Balanced', note: 'The default.' },
-  { id: 'tight', label: 'Tighter edit', note: 'Shorter pauses too. Fastest pace.' },
+  { id: 'tight', label: 'Tight', note: 'Shorter pauses too. Fastest pace.' },
 ];
+
+const WAITING: Status[] = ['uploading', 'queued', 'processing', 'waiting_setup'];
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function FullEpisodeTab({ id }: { id: string; episodeStatus?: import("../api").Status }) {
+export default function FullEpisodeTab({ id, episodeStatus }: { id: string; episodeStatus?: Status }) {
   const [info, setInfo] = useState<EditInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -72,18 +76,21 @@ export default function FullEpisodeTab({ id }: { id: string; episodeStatus?: imp
   const status = info?.status;
   return (
     <>
-      <a className="back" href={`#/e/${id}`}>← Clips</a>
-      <h1 className="ep-title">Full episode</h1>
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
       {!info && !err && <p className="muted">Loading…</p>}
 
       {status === 'none' && (
-        <div className="card">
-          <p>No full episode yet.</p>
-          <button className="btn btn-primary" onClick={() => start()} disabled={retrying}>
+        <section className="card fe-intro" aria-labelledby="fe-intro-h">
+          <h2 id="fe-intro-h" className="flush">Full episode</h2>
+          <p>
+            A landscape version of the whole recording with the fillers and long pauses taken out. The title, summary
+            and chapters are written for you.
+          </p>
+          <p className="small muted">Takes about an hour.{episodeStatus && WAITING.includes(episodeStatus) ? ' Starts after the clips are done.' : ''}</p>
+          <button className="btn btn-primary btn-block" onClick={() => start()} disabled={retrying}>
             {retrying ? 'Starting…' : 'Make the full episode'}
           </button>
-        </div>
+        </section>
       )}
 
       {info && (status === 'queued' || status === 'processing') && <Progress info={info} />}
@@ -156,7 +163,6 @@ function ReadyView({
       </div>
       {cutsData && <p className="summary-line">{summaryLine(cutsData.source_duration, cutsData.duration, cuts)}</p>}
       <Downloads id={id} info={info} title={info.meta?.title} />
-      {info.meta && <MetaEditor id={id} meta={info.meta} duration={duration} setErr={setErr} />}
       {cutsData && (
         <CutsView
           id={id}
@@ -166,6 +172,7 @@ function ReadyView({
           setErr={setErr}
         />
       )}
+      {info.meta && <MetaEditor id={id} meta={info.meta} duration={duration} setErr={setErr} />}
       <More onStart={onStart} current={info.profile} />
     </>
   );
@@ -350,8 +357,20 @@ function CutsView({
   const [restored, setRestored] = useState<Set<string>>(() => initialRestored(cuts, info.restored));
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  const [words, setWords] = useState<Word[] | null | undefined>(undefined);
   const changed = changedCount(cuts, restored);
   const groups = groupCuts(cuts, restored);
+  const totals = cutTotals(cuts, restored);
+
+  useEffect(() => {
+    let alive = true;
+    getTranscript(id)
+      .then((t) => alive && setWords(t && t.words.length ? t.words : null))
+      .catch(() => alive && setWords(null));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
 
   const play = (editedAt: number) => {
     const v = videoRef.current;
@@ -360,13 +379,16 @@ function CutsView({
     v.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     void v.play().catch(() => undefined);
   };
-  const toggle = (cid: string) =>
-    setRestored((s) => {
-      const n = new Set(s);
-      if (n.has(cid)) n.delete(cid);
-      else n.add(cid);
-      return n;
-    });
+  const toggle = useCallback(
+    (cid: string) =>
+      setRestored((s) => {
+        const n = new Set(s);
+        if (n.has(cid)) n.delete(cid);
+        else n.add(cid);
+        return n;
+      }),
+    [],
+  );
 
   const rerender = async () => {
     setBusy(true);
@@ -382,36 +404,54 @@ function CutsView({
     }
   };
 
+  const byId = useMemo(() => new Map(cuts.map((c) => [c.id, c])), [cuts]);
+  const onCutTap = (cid: string) => {
+    toggle(cid);
+    const c = byId.get(cid);
+    if (c) play(toEdited(cuts, c.start));
+  };
+
   return (
     <section aria-labelledby="cuts-h">
       <h2 id="cuts-h">What was cut</h2>
-      {groups.map((g) => (
-        <div className="card cut-group" key={g.kind}>
-          <button className="group-head" aria-expanded={!!open[g.kind]} onClick={() => setOpen((o) => ({ ...o, [g.kind]: !o[g.kind] }))}>
-            <span className="row-title">{g.title}</span>
-            <span className="muted small">{g.count} cut · {Math.round(g.saved)} s saved</span>
-            <span className="chev" aria-hidden="true">{open[g.kind] ? '⌄' : '›'}</span>
-          </button>
-          {open[g.kind] && (
-            <ul className="cut-list">
-              {g.cuts.map((c) => {
-                const isRestored = restored.has(c.id);
-                return (
-                  <li key={c.id} className={`cut-row${isRestored ? ' is-restored' : ''}`}>
-                    <span className="cut-at">{clock(toEdited(cuts, c.start))}</span>
-                    <span className="cut-what">{cutLabel(c)}</span>
-                    <button className="btn small-btn" onClick={() => play(toEdited(cuts, c.start))}>Play</button>
-                    <button className="btn small-btn" aria-pressed={isRestored} onClick={() => toggle(c.id)}>
-                      {isRestored ? 'Undo' : 'Restore'}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      ))}
-      {groups.length === 0 && <p className="muted">Nothing was cut.</p>}
+
+      {words === undefined && <p className="muted">Loading the transcript…</p>}
+
+      {words && (
+        <Transcript words={words} cuts={cuts} restored={restored} totals={totals} onTap={onCutTap} />
+      )}
+
+      {words === null && (
+        <>
+          {groups.map((g) => (
+            <div className="card cut-group" key={g.kind}>
+              <button className="group-head" aria-expanded={!!open[g.kind]} onClick={() => setOpen((o) => ({ ...o, [g.kind]: !o[g.kind] }))}>
+                <span className="row-title">{g.title}</span>
+                <span className="muted small">{g.count} cut · {Math.round(g.saved)} s saved</span>
+                <span className="chev" aria-hidden="true">{open[g.kind] ? '⌄' : '›'}</span>
+              </button>
+              {open[g.kind] && (
+                <ul className="cut-list">
+                  {g.cuts.map((c) => {
+                    const isRestored = restored.has(c.id);
+                    return (
+                      <li key={c.id} className={`cut-row${isRestored ? ' is-restored' : ''}`}>
+                        <span className="cut-at">{clock(toEdited(cuts, c.start))}</span>
+                        <span className="cut-what">{cutLabel(c)}</span>
+                        <button className="btn small-btn" onClick={() => play(toEdited(cuts, c.start))}>Play</button>
+                        <button className="btn small-btn" aria-pressed={isRestored} onClick={() => toggle(c.id)}>
+                          {isRestored ? 'Undo' : 'Restore'}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ))}
+          {groups.length === 0 && <p className="muted">Nothing was cut.</p>}
+        </>
+      )}
 
       {flags.length > 0 && (
         <div className="card">
@@ -442,32 +482,148 @@ function CutsView({
   );
 }
 
+function Transcript({
+  words, cuts, restored, totals, onTap,
+}: {
+  words: Word[];
+  cuts: EditCut[];
+  restored: ReadonlySet<string>;
+  totals: { fillers: number; pauses: number; saved: number };
+  onTap: (cutId: string) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const next = useRef({ filler: -1, pause: -1 });
+  const paras = useMemo(() => paragraphs(transcriptWithCuts(words, cuts, restored)), [words, cuts, restored]);
+
+  const jump = (kind: 'filler' | 'pause') => {
+    const els = rootRef.current?.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`);
+    if (!els || els.length === 0) return;
+    // Next cut below the middle of the screen, else wrap to the first.
+    const mid = window.innerHeight / 2;
+    let idx = Array.from(els).findIndex((el) => el.getBoundingClientRect().top > mid + 8);
+    if (idx < 0) idx = 0;
+    next.current[kind] = idx;
+    els[idx].scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  };
+
+  const onClick = (e: React.MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-cut]');
+    if (el?.dataset.cut) onTap(el.dataset.cut);
+  };
+
+  const none = totals.fillers + totals.pauses === 0 && cuts.length === 0;
+  return (
+    <div className="tx" ref={rootRef}>
+      <div className="tx-chips" role="group" aria-label="Jump to a cut">
+        <button className="tx-chip" onClick={() => jump('filler')}>{totals.fillers} {totals.fillers === 1 ? 'filler' : 'fillers'}</button>
+        <button className="tx-chip" onClick={() => jump('pause')}>{totals.pauses} {totals.pauses === 1 ? 'pause' : 'pauses'}</button>
+        <span className="tx-chip is-static">{savedText(totals.saved)} saved</span>
+      </div>
+      <p className="small muted tx-hint">
+        {none ? 'Nothing was cut.' : 'Tap a struck-through word or a pause to put it back. Tap it again to cut it.'}
+      </p>
+      <div className="card tx-body" onClick={onClick}>
+        {paras.map((p, i) => (
+          <ParagraphView key={i} p={p} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const sameTokens = (a: TranscriptToken[], b: TranscriptToken[]) =>
+  a.length === b.length && a.every((t, i) => t.cut === b[i].cut && t.start === b[i].start);
+
+const ParagraphView = memo(
+  function ParagraphView({ p }: { p: Paragraph }) {
+    return (
+      <p className="tx-p">
+        {p.speaker && <span className="tx-spk">{speakerLabel(p.speaker)}</span>}
+        {p.tokens.map((t, i) => {
+          if (t.type === 'pause') {
+            return (
+              <button
+                key={i}
+                type="button"
+                className={`tx-pause${t.cut ? ' is-cut' : ' is-restored'}`}
+                data-cut={t.cutId}
+                data-kind="pause"
+                aria-pressed={!t.cut}
+                aria-label={`${t.cut ? 'Cut' : 'Restored'} pause of ${t.seconds.toFixed(1)} seconds`}
+              >
+                ⏸ {t.seconds.toFixed(1)} s
+              </button>
+            );
+          }
+          const cls = t.cutId ? (t.cut ? 'tx-w is-cut' : 'tx-w is-restored') : 'tx-w';
+          return t.cutId ? (
+            <span key={i} className={cls} data-cut={t.cutId} data-kind="filler">{t.text} </span>
+          ) : (
+            <span key={i} className={cls}>{t.text} </span>
+          );
+        })}
+      </p>
+    );
+  },
+  (a, b) => a.p.speaker === b.p.speaker && sameTokens(a.p.tokens, b.p.tokens),
+);
+
 function More({ onStart, current }: { onStart: (p: EditProfile) => Promise<void>; current: EditProfile }) {
   const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<EditProfile | null>(null);
+  const [pick, setPick] = useState<EditProfile>(current);
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const note = PROFILES.find((p) => p.id === pick)?.note;
+  const close = () => {
+    setOpen(false);
+    setSure(false);
+    setPick(current);
+  };
+  const go = async () => {
+    if (!sure) return setSure(true);
+    setBusy(true);
+    try {
+      await onStart(pick);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="card">
-      <button className="group-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="row-title">More</span>
-        <span className="chev" aria-hidden="true">{open ? '⌄' : '›'}</span>
+      <button className="group-head" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <span className="row-title">Edit style</span>
+        <span className="muted small">{PROFILES.find((p) => p.id === current)?.label}</span>
+        <span className="chev" aria-hidden="true">›</span>
       </button>
       {open && (
-        <>
-          <p className="small muted">Start over with a different amount of cutting. This replaces the current edit and your restored cuts.</p>
-          <div className="btn-row wrap">
-            {PROFILES.map((p) => (
-              <button
-                key={p.id}
-                className="btn"
-                aria-pressed={confirm === p.id}
-                onClick={() => (confirm === p.id ? onStart(p.id) : setConfirm(p.id))}
-              >
-                {confirm === p.id ? `Tap again: ${p.label}` : p.label + (p.id === current ? ' (now)' : '')}
+        <div className="sheet-wrap">
+          <div className="sheet-backdrop" onClick={close} />
+          <div className="sheet" role="dialog" aria-modal="true" aria-label="Edit style">
+            <h2>Edit style</h2>
+            <p className="small muted">How much to cut. Starting over replaces the current video and your restored cuts.</p>
+            <div className="seg" role="radiogroup" aria-label="Edit style">
+              {PROFILES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={pick === p.id}
+                  className="seg-btn"
+                  onClick={() => { setPick(p.id); setSure(false); }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <p className="small muted">{note} {ESTIMATE_TEXT}</p>
+            <div className="btn-row">
+              <button className="btn" onClick={close}>Cancel</button>
+              <button className="btn btn-primary" onClick={go} disabled={busy || pick === current}>
+                {pick === current ? 'Current style' : busy ? 'Starting…' : sure ? 'Tap again to replace' : 'Start over'}
               </button>
-            ))}
+            </div>
           </div>
-          {confirm && <p className="small muted">{PROFILES.find((p) => p.id === confirm)?.note} {ESTIMATE_TEXT}</p>}
-        </>
+        </div>
       )}
     </section>
   );

@@ -9,6 +9,8 @@ The user is Tiff, on her iPhone, in the Home Screen app. Her loop: upload an epi
 
 ## Summary
 
+Task 09 (2026-12-13) addressed items 1, 2, 3, 4, 7 (refetch on return; no pull-to-refresh), 9 and 12. Still open: 5, 6, 8 (step bar done, no time estimate), 10, 11, 13–16.
+
 | # | Item | Pri | Size |
 | --- | --- | --- | --- |
 | 1 | Set expectations for the iOS picker wait, show the upload the moment it closes | P1 | S |

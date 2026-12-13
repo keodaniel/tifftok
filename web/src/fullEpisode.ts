@@ -1,4 +1,4 @@
-import type { EditCut, EditMeta } from './api';
+import type { EditCut, EditMeta, Word } from './api';
 
 /** Stage order for the step indicator. */
 export const EDIT_STAGES = ['downloading', 'transcribing', 'cutting', 'rendering', 'writing', 'uploading'] as const;
@@ -217,4 +217,125 @@ export function editStatusWord(status: string | undefined, stage?: string | null
     default:
       return null;
   }
+}
+
+// Transcript with cuts (text-based review)
+
+export interface WordToken {
+  type: 'word';
+  i: number;
+  text: string;
+  start: number;
+  end: number;
+  speaker: string | null;
+  cutId?: string;
+  cut: boolean;
+}
+
+export interface PauseToken {
+  type: 'pause';
+  cutId: string;
+  start: number;
+  end: number;
+  seconds: number;
+  cut: boolean;
+}
+
+export type TranscriptToken = WordToken | PauseToken;
+
+export interface Paragraph {
+  speaker: string | null;
+  tokens: TranscriptToken[];
+}
+
+export const PARAGRAPH_GAP = 1.5;
+
+/**
+ * Words and pauses in source-time order. A word inside a filler cut (midpoint within it) carries that cut's id;
+ * a pause cut becomes a pause token at its start. `cut` is false once the cut id is in `restored`.
+ */
+export function transcriptWithCuts(
+  words: readonly Word[],
+  cuts: readonly EditCut[],
+  restored: ReadonlySet<string>,
+): TranscriptToken[] {
+  const fillers = cuts.filter((c) => c.kind === 'filler').sort((a, b) => a.start - b.start);
+  const pauses = cuts.filter((c) => c.kind === 'pause').sort((a, b) => a.start - b.start);
+  const out: TranscriptToken[] = [];
+  let p = 0;
+  let f = 0;
+  const pushPause = (c: EditCut) =>
+    out.push({ type: 'pause', cutId: c.id, start: c.start, end: c.end, seconds: c.end - c.start, cut: !restored.has(c.id) });
+  words.forEach(([start, end, text, speaker], i) => {
+    while (p < pauses.length && pauses[p].start <= start) pushPause(pauses[p++]);
+    const mid = (start + end) / 2;
+    while (f < fillers.length && fillers[f].end <= mid) f++;
+    const hit = f < fillers.length && fillers[f].start <= mid && mid < fillers[f].end ? fillers[f] : null;
+    const t: WordToken = { type: 'word', i, text, start, end, speaker, cut: false };
+    if (hit) {
+      t.cutId = hit.id;
+      t.cut = !restored.has(hit.id);
+    }
+    out.push(t);
+  });
+  while (p < pauses.length) pushPause(pauses[p++]);
+  return out;
+}
+
+/** New paragraph on a speaker change or a gap over 1.5 s between words. */
+export function paragraphs(tokens: readonly TranscriptToken[]): Paragraph[] {
+  const out: Paragraph[] = [];
+  let cur: Paragraph | null = null;
+  let lastEnd = 0;
+  for (const t of tokens) {
+    if (t.type === 'pause') {
+      if (!cur) {
+        cur = { speaker: null, tokens: [] };
+        out.push(cur);
+      }
+      cur.tokens.push(t);
+      continue;
+    }
+    const spoke = cur !== null && cur.speaker !== null && t.speaker !== null && t.speaker !== cur.speaker;
+    const gap = cur !== null && lastWordSeen(cur) && t.start - lastEnd > PARAGRAPH_GAP;
+    if (!cur || spoke || gap) {
+      cur = { speaker: t.speaker, tokens: [] };
+      out.push(cur);
+    } else if (cur.speaker === null) {
+      cur.speaker = t.speaker;
+    }
+    cur.tokens.push(t);
+    lastEnd = t.end;
+  }
+  return out;
+}
+
+const lastWordSeen = (p: Paragraph) => p.tokens.some((t) => t.type === 'word');
+
+/** "Speaker 1" for diarization labels like SPEAKER_00; other labels are kept. */
+export function speakerLabel(s: string | null): string {
+  if (!s) return '';
+  const m = /^speaker[_ ]?0*(\d+)$/i.exec(s);
+  return m ? `Speaker ${Number(m[1]) + 1}` : s;
+}
+
+/** "6 min 12 s", "45 s". */
+export function savedText(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  return m > 0 ? `${m} min ${s % 60} s` : `${s} s`;
+}
+
+/** Live counts and seconds saved for cuts in effect (not restored). */
+export function cutTotals(cuts: readonly EditCut[], restored: ReadonlySet<string>) {
+  let fillers = 0;
+  let pauses = 0;
+  let saved = 0;
+  for (const c of cuts) {
+    if (restored.has(c.id)) continue;
+    if (c.kind === 'filler') fillers++;
+    else pauses++;
+    saved += Math.max(0, c.end - c.start);
+  }
+  return { fillers, pauses, saved };
 }
