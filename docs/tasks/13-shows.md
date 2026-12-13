@@ -1,6 +1,6 @@
 # 13 · Shows: a general podcast editor
 
-Status: in progress (2026-12-13). Branch `claude/project-thread-b3emrb`, PR into `develop`. Migration `0011_shows.sql` (0010 is task 12's).
+Status: built (2026-12-13), PR open, not deployed. Branch `claude/project-thread-b3emrb`, PR into `develop`. Migration `0011_shows.sql` (0010 is task 12's).
 
 ## Goal (DK, 2026-12-13)
 "This is not tank specific, make it a general podcast editor and abstract away from Tiff specifically. Keep our tank specific portions modular."
@@ -72,3 +72,10 @@ So the product knows nothing about P2P, Tiff, Wes or tanktiff. Everything that w
 - No "Tiff", "Wes", "P2P", "tank" in product code, prompts, defaults or UI copy (`grep -rniE 'tiff|\bwes\b|p2p|tank' web/src worker/src pipeline/podclip server/clipworker`). `shows/p2p.json` and deployment config are the only places they live.
 - All suites green; a show edit changes the next render's caption colours (worker test on `session_config`).
 - Old worker against new API and new worker against old API both keep working (status mapping; missing `show`).
+
+## Notes from the build
+- Show name ≤ 80 chars (spec didn't set one). Unknown `brand`/`ai`/`clips` keys are a 400. Deleting the default show moves the default to the oldest remaining show.
+- `show.clips.layout` is stored and edited but not yet used by the pipeline (clips still take the LLM's per-clip layout).
+- The web reads any `needs_*` setup status as needs review, so an un-migrated database still works.
+- Until `shows/p2p.json` is imported, the default show uses neutral defaults: yellow highlight, dark hook box, 5 clips. Import it straight after migration 0011.
+- Web preview mock uses the system font, not Anton (the font isn't shipped to the web app).

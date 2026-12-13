@@ -1,8 +1,8 @@
-# Tank Clips: setup and testing guide
+# Podclip: setup and testing guide
 
-For DK. How to get Tank Clips running and tested, as built on 2026-12-10 (`develop` branch). Follow the parts in order; each ends with a check.
+For DK. How to get Podclip running and tested, as built on 2026-12-10 (`develop` branch). Follow the parts in order; each ends with a check.
 
-**What Tank Clips does:** Tiff uploads a podcast recording (≤ 10 min for now) from her iPhone. The OptiPlex transcribes it, Claude picks 1–3 moments, and each one comes back as a 1080×1920 Reel with captions, speaker framing and branding. She reviews, edits, and saves to Photos.
+**What Podclip does:** Tiff uploads a podcast recording (≤ 10 min for now) from her iPhone. The OptiPlex transcribes it, Claude picks 1–3 moments, and each one comes back as a 1080×1920 Reel with captions, speaker framing and branding. She reviews, edits, and saves to Photos.
 
 ```
 iPhone (web app) ──▶ Cloudflare Worker (site + API) ──▶ D1 (database) + R2 (video storage)
@@ -74,7 +74,7 @@ Keep a scratch note of the values marked 📝; later steps need them.
 5. On the application's overview, 📝 copy the **Application Audience (AUD) Tag**. Your team domain is `https://<team-name>.cloudflareaccess.com`.
 6. In `worker/wrangler.jsonc` set `"ACCESS_TEAM_DOMAIN"` and `"ACCESS_AUD"` to those two values, then `npx wrangler deploy` again.
 
-✅ **Check:** open the app URL on your phone. You get Cloudflare's login page, a code by email, then "Tank Clips" with an **Upload a video** button. Try in a private window with an email not on the list: it should be refused.
+✅ **Check:** open the app URL on your phone. You get Cloudflare's login page, a code by email, then "Podclip" with an **Upload a video** button. Try in a private window with an email not on the list: it should be refused.
 
 ---
 
@@ -129,7 +129,7 @@ If the build fails, send me its last 30 lines: this is its first real build.
 
 1. Settings → Camera → Formats → **Most Compatible**. Settings → Camera → Record Video → **HDR Video off**. (Other settings make files the app rejects, with a message saying which setting to change.)
 2. Record at 4K 30 fps (Settings → Camera → Record Video).
-3. Open the app URL in Safari, log in, then Share → **Add to Home Screen**. From now on open Tank Clips from the Home Screen icon (needed for notifications).
+3. Open the app URL in Safari, log in, then Share → **Add to Home Screen**. From now on open Podclip from the Home Screen icon (needed for notifications).
 4. In the app, under the upload button: **Turn on** notifications → allow → **Send test**.
 
 ---
