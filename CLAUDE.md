@@ -39,7 +39,7 @@ Done when Tiff compares five clips from one real episode against her CapCut vers
 For any task bigger than a quick fix (several files, or more than about an hour of work):
 1. **Write a task spec first** in `docs/tasks/<NN>-<slug>.md`: goal, files touched, interfaces and data shapes, acceptance checks (tests or commands that prove it works), and how it splits into subtasks. Keep it short.
 2. **Orchestrate; don't implement everything yourself.** Hand each subtask to a subagent with a self-contained prompt: the spec path, the exact files it owns, and its acceptance checks.
-   - **Sonnet** for implementation: code, tests, ffmpeg filter work.
+   - **Sonnet** for implementation: code, tests, ffmpeg filter work. A subtask that touches `render.py` includes the `check.py --platform reels` command (below) in its acceptance checks.
    - **Haiku** for mechanical work: searches, renames, boilerplate, running the test suite and reporting results.
 3. **Run subtasks in parallel** when they touch different files and don't depend on each other's output. Run them in sequence when one needs another's result or they share a file.
 4. **Check every result before accepting it.** Read the diff, run `pytest -q` and the subtask's acceptance checks, and confirm the render output check below for anything that touches `render.py`. Send failures back to the same subagent with the specific error, or fix small issues directly.
@@ -49,4 +49,14 @@ For any task bigger than a quick fix (several files, or more than about an hour 
 - Minimal dependencies (core is stdlib + PyYAML; WhisperX is an optional extra).
 - Pure functions for decisions (`shots.py`, `captions.py`), with tests; ffmpeg only in `render.py`.
 - Tests: synthetic footage via `ffmpeg -f lavfi testsrc2`, never committed media.
-- Output check on every render: 1080×1920, 30 fps, H.264 + AAC, SDR, -14 LUFS.
+- Output check on every render: 1080×1920, 30 fps, H.264 + AAC, SDR, -14 LUFS. Run it with the ffmpeg skill (below).
+
+## Tools: ffmpeg skill
+`.claude/skills/ffmpeg-skill` (kajisho5/ffmpeg-skill, MIT) is a tool for Claude, not part of the product. `pipeline/` and `server/` never import or call it, and it is not in the Docker image; `render.py` stays the only place podclip runs ffmpeg, in a single pass. The skill's "never run raw ffmpeg" rule covers ad-hoc edits only, not podclip code.
+```bash
+S=.claude/skills/ffmpeg-skill/scripts
+python3 $S/check.py out/clip.mp4 --platform reels      # output check: size, fps, codecs, SDR, LUFS, true peak
+python3 $S/look.py out/clip.mp4 --tiles 3x2           # contact sheet; view it after any picture change (layout, captions, logo)
+python3 $S/check.py ours.mp4 --compare capcut.mp4     # measured comparison with Tiff's CapCut version (milestone 1)
+```
+Also for prototyping a filter before it goes into `render.py`, and one-off edits. Its Reels safe zones (top 13%, bottom 22%, left 6%, right 17%) are the reference for caption, hook and logo placement.
