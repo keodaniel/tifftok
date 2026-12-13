@@ -97,7 +97,7 @@ describe("full episode edit", () => {
     const second = await claim();
     expect(second.edit).toEqual({
       id, title: "My Episode", size_bytes: 100, swap_speakers: 0, profile: "light",
-      restored: ["cdeadbeef"], generation: 1, setup,
+      restored: ["cdeadbeef"], generation: 1, setup, script: null,
     });
     expect(await claim()).toBeNull();
 

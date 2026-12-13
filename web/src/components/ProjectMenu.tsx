@@ -3,11 +3,13 @@ import { deleteEpisode, type ReprocessMode } from '../api';
 import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, title, clipCount, busy, actions, onRename, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, onRename, onSwap, onRun, onClose }: {
   id: string;
   title: string;
   /** Check framing, swap, re-render and the like (only when the episode is ready or failed). */
   actions: boolean;
+  /** Show "Open the script" (task 11) once the episode's script is approved. */
+  scriptApproved?: boolean;
   onRename: () => void;
   clipCount: number;
   busy: boolean;
@@ -81,6 +83,13 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, onRen
               <li>
                 <button className="pj-row" onClick={() => { onClose(); onRename(); }}>Rename</button>
               </li>
+              {scriptApproved && (
+                <li>
+                  <a className="pj-row" href={`#/e/${id}/script`} onClick={onClose}>
+                    Open the script<span className="muted">Off-topic cuts and Reel ideas.</span>
+                  </a>
+                </li>
+              )}
               {actions && <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>}
               {actions && <li>
                 <button className="pj-row" disabled={disabled} onClick={() => run(onSwap)}>

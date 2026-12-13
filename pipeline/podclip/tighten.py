@@ -49,7 +49,7 @@ def _gap_rms(levels: dict, a: float, b: float) -> float | None:
     return best
 
 
-def tighten(words: list, levels: dict, profile: str = "balanced", restored=frozenset()) -> dict:
+def tighten(words: list, levels: dict, profile: str = "balanced", restored=frozenset(), tangents=None) -> dict:
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; use one of {', '.join(PROFILES)}")
     restored = set(restored)
@@ -116,6 +116,25 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
             if b - a > 1e-3:
                 regions.append({"start": a, "end": b, "kind": "pause", "text": ""})
 
+    # --- approved tangents (task 11): whole stretches, edges snapped to word boundaries
+    tcuts: list[dict] = []
+    for t in sorted(tangents or [], key=lambda t: t["start"]):
+        if t.get("decision", "cut") != "cut":
+            continue
+        prev = next((w for w in reversed(ws) if (w.start + w.end) / 2 < t["start"]), None)
+        nxt = next((w for w in ws if (w.start + w.end) / 2 >= t["end"]), None)
+        a = min(prev.end + TAIL, t["start"]) if prev else t["start"]
+        b = max(nxt.start - HEAD, t["end"]) if nxt else t["end"]
+        a, b = max(0.0, a), min(src_dur, b) if src_dur else b
+        if b - a <= 1e-3:
+            continue
+        regions = [r for r in regions if r["end"] <= a or r["start"] >= b]
+        hidden = [h for h in hidden if not (h["start"] < b and h["end"] > a)]
+        flags = [f for f in flags if not (a <= f["at"] < b)]
+        tcuts.append({"start": a, "end": b, "kind": "tangent", "text": str(t.get("topic") or ""),
+                      "id": E.cut_id("tangent", t["start"])})
+    regions += tcuts
+
     # --- flags
     for w, f in zip(ws, is_f):
         letters = len(_norm(w.text))
@@ -128,7 +147,7 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
         a, b = max(0.0, r["start"]), min(src_dur, r["end"]) if src_dur else r["end"]
         if b - a <= 1e-3:
             continue
-        cid = E.cut_id(r["kind"], a)
+        cid = r.get("id") or E.cut_id(r["kind"], a)
         cuts.append({"id": cid, "start": round(a, 3), "end": round(b, 3), "kind": r["kind"],
                      "text": r["text"], "restored": cid in restored})
     # cuts must not overlap each other

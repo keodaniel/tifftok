@@ -4,22 +4,24 @@ import ClipEditor from './components/ClipEditor';
 import ClipViewer from './components/ClipViewer';
 import SetupPage from './components/SetupPage';
 import EpisodePage from './components/EpisodePage';
+import ScriptReview from './components/ScriptReview';
 import UploadBanner from './components/UploadBanner';
 import SettingsPage from './components/SettingsPage';
 
 export interface Route {
   id: string | null;
   clip: string | null;
-  view: 'project' | 'full' | 'setup' | 'viewer' | 'editor' | 'settings';
+  view: 'project' | 'full' | 'setup' | 'script' | 'viewer' | 'editor' | 'settings';
 }
 
 export function parseHash(hash: string): Route {
-  const m = hash.match(/^#\/e\/([^/?]+)(?:\/(c|v)\/([^/?]+)|\/(setup|full))?/);
+  const m = hash.match(/^#\/e\/([^/?]+)(?:\/(c|v)\/([^/?]+)|\/(setup|full|script))?/);
   if (/^#\/settings/.test(hash)) return { id: null, clip: null, view: 'settings' };
   if (!m) return { id: null, clip: null, view: 'project' };
   const id = decodeURIComponent(m[1]);
   if (m[2]) return { id, clip: decodeURIComponent(m[3]), view: m[2] === 'c' ? 'editor' : 'viewer' };
   if (m[4] === 'setup') return { id, clip: null, view: 'setup' };
+  if (m[4] === 'script') return { id, clip: null, view: 'script' };
   if (m[4] === 'full') return { id, clip: null, view: 'full' };
   return { id, clip: null, view: 'project' };
 }
@@ -51,6 +53,8 @@ export default function App() {
             <ClipEditor key={`${id}/${clip}`} episodeId={id} clipId={clip} />
           ) : id && view === 'setup' ? (
             <SetupPage key={id} id={id} />
+          ) : id && view === 'script' ? (
+            <ScriptReview key={id} id={id} />
           ) : view === 'settings' ? (
             <SettingsPage />
           ) : id ? (

@@ -1,5 +1,5 @@
 import { accessEmail, checkAccess, timingSafeEqual } from "./access";
-import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
+import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgScript, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
 
 export interface Env {
@@ -105,6 +105,10 @@ interface EpisodeRow {
   edit_updated_at: string | null;
   edit_upload_id: string | null;
   edit_meta_edited: number;
+  script_json: string | null;
+  script_status: string;
+  script_feedback: string | null;
+  want_full: number;
 }
 
 async function getEpisode(env: Env, id: string): Promise<EpisodeRow> {
@@ -143,8 +147,8 @@ route("POST", "/api/episodes", async (req, env) => {
   });
   const t = now();
   await env.DB.prepare(
-    "INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at) VALUES (?,?,?,?,?,'uploading',?,?)",
-  ).bind(id, title, b.file_name, size, mp.uploadId, t, t).run();
+    "INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at,want_full) VALUES (?,?,?,?,?,'uploading',?,?,?)",
+  ).bind(id, title, b.file_name, size, mp.uploadId, t, t, b.full === true ? 1 : 0).run();
   return json({ id, part_size: ps, part_count: Math.ceil(size / ps) }, 201);
 });
 
@@ -192,7 +196,7 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
 route("GET", "/api/episodes", async (_req, env) => {
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at,
-            e.setup_status, e.edit_status,
+            e.setup_status, e.edit_status, e.script_status,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
   ).all();
@@ -216,7 +220,7 @@ function publicEpisode(episode: EpisodeRow) {
   const {
     setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
-    edit_generation: _eg, edit_updated_at: _eua, ...pub
+    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, ...pub
   } = episode;
   return pub;
 }
@@ -478,6 +482,7 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
       `UPDATE episodes SET status='queued', stage=NULL, error=NULL, claimed_at=NULL, reprocess=?, generation=generation+1, updated_at=?
+         ${mode === "clips" || mode === "full" ? ", script_status='none', script_json=NULL, script_feedback=NULL" : ""}
          ${mode === "full" ? ", setup_json=NULL, setup_source=NULL, setup_status='none', swap_speakers=0, setup_preview_pending=0" : ""}
        WHERE id=?`,
     ).bind(mode, t, id),
@@ -804,6 +809,147 @@ route("POST", "/api/push/test", async (req, env) => {
   return json({ ok: true });
 });
 
+// ---------- script review (user) ----------
+
+const TANGENT_DECISIONS = ["cut", "keep"];
+const REEL_DECISIONS = ["make", "skip"];
+const MAX_SCRIPT_BYTES = 1_000_000;
+
+function scriptOf(ep: EpisodeRow): Record<string, any> {
+  const s = parseJson(ep.script_json);
+  if (!s || typeof s !== "object" || Array.isArray(s) || ep.script_status === "none") throw new HttpError(409, "No script yet");
+  if (!Array.isArray(s.tangents)) s.tangents = [];
+  if (!Array.isArray(s.reels)) s.reels = [];
+  return s;
+}
+
+route("GET", "/api/episodes/:id/script", async (_req, env, [id]) => {
+  const ep = await getEpisode(env, id);
+  return json({ status: ep.script_status, script: parseJson(ep.script_json) });
+});
+
+route("PATCH", "/api/episodes/:id/script", async (req, env, [id]) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  if (ep.script_status !== "proposed" && ep.script_status !== "approved") throw new HttpError(409, "No script to edit");
+  const approved = ep.script_status === "approved";
+  const locked = "The script is approved; only Reel decisions can change";
+  const script = scriptOf(ep);
+  if (b.decisions !== undefined) {
+    const d = b.decisions;
+    if (!d || typeof d !== "object" || Array.isArray(d)) throw new HttpError(400, "decisions must be an object");
+    const items = new Map<string, any>();
+    for (const t of script.tangents) if (t && typeof t.id === "string") items.set(t.id, t);
+    for (const r of script.reels) if (r && typeof r.id === "string") items.set(r.id, r);
+    for (const [k, v] of Object.entries(d)) {
+      const item = items.get(k);
+      if (!item) throw new HttpError(400, `Unknown id ${k}`);
+      const isTangent = k.startsWith("t");
+      if (typeof v !== "string" || !(isTangent ? TANGENT_DECISIONS : REEL_DECISIONS).includes(v))
+        throw new HttpError(400, `${k}: decision must be ${isTangent ? "cut or keep" : "make or skip"}`);
+      if (approved && isTangent) throw new HttpError(409, locked);
+      item.decision = v;
+    }
+  }
+  if (b.title !== undefined) {
+    if (typeof b.title !== "string" || b.title.length > 200) throw new HttpError(400, "title must be a string of at most 200 characters");
+    if (approved) throw new HttpError(409, locked);
+    script.title = b.title;
+  }
+  if (b.chapters !== undefined) {
+    const ch = b.chapters;
+    if (!Array.isArray(ch) || ch.length > 100) throw new HttpError(400, "chapters must be an array of at most 100");
+    for (const c of ch) {
+      if (!c || typeof c.at !== "number" || !Number.isFinite(c.at) || c.at < 0 || !isStr(c.title, 300))
+        throw new HttpError(400, "Each chapter needs at (number >= 0) and title (string)");
+    }
+    if (approved) throw new HttpError(409, locked);
+    script.chapters = ch.map((c: any) => ({ at: c.at, title: c.title }));
+  }
+  await env.DB.prepare("UPDATE episodes SET script_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(script), now(), id).run();
+  return json({ status: ep.script_status, script });
+});
+
+route("POST", "/api/episodes/:id/script/revise", async (req, env, [id]) => {
+  const b = await body(req);
+  const fb = typeof b.feedback === "string" ? b.feedback.trim() : "";
+  if (!fb || fb.length > 2000) throw new HttpError(400, "feedback must be 1 to 2000 characters");
+  const ep = await getEpisode(env, id);
+  if (ep.script_status !== "proposed") throw new HttpError(409, "The script can be revised only while it is waiting for review");
+  await env.DB.prepare(
+    `UPDATE episodes SET script_feedback=?, script_status='writing', status='queued', stage=NULL, error=NULL, claimed_at=NULL, updated_at=? WHERE id=?`,
+  ).bind(fb, now(), id).run();
+  return json({ status: "queued", script_status: "writing" });
+});
+
+route("POST", "/api/episodes/:id/script/approve", async (req, env, [id]) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  if (ep.script_status !== "proposed") throw new HttpError(409, "There is no script waiting for approval");
+  const script = scriptOf(ep);
+  script.status = "approved";
+  const t = now();
+  const wantFull = b.full === true || ep.want_full === 1;
+  const requeue = ep.status === "waiting_review";
+  await env.DB.prepare(
+    `UPDATE episodes SET script_status='approved', script_json=?1, want_full=?2,
+       status=CASE WHEN status='waiting_review' THEN 'queued' ELSE status END,
+       stage=CASE WHEN status='waiting_review' THEN NULL ELSE stage END,
+       claimed_at=CASE WHEN status='waiting_review' THEN NULL ELSE claimed_at END, updated_at=?3 WHERE id=?4`,
+  ).bind(JSON.stringify(script), wantFull ? 1 : 0, t, id).run();
+  let editQueued = false;
+  if (wantFull && !["queued", "processing", "ready"].includes(ep.edit_status)) {
+    await env.DB.prepare(
+      `UPDATE episodes SET edit_status='queued', edit_stage=NULL, edit_error=NULL, edit_claimed_at=NULL,
+         edit_generation=edit_generation+1, edit_upload_id=NULL, edit_updated_at=?1 WHERE id=?2`,
+    ).bind(t, id).run();
+    editQueued = true;
+  }
+  return json({ script_status: "approved", status: requeue ? "queued" : ep.status, want_full: wantFull, edit_queued: editQueued });
+});
+
+route("POST", "/api/episodes/:id/script/reels", async (req, env, [id]) => {
+  const b = await body(req);
+  const ids = b.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 15 || !ids.every((x) => typeof x === "string"))
+    throw new HttpError(400, "ids must be an array of 1 to 15 Reel ids");
+  const ep = await getEpisode(env, id);
+  if (ep.script_status !== "approved") throw new HttpError(409, "Approve the script first");
+  if (ep.status !== "ready") throw new HttpError(409, `Episode is ${ep.status}`);
+  const script = scriptOf(ep);
+  const uniq = [...new Set(ids as string[])];
+  const existing = await env.DB.prepare("SELECT key FROM clips WHERE episode_id=?").bind(id).all<{ key: string }>();
+  const have = new Set(existing.results.map((x) => x.key));
+  const picked: any[] = [];
+  for (const rid of uniq) {
+    const reel = script.reels.find((r: any) => r && r.id === rid);
+    if (!reel) throw new HttpError(400, `Unknown Reel ${rid}`);
+    if (!/^[a-z0-9_-]{1,40}$/.test(rid)) throw new HttpError(400, `Invalid Reel id ${rid}`);
+    if (have.has(rid)) throw new HttpError(409, `Reel ${rid} is already a clip`);
+    if (typeof reel.start !== "number" || typeof reel.end !== "number" || !(reel.start >= 0) || !(reel.end > reel.start))
+      throw new HttpError(400, `Reel ${rid} has no valid times`);
+    picked.push(reel);
+  }
+  const t = now();
+  const out: { id: string; key: string }[] = [];
+  const stmts: D1PreparedStatement[] = [];
+  for (const reel of picked) {
+    const f = clipFields(reel);
+    const clipId = crypto.randomUUID();
+    out.push({ id: clipId, key: reel.id });
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,render_status)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,'{}','queued')`,
+      ).bind(clipId, id, reel.id, reel.start, reel.end, String(reel.title ?? ""), String(reel.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, clipKey(id, reel.id, ep.generation), t),
+    );
+    reel.decision = "make";
+  }
+  stmts.push(env.DB.prepare("UPDATE episodes SET script_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(script), t, id));
+  await env.DB.batch(stmts);
+  return json({ clips: out }, 201);
+});
+
 // ---------- worker routes ----------
 
 async function claimEdit(env: Env, t: string): Promise<Response> {
@@ -813,7 +959,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
      WHERE id = (SELECT id FROM episodes
                  WHERE status='ready' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
                  ORDER BY edit_updated_at, created_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, edit_profile, edit_restored, edit_generation, setup_json`,
+     RETURNING id, title, size_bytes, swap_speakers, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
   ).bind(t, stale).first<any>();
   if (!e) return new Response(null, { status: 204 });
   const restored = parseJson(e.edit_restored);
@@ -827,6 +973,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
       restored: Array.isArray(restored) ? restored : [],
       generation: e.edit_generation,
       setup: parseSetup(e.setup_json),
+      script: e.script_status === "approved" ? parseJson(e.script_json) : null,
     },
   });
 }
@@ -851,7 +998,9 @@ route("POST", "/api/worker/claim", async (_req, env) => {
      RETURNING id, title, size_bytes, swap_speakers, reprocess`,
   ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; reprocess: string | null }>();
   if (row) {
-    const full = await env.DB.prepare("SELECT setup_status, setup_json FROM episodes WHERE id=?").bind(row.id).first<{ setup_status: string; setup_json: string | null }>();
+    const full = await env.DB.prepare("SELECT setup_status, setup_json, script_status, script_json, script_feedback FROM episodes WHERE id=?").bind(row.id).first<{
+      setup_status: string; setup_json: string | null; script_status: string; script_json: string | null; script_feedback: string | null;
+    }>();
     const last = await env.DB.prepare(
       "SELECT setup_json FROM episodes WHERE id != ? AND setup_status='confirmed' AND setup_json IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
     ).bind(row.id).first<{ setup_json: string }>();
@@ -861,6 +1010,10 @@ route("POST", "/api/worker/claim", async (_req, env) => {
         setup_status: full?.setup_status ?? "none",
         setup: parseSetup(full?.setup_json ?? null),
         last_setup: parseSetup(last?.setup_json ?? null),
+        script: full?.script_status === "approved" ? parseJson(full.script_json) : null,
+        script_feedback: full?.script_feedback ?? null,
+        // The previous proposal with Tiff's decisions, for a revision.
+        script_draft: full?.script_status === "writing" ? parseJson(full.script_json) : null,
       },
     });
   }
@@ -981,6 +1134,30 @@ route("PUT", "/api/worker/episodes/:id/setup", async (req, env, [id], ctx) => {
 route("GET", "/api/worker/episodes/:id/setup", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   return json({ status: ep.setup_status, source: ep.setup_source, setup: parseSetup(ep.setup_json), swap_speakers: ep.swap_speakers });
+}, true);
+
+// ---------- script review (worker) ----------
+
+route("PUT", "/api/worker/episodes/:id/script", async (req, env, [id], ctx) => {
+  const ep = await getEpisode(env, id);
+  const text = await req.text();
+  if (text.length > MAX_SCRIPT_BYTES) throw new HttpError(413, "Script too large");
+  let s: any;
+  try {
+    s = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, "Invalid JSON body");
+  }
+  if (!s || typeof s !== "object" || Array.isArray(s) || !Array.isArray(s.tangents) || !Array.isArray(s.reels))
+    throw new HttpError(400, "script needs tangents and reels arrays");
+  s.status = "proposed";
+  const stored = JSON.stringify(s);
+  await env.DB.prepare(
+    `UPDATE episodes SET script_json=?, script_status='proposed', script_feedback=NULL,
+       status='waiting_review', stage='waiting_review', claimed_at=NULL, updated_at=? WHERE id=?`,
+  ).bind(stored, now(), id).run();
+  notify(ctx, env, msgScript(id, ep.title), false);
+  return json({ ok: true, status: "waiting_review" });
 }, true);
 
 route("POST", "/api/worker/episodes/:id/wait_setup", async (_req, env, [id]) => {
