@@ -13,6 +13,8 @@ export interface EpisodeSummary {
   setup_status?: SetupStatus;
 }
 
+export type ReprocessMode = 'render' | 'clips' | 'full';
+
 export interface Episode {
   id: string;
   title: string;
@@ -23,6 +25,8 @@ export interface Episode {
   error: string | null;
   swap_speakers: number;
   setup_status?: SetupStatus;
+  reprocess?: ReprocessMode | null;
+  generation?: number;
   created_at: string;
   updated_at: string;
 }
@@ -109,6 +113,9 @@ export const setDecision = (clipId: string, decision: Decision) =>
 
 export const swapSpeakers = (id: string) =>
   request<{ status: Status }>(`/api/episodes/${id}/swap`, json('POST'));
+
+export const reprocessEpisode = (id: string, mode: ReprocessMode) =>
+  request<{ status: Status; mode: ReprocessMode }>(`/api/episodes/${id}/reprocess`, json('POST', { mode }));
 
 export const getTranscript = async (episodeId: string): Promise<{ words: Word[] } | null> => {
   let res: Response;
