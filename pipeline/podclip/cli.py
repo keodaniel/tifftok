@@ -9,6 +9,7 @@
   podclip render     session.yaml   -> out/<id>.mp4      (--preview: half-res, fast;
                                     --layout active_speaker|split|wide, repeatable -> out/<id>.<layout>.mp4)
   podclip check      session.yaml   is the audio source H.264 SDR, short enough, with sound? (exit 1 if not)
+  podclip stats      transcript.json   speakers, fillers ("um", "uh") and word counts of a transcript
   podclip run        session.yaml   all of the above, skipping steps whose output exists
 """
 from __future__ import annotations
@@ -183,7 +184,12 @@ def main(argv=None):
         if name in ("render", "run"):
             p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
                            help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
+    p = sub.add_parser("stats", help="summarize a transcript.json (speakers, fillers)")
+    p.add_argument("transcript")
     a = ap.parse_args(argv)
+    if a.cmd == "stats":
+        print(json.dumps(transcript.stats(transcript.load(a.transcript)), indent=1))
+        return
     cfg = config.load(a.config)
     cfg.work.mkdir(parents=True, exist_ok=True)
     globals()[f"cmd_{a.cmd}"](cfg, a)
