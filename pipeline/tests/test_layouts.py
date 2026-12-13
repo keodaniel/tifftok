@@ -51,7 +51,21 @@ def test_wide():
 
 # --- brand ASS -------------------------------------------------------------
 def events(ass):
-    return [l for l in ass.splitlines() if l.startswith("Dialogue")]
+    """One Dialogue per title: with a box, the box event (its text invisible); the text itself is a second event."""
+    ev = [l for l in ass.splitlines() if l.startswith("Dialogue")]
+    return [l for l in ev if "\\1a&HFF&" in l] or ev
+
+
+def test_brand_box_and_text_are_separate_events():
+    ass = captions.brand({"hook": "Big lift"}, Brand(), 1080, 1920, 10)
+    ev = [l for l in ass.splitlines() if l.startswith("Dialogue")]
+    assert len(ev) == 2
+    assert ",Hook,," in ev[0] and "\\1a&HFF&" in ev[0] and ev[0].startswith("Dialogue: 1,")
+    assert ",HookText,," in ev[1] and "\\1a" not in ev[1] and ev[1].startswith("Dialogue: 2,")
+    text = next(l for l in ass.splitlines() if l.startswith("Style: HookText"))
+    assert text.endswith(",0,0,1,0,0,8,60,60,294,1")  # no box; 6 px (0.0625 em of 96) higher than the box
+    plain = captions.brand({"hook": "Big lift"}, Brand(hook_box=""), 1080, 1920, 10)
+    assert len([l for l in plain.splitlines() if l.startswith("Dialogue")]) == 1 and "HookText" not in plain
 
 
 def test_brand_hook_and_end():

@@ -80,7 +80,7 @@ captions:
 #   hook_title: true         # the clip's "hook" over the first hook_seconds
 #   hook_seconds: 2.5
 #   hook_font: Anton
-#   hook_italic: true
+#   hook_italic: false       # true overhangs the box on the right
 #   hook_size: 96
 #   hook_color: FFFFFF
 #   hook_box: 7A12D4         # "" = outline only

@@ -70,21 +70,14 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
     return cfg
 
 
-DEFAULT_LOGO = Path("/brand/logo.png")  # server/brand/logo.png, mounted by compose
-
-
-def brand_config(env, default_logo: Path = DEFAULT_LOGO) -> dict:
+def brand_config(env) -> dict:
     """BRAND_* env -> session.yaml `brand:` (only keys that are set; hook_title defaults to true).
 
-    BRAND_LOGO empty or unset uses `default_logo` when that file exists; BRAND_LOGO=none turns the logo off."""
+    No logo unless BRAND_LOGO names one (DK, 2026-12-13: clips go out without a logo)."""
     brand: dict = {}
     logo = str(env.get("BRAND_LOGO") or "").strip()
-    if logo.lower() in ("none", "off", "0", "false"):
-        pass
-    elif logo:
+    if logo and logo.lower() not in ("none", "off", "0", "false"):
         brand["logo"] = logo
-    elif default_logo.is_file():
-        brand["logo"] = str(default_logo)
     if env.get("BRAND_LOGO_CORNER"):
         brand["logo_corner"] = env["BRAND_LOGO_CORNER"]
     brand["hook_title"] = str(env.get("BRAND_HOOK", "1")).strip().lower() not in ("0", "false", "no", "off", "")

@@ -125,11 +125,16 @@ def wrap(text: str, max_chars: int, max_lines: int = 2) -> list[str]:
     return lines
 
 
-_NARROW = {"anton": 0.46, "bebas neue": 0.42, "oswald": 0.5}  # condensed fonts fit more letters per line
+_NARROW = {"anton": 0.36, "bebas neue": 0.42, "oswald": 0.5}  # condensed fonts fit more letters per line
 
 
 def _letter_em(font: str) -> float:
     return _NARROW.get(font.strip().lower(), 0.62)
+
+
+# libass sizes a BorderStyle 4 box on the font's line height, which for Anton puts more room above
+# all-caps text than below it (measured: 48 vs 36 px at 96 px); the text is drawn this many ems higher.
+_BOX_NUDGE = {"anton": 0.0625}
 
 
 def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_bottom: int = 0) -> str:
@@ -143,7 +148,15 @@ def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_b
                   f"{_ass_color(b.hook_box) if box else '&H00000000'},"
                   f"{_ass_color(b.hook_box) if box else '&H80000000'},"
                   f"{-1 if b.hook_bold else 0},{-1 if b.hook_italic else 0},0,0,100,100,0,0,{4 if box else 1},{18 if box else 6},0,8,60,60,{margin_v},1")
-    end_style = hook_style.replace("Style: Hook", "Style: End")
+    # with a box: the box (text invisible) and the text (no box) are separate events, so the text can be
+    # nudged up to the box's visual centre
+    nudge = round(b.hook_size * _BOX_NUDGE.get(b.hook_font.strip().lower(), 0.0)) if box else 0
+    text_style = (f"Style: HookText,{b.hook_font},{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
+                  f"&H00000000,&H00000000,{-1 if b.hook_bold else 0},{-1 if b.hook_italic else 0},"
+                  f"0,0,100,100,0,0,1,0,0,8,60,60,{margin_v - nudge},1")
+    styles = [hook_style, hook_style.replace("Style: Hook", "Style: End")]
+    if box:
+        styles += [text_style, text_style.replace("Style: HookText", "Style: EndText")]
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -153,8 +166,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-{hook_style}
-{end_style}
+{chr(10).join(styles)}
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -164,7 +176,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     def event(style: str, text: str, start: float, end: float) -> str:
         t = "\\N".join(_clean(x, True) for x in wrap(text, max_chars))
-        return f"Dialogue: 1,{_ts(start)},{_ts(end)},{style},,0,0,0,,{{\\fad(200,200)}}{t}"
+        line = f"Dialogue: 1,{_ts(start)},{_ts(end)},{style},,0,0,0,,{{\\fad(200,200)}}"
+        if not box:
+            return line + t
+        return (line + "{\\1a&HFF&}" + t + "\n"  # box only
+                + f"Dialogue: 2,{_ts(start)},{_ts(end)},{style}Text,,0,0,0,,{{\\fad(200,200)}}{t}")
 
     events = []
     hook_end = 0.0
