@@ -123,7 +123,7 @@ ios/
 
 `TiffTokCore` has no Apple-only imports beyond Foundation, so its tests also run on Linux with a Swift toolchain.
 
-## API changes (task 10)
+## API changes (task 12)
 
 - `POST /api/episodes` takes `source: "audio"` (default `"video"`): the upload goes to `episodes/<id>/source.m4a`, size limit 2 GiB, and the body may carry `setup` (hosts boxes + frame from Vision) and `asset` (Photos id, duration, frame size, fps).
 - `PUT /api/episodes/:id/mouth`: the mouth track (JSON, ≤ 5 MB).

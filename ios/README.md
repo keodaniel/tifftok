@@ -1,6 +1,6 @@
 # TiffTok for iPhone
 
-SwiftUI app plus the `TiffTokCore` Swift package (API client, models, edit-time maths). Design and milestones: [`docs/ios.md`](../docs/ios.md); task: `docs/tasks/10-ios-audio-path.md`.
+SwiftUI app plus the `TiffTokCore` Swift package (API client, models, edit-time maths). Design and milestones: [`docs/ios.md`](../docs/ios.md); task: `docs/tasks/12-ios-audio-path.md`.
 
 ## CI (no Mac needed)
 

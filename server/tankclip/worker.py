@@ -529,7 +529,7 @@ def process(api: Api, ep: dict, env):
     print(f"[{eid}] done: {len(result)} clips", flush=True)
 
 
-# --- audio-only episodes (task 10): the phone renders, the OptiPlex only analyses -------------
+# --- audio-only episodes (task 12): the phone renders, the OptiPlex only analyses -------------
 
 BUNDLE_VERSION = 1
 TURN_GAP = Rules().turn_gap

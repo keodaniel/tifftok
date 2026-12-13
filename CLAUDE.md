@@ -4,7 +4,7 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 
 ## Architecture (decided)
 - **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export.
-- **iPhone app** (`ios/`, task 10, 2026-12-13): uploads audio only (`source_kind='audio'`); the OptiPlex returns an edit bundle and the phone renders. See `docs/ios.md`.
+- **iPhone app** (`ios/`, task 12, 2026-12-13): uploads audio only (`source_kind='audio'`); the OptiPlex returns an edit bundle and the phone renders. See `docs/ios.md`.
 - **API**: Cloudflare Worker (TS) + D1. Serves the web app, runs R2 multipart uploads, hands out jobs, sends push + email.
 - **Storage**: R2. The phone uploads 50 MiB parts through the Worker (under its 100 MB request limit; task 01 chose this over presigned URLs, so no R2 keys).
 - **Processing**: Python worker on the home server (OptiPlex, Docker Compose). It polls the API and connects outbound only; nothing is exposed.

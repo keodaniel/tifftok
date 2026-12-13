@@ -1,4 +1,4 @@
-# Task 10: iPhone app scaffold and the audio-only path
+# Task 12: iPhone app scaffold and the audio-only path
 
 Architecture and milestones: `docs/ios.md`. This task is M0 (scaffold, CI) plus the server half of M2 (audio-only episodes and the edit bundle), so the app has an API to build against.
 

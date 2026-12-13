@@ -570,7 +570,7 @@ def test_edit_job_failure_calls_edit_fail(stub_env, monkeypatch):
     assert not [1 for w, _ in stub.events if w in ("edit_done", "fail")]
 
 
-# --- audio-only episodes (task 10) ---------------------------------------------------------
+# --- audio-only episodes (task 12) ---------------------------------------------------------
 
 @pytest.fixture
 def audio_env(tmp_path, monkeypatch):
