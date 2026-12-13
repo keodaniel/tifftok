@@ -13,7 +13,7 @@
 .pj-step.is-done { background: #6b2a2a; }
 .pj-step.is-now { background: var(--accent); }
 .pj-cta { display: flex; flex-direction: column; gap: 4px; padding: 16px; border: 1px solid var(--accent); }
-.pj-cta .btn { margin-top: 8px; }
+.pj-cta .btn { margin-top: 8px; color: #fff; }
 
 .pj-tabs { display: flex; background: var(--surface); border-radius: 12px; padding: 3px; margin: 12px 0; }
 .pj-tab {

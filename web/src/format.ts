@@ -10,6 +10,8 @@ const STAGE_WORDS: Record<Stage, string> = {
   rendering: 'Rendering clips',
   uploading: 'Saving clips',
   waiting_setup: 'Waiting for you to check the framing',
+  scripting: 'Writing the script',
+  waiting_review: 'Ready for your review',
 };
 
 export function statusWord(status: Status, stage: Stage | null, clipCount = 0): string {
@@ -22,6 +24,8 @@ export function statusWord(status: Status, stage: Stage | null, clipCount = 0): 
       return (stage && STAGE_WORDS[stage]) || 'Processing';
     case 'waiting_setup':
       return 'Waiting for you to check the framing';
+    case 'waiting_review':
+      return 'Ready for your review';
     case 'ready':
       return `Ready · ${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}`;
     case 'failed':

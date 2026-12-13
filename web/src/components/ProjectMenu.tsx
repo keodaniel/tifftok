@@ -3,10 +3,11 @@ import type { ReprocessMode } from '../api';
 import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, clipCount, busy, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwap, onRun, onClose }: {
   id: string;
   clipCount: number;
   busy: boolean;
+  scriptApproved?: boolean;
   onSwap: () => Promise<void>;
   onRun: (mode: ReprocessMode) => Promise<void>;
   onClose: () => void;
@@ -50,6 +51,13 @@ export default function ProjectMenu({ id, clipCount, busy, onSwap, onRun, onClos
           <>
             <h2>Project options</h2>
             <ul className="pj-menu">
+              {scriptApproved && (
+                <li>
+                  <a className="pj-row" href={`#/e/${id}/script`} onClick={onClose}>
+                    Open the script<span className="muted">Off-topic cuts and Reel ideas.</span>
+                  </a>
+                </li>
+              )}
               <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>
               <li>
                 <button className="pj-row" disabled={disabled} onClick={() => run(onSwap)}>

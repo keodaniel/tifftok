@@ -7,6 +7,7 @@ Stdlib HTTP only. Configuration comes from environment variables (see .env.examp
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -121,6 +122,79 @@ def fake_clips(duration: float, count: int, length: float = 20.0) -> list[dict]:
     return clips
 
 
+def script_id(kind: str, start: float) -> str:
+    """Stable id like pipeline's script ids: kind letter + 8 hex of sha1(kind, start rounded to 1 s)."""
+    return kind[0] + hashlib.sha1(f"{kind}:{round(start)}".encode()).hexdigest()[:8]
+
+
+def fake_script(duration: float, count: int, previous: dict | None = None, feedback: str | None = None,
+                now: str | None = None) -> dict:
+    """Synthetic work/script.json (task 11): 2 tangents of 25-60 s (shrunk on short videos), ~6 Reels with
+    scores, 3 chapters, metadata. Decisions default per spec and carry over from `previous` by id;
+    `feedback` is appended to the feedback list."""
+    n = max(1, min(6, int(duration // 20)))
+    w = duration / (n + 2)
+    tangent_slots = {1, max(2, n)}
+    tangents, reels, ri = [], [], 0
+    for slot in range(n + 2):
+        lo = slot * w
+        if slot in tangent_slots:
+            length = min(60.0, max(25.0, w * 0.9), w * 0.9)
+            start = round(lo + (w - length) / 2, 3)
+            tangents.append({"id": script_id("tangent", start), "start": start, "end": round(start + length, 3),
+                             "topic": f"Fake tangent {len(tangents) + 1}",
+                             "reason": "Off-topic chat for a dry run", "decision": "cut"})
+        else:
+            length = min(30.0, w * 0.8)
+            start = round(lo + (w - length) / 2, 3)
+            reels.append({"id": script_id("reel", start), "start": start, "end": round(start + length, 3),
+                          "title": f"Test reel {ri + 1}", "hook": f"Test hook {ri + 1}",
+                          "category": FAKE_CATEGORIES[ri % len(FAKE_CATEGORIES)], "score": max(0, 92 - 7 * ri),
+                          "layout": FAKE_LAYOUTS[ri % len(FAKE_LAYOUTS)], "caption": f"Test caption {ri + 1}. #test",
+                          "reason": f"Fake Reel {ri + 1} for a dry run", "decision": "skip"})
+            ri += 1
+    for r in sorted(reels, key=lambda r: -r["score"])[:max(1, count)]:
+        r["decision"] = "make"
+    old = {x["id"]: x["decision"] for k in ("tangents", "reels") for x in (previous or {}).get(k, [])}
+    for x in tangents + reels:
+        x["decision"] = old.get(x["id"], x["decision"])
+    fb = list((previous or {}).get("feedback") or [])
+    if feedback:
+        fb.append({"at": now or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "text": feedback})
+    return {"version": 1, "status": "proposed", "title": "Test episode: the fake script",
+            "alternatives": ["A different title", "Another title"],
+            "summary": "A fake summary of the episode for a dry run.",
+            "tags": ["test", "fake"],
+            "chapters": [{"at": 0.0, "title": "Intro"}, {"at": round(duration * 0.4, 3), "title": "Middle"},
+                         {"at": round(duration * 0.75, 3), "title": "Wrap up"}],
+            "tangents": tangents, "reels": reels, "feedback": fb}
+
+
+def clips_from_script(script: dict) -> list[dict]:
+    """Clip entries (clips.json shape) for the Reels marked `make`, in time order; id = the Reel id."""
+    out = []
+    for r in sorted((r for r in script.get("reels", []) if r.get("decision") == "make"), key=lambda r: r["start"]):
+        out.append({"id": r["id"], "start": r["start"], "end": r["end"], "title": r.get("title", ""),
+                    "hook": r.get("hook", ""), "category": r.get("category") or "other",
+                    "score": r.get("score", 50), "layout": r.get("layout") or "active_speaker",
+                    "caption": r.get("caption") or r.get("hook", ""), "reason": r.get("reason") or ""})
+    return out
+
+
+def write_script_if_changed(work: Path, script: dict) -> bool:
+    """Write work/script.json only when its content differs, so mtimes don't force re-runs."""
+    p = work / "script.json"
+    if p.exists():
+        try:
+            if json.loads(p.read_text()) == script:
+                return False
+        except ValueError:
+            pass
+    work.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(script, indent=2))
+    return True
+
+
 # --- API --------------------------------------------------------------------
 
 class Api:
@@ -149,6 +223,9 @@ class Api:
 
     def put_transcript(self, eid, words):
         self.json("PUT", f"/api/worker/episodes/{eid}/transcript", {"words": words})
+
+    def put_script(self, eid, script: dict):
+        self.json("PUT", f"/api/worker/episodes/{eid}/script", script)
 
     def rendered(self, cid):
         self.json("POST", f"/api/worker/clips/{cid}/rendered")
@@ -414,10 +491,57 @@ def reset_work(work: Path, mode: str):
         return
     if mode == "clips":
         (work / "clips.json").unlink(missing_ok=True)
+        (work / "script.json").unlink(missing_ok=True)
     elif mode == "full":
         shutil.rmtree(work, ignore_errors=True)
     else:
         raise JobError(f"Unknown reprocess mode '{mode}'")
+
+
+def phase_script(api: Api, ep: dict, env, session: Path, work: Path, info: dict, fake: bool, count: int) -> bool:
+    """The AI step (task 11). True: an approved script produced work/clips.json, carry on to rendering.
+    False: a proposed script was uploaded and the episode waits for Tiff's review."""
+    eid = ep["id"]
+    api.stage(eid, "scripting")
+    script_path, clips_path = work / "script.json", work / "clips.json"
+    given = ep.get("script")
+    if isinstance(given, dict) and given.get("status") == "approved":
+        changed = write_script_if_changed(work, given)
+        if changed or not clips_path.exists():
+            clips_path.unlink(missing_ok=True)
+            if fake:
+                clips_path.write_text(json.dumps(clips_from_script(given), indent=2))
+            else:
+                podclip_run("script", session, "--clips")
+        return True
+    draft = ep.get("script_draft") or given  # the API sends the saved draft (with Tiff's decisions) while revising
+    if isinstance(draft, dict) and draft.get("status") == "proposed":
+        write_script_if_changed(work, draft)  # Tiff's saved decisions go into the revision
+    feedback = (ep.get("script_feedback") or "").strip()
+    current = None
+    if script_path.exists():
+        try:
+            current = json.loads(script_path.read_text())
+        except ValueError:
+            current = None
+    if feedback and current is not None:
+        if fake:
+            script = fake_script(info["duration"], count, current, feedback)
+            script_path.write_text(json.dumps(script, indent=2))
+        else:
+            podclip_run("script", session, "--feedback", feedback)
+    elif current is None or current.get("status") != "proposed":
+        if fake:
+            work.mkdir(parents=True, exist_ok=True)
+            script_path.write_text(json.dumps(fake_script(info["duration"], count, None, feedback or None), indent=2))
+        else:
+            podclip_run("script", session)
+    if not script_path.exists():
+        raise JobError("podclip script wrote no script.json")
+    api.put_script(eid, json.loads(script_path.read_text()))
+    api.stage(eid, "waiting_review")
+    print(f"[{eid}] script uploaded, waiting for review", flush=True)
+    return False
 
 
 def process(api: Api, ep: dict, env):
@@ -466,13 +590,17 @@ def process(api: Api, ep: dict, env):
 
     phase_voices(api, ep, env, session, work, fake)
 
-    api.stage(eid, "selecting")
     clips_path = work / "clips.json"
-    if not clips_path.exists():
-        if fake:
-            clips_path.write_text(json.dumps(fake_clips(info["duration"], count), indent=2))
-        else:
-            podclip_run("select", session)
+    if env.get("SCRIPT_REVIEW", "1") == "0":
+        api.stage(eid, "selecting")
+        if not clips_path.exists():
+            if fake:
+                clips_path.write_text(json.dumps(fake_clips(info["duration"], count), indent=2))
+            else:
+                podclip_run("select", session)
+    else:
+        if not phase_script(api, ep, env, session, work, info, fake, count):
+            return
     clips = json.loads(clips_path.read_text())
     if not clips:
         clips_path.unlink()
@@ -566,6 +694,14 @@ def process_clip(api: Api, clip: dict, env):
     entry = next((c for c in clips if c.get("id") == key), None)
     if entry is None:
         entry = {"id": key}
+        script = ep.get("script")
+        if not isinstance(script, dict) and (work / "script.json").exists():
+            script = json.loads((work / "script.json").read_text())
+        reel = next((r for r in (script or {}).get("reels", []) if r.get("id") == key), None) \
+            if isinstance(script, dict) else None
+        if reel:
+            entry.update({k: reel[k] for k in ("title", "hook", "caption", "category", "score", "reason")
+                          if reel.get(k) is not None})
         clips.append(entry)
     entry.update({"start": clip["start"], "end": clip["end"], "layout": clip["layout"],
                   "hook": clip.get("hook") or "", "subtitle_overrides": clip.get("subtitle_overrides") or {}})
@@ -582,25 +718,33 @@ def process_clip(api: Api, clip: dict, env):
     print(f"[{eid}] re-rendered {key}", flush=True)
 
 
-def fake_edit(duration: float, profile: str, restored) -> dict:
-    """Synthetic edit.json: a pause and a filler cut every ~10 s, honouring `restored`."""
+def fake_edit(duration: float, profile: str, restored, tangents=None) -> dict:
+    """Synthetic edit.json: a pause and a filler cut every ~10 s, honouring `restored`, plus a "tangent"
+    cut for each tangent the script cuts (fillers and pauses inside it are dropped)."""
     restored = set(restored or [])
-    cuts, hidden, keep, pos = [], [], [], 0.0
-    t, i = 5.0, 0
+    spans = [(t["start"], t["end"], t.get("topic", "")) for t in (tangents or []) if t.get("decision") == "cut"]
+    cuts, t, i = [], 5.0, 0
     while t + 1.0 < duration:
         kind = "pause" if i % 2 == 0 else "filler"
         length = 0.6 if kind == "pause" else 0.25
-        cid = editlib.cut_id(kind, t)
-        is_restored = cid in restored
-        cuts.append({"id": cid, "start": round(t, 3), "end": round(t + length, 3), "kind": kind,
-                     "text": "" if kind == "pause" else "um", "restored": is_restored})
-        if not is_restored:
-            keep.append([pos, round(t, 3)])
-            pos = round(t + length, 3)
-            if kind == "filler":
-                hidden.append({"start": round(t, 3), "end": round(t + length, 3), "text": "um"})
+        if not any(s0 <= t < e0 for s0, e0, _ in spans):
+            cuts.append({"id": editlib.cut_id(kind, t), "start": round(t, 3), "end": round(t + length, 3),
+                         "kind": kind, "text": "" if kind == "pause" else "um"})
         t += 10.0
         i += 1
+    for s0, e0, topic in spans:
+        cuts.append({"id": editlib.cut_id("tangent", s0), "start": round(s0, 3), "end": round(e0, 3),
+                     "kind": "tangent", "text": topic})
+    cuts.sort(key=lambda c: c["start"])
+    keep, hidden, pos = [], [], 0.0
+    for c in cuts:
+        c["restored"] = c["id"] in restored
+        if c["restored"]:
+            continue
+        keep.append([pos, c["start"]])
+        pos = c["end"]
+        if c["kind"] == "filler":
+            hidden.append({"start": c["start"], "end": c["end"], "text": "um"})
     keep.append([pos, round(duration, 3)])
     keep = editlib.normalise(keep)
     return {"profile": profile, "source_duration": round(duration, 3),
@@ -674,10 +818,14 @@ def process_edit(api: Api, job: dict, env):
             podclip_run("transcribe", session)
 
     write_overrides_if_changed(work, job.get("restored"))
+    script = job.get("script")
+    if isinstance(script, dict) and script.get("status") == "approved":
+        write_script_if_changed(work, script)  # tighten reads approved tangents from it
 
     api.edit_stage(eid, "cutting")
     if fake:
-        editlib.save(fake_edit(info["duration"], profile, job.get("restored")), work / "edit.json")
+        editlib.save(fake_edit(info["duration"], profile, job.get("restored"),
+                               (job.get("script") or {}).get("tangents")), work / "edit.json")
     else:
         if not (work / "levels.json").exists():
             podclip_run("levels", session)

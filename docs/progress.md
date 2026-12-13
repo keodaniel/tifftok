@@ -30,6 +30,8 @@ Last updated: 2026-12-13.
 6. ✓ **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`). Also check that fillers ("um", "uh") survive; task 07 depends on it. Prep done (2026-12-13): fixed the diarization import for WhisperX 3.4+ (it would have crashed), Whisper now prompted to keep fillers (`WHISPER_PROMPT`), `podclip stats` reports speakers and fillers. Test 2 (2026-12-13, IMG_2525, 3.5 min): transcription, language detection and diarization ran without errors; 613 words, 2 speakers (515 / 98 words), 0 words without a speaker. Fillers: 6 "uh", no "um", so Whisper may still drop some (matters for task 07). DK confirmed the split is right (Wes, left, did most of the talking) and the voice samples match the hosts. Still needed one **Swap speakers**: diarization labels come in no fixed order and the worker maps SPEAKER_00 to the left seat; task 06 voice matching should remove this. Task 07 shouldn't rely on transcript fillers alone; spot-check by ear on the first full episode.
 7. ✓ **Render both framings** (`podclip render --layout split --layout active_speaker`).
 
+- **Task 11 (episode script review):** built (2026-12-13), not deployed. One AI pass after transcription (off-topic cuts, Reel ideas, title, chapters), Tiff reviews it once (with feedback for a revision), then Reels and the full episode render in one go. Needs migration 0009 on remote D1 before the Worker deploy (after 0008 from PR 8). `SCRIPT_REVIEW=0` on the OptiPlex keeps the old flow.
+
 ## Task specs
 
 | Task | What | Status |
@@ -41,6 +43,7 @@ Last updated: 2026-12-13.
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Built (2026-12-13); not deployed. Needs migration 0007 on remote D1 before the Worker deploy. Still to do: a real episode on the OptiPlex (runtime, ≥ 20 joins listened to) |
+| [11](tasks/11-script-review.md) | Episode script: one AI pass, Tiff's review, one render | Built (2026-12-13); not deployed. Needs migration 0009 |
 | [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 | [09](tasks/09-pro-ui.md) | Pro UI phase 1: upload sheet, project page with Clips / Full episode tabs, clip grid, full-screen clip viewer, text-based full-episode review | Built (2026-12-13), not deployed; front end only, no migration |
 

@@ -1,6 +1,6 @@
 # 11 · Episode script: one AI pass, Tiff's review, then one render
 
-Status: building (2026-12-13). Builds on task 07 (full episode) and the task 09 UI (PR 8).
+Status: built (2026-12-13), not yet run with a real LLM call on a real episode. Builds on task 07 (full episode) and the task 09 UI (PR 8).
 
 ## Goal (DK, 2026-12-13)
 "Clip unrelated conversations since it's all raw footage. Tiff should be able to review the script and provide feedback before the render. We can use the AI API more so we can do a single review after upload then one shot the podcast clipping. Suggest reel clips based on the conversation before clipping those. This can happen in post as well."
@@ -68,3 +68,10 @@ Old episodes without a script keep working as today. "Pick new clips" (task 08 m
 - `server` pytest: first claim writes and uploads the script and stops at `waiting_review`; a claim with feedback runs `script --feedback`; a claim with an approved script writes clips.json from `make` Reels and renders; edit claim writes the script before tighten.
 - `worker` vitest: script routes, approve re-queues and queues the edit when `full`, revise, reels-after-approval inserts queued clips, claim payloads.
 - `web` vitest + build; local end-to-end run (wrangler dev + FAKE_PIPELINE) and iPhone 13 screenshots of the review screen.
+
+## As built (2026-12-13)
+- The tangent cut id is `cut_id("tangent", <script start>)`, so server and web can compute it from the script. A Reel overlapping a tangent is dropped; among overlapping Reels the higher score wins; an over-long Reel is trimmed by whole sentences or dropped.
+- A failed revision keeps the previous script (with a `warning`), so Tiff's decisions are never lost.
+- While revising, the claim carries `script_draft` (the saved script with Tiff's decisions) so they reach the LLM.
+- `SCRIPT_REVIEW=0` in the OptiPlex env keeps the old flow (`select`, no review).
+- Checked end to end locally (wrangler dev + fake pipeline): upload with Full episode on → script → review → approve → 2 Reels → full episode with both tangent cuts → "Make this Reel" renders a skipped suggestion through the real plan/render path.
