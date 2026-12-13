@@ -168,6 +168,8 @@ This is milestone 1, task 6 (WhisperX on real audio). If transcription fails, se
 
 ### Test 3: Tiff's test — Tiff, with an episode she has already cut in CapCut
 
+> **Gate needs redefining (2026-12-13):** there are no CapCut versions to compare with; see `docs/progress.md`, milestone 1.
+
 1. [ ] She records (or picks) ≤ 10 minutes, uploads from the Home Screen app, and gets the notification.
 2. [ ] For each clip: watch, Keep or Skip, edit what bothers her, note **how long** the edits took.
 3. [ ] Compare side by side with her CapCut versions: framing, captions (size, position, highlight colour), title, logo, pacing.

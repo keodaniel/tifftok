@@ -125,14 +125,17 @@ def wrap(text: str, max_chars: int, max_lines: int = 2) -> list[str]:
     return lines
 
 
-def brand(clip: dict, b: Brand, width: int, height: int, duration: float) -> str:
-    """Hook title over the first `hook_seconds` and optional end text over the last `end_seconds`."""
+def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_bottom: int = 0) -> str:
+    """Hook title over the first `hook_seconds` and optional end text over the last `end_seconds`.
+
+    `logo_bottom` (px at 1080 wide) is the bottom of a top-corner logo: the hook (and its 18 px box) starts below it."""
     hook = str(clip.get("hook") or "").strip()
+    margin_v = max(b.hook_margin_v, round((logo_bottom + 40) * height / 1920) if logo_bottom else 0)
     box = bool(b.hook_box)
     hook_style = (f"Style: Hook,DejaVu Sans,{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
                   f"{_ass_color(b.hook_box) if box else '&H00000000'},"
                   f"{_ass_color(b.hook_box) if box else '&H80000000'},"
-                  f"-1,0,0,0,100,100,0,0,{3 if box else 1},{18 if box else 6},0,8,60,60,{b.hook_margin_v},1")
+                  f"-1,0,0,0,100,100,0,0,{3 if box else 1},{18 if box else 6},0,8,60,60,{margin_v},1")
     end_style = hook_style.replace("Style: Hook", "Style: End")
     head = f"""[Script Info]
 ScriptType: v4.00+
