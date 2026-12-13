@@ -9,13 +9,13 @@ For an audio episode, the Clips tab works like Opus Clip, rendered by the phone 
    - `single`: the speaker's crop box scaled to fill 1080x1920;
    - `dual`: top and bottom halves (1080x960 each) from the two speakers' boxes;
    - `wide`: the full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself.
-   Captions (≤ 4 words per line, the spoken word highlighted) and the hook title (first 2.5 s) are drawn into the same frame, so the preview is the export.
-3. **Editor:** the transcript of the clip as tappable words. Tap a word to start there or end there (snaps to word edges, 5-120 s). A layout switch (Speaker, Split, Wide). The hook and the caption are editable inline. A word long-press edits its subtitle text (`subtitle_overrides`, keyed by the word's start as the web does). Changes save with `PATCH /api/clips/:id` (`start_s`, `end_s`, `layout`, `hook`, `caption`, `subtitle_overrides`) and re-plan the shots on the phone instantly.
+   Captions (≤ 4 words and ≤ 18 characters per line, the spoken word highlighted) and the hook title (first 2.5 s) are drawn into the same frame, so the preview is the export.
+3. **Editor:** the transcript of the clip as tappable words. Tap a word to start there or end there (snaps to word edges, 5-120 s). A layout switch (Speaker, Split, Wide). The hook and the caption are editable inline. A word long-press edits its subtitle text (`subtitle_overrides`, keyed by the word's index within the clip, as `captions.apply_overrides` and the web do). Changes save with `PATCH /api/clips/:id` (`start_s`, `end_s`, `layout`, `hook`, `caption`, `subtitle_overrides`) and re-plan the shots on the phone instantly.
 4. **Export:** `AVAssetExportSession` with the same composition, H.264 1080x1920 30 fps + AAC, the bundle's loudness turned into a fixed gain (`-14 - integrated_lufs` dB, capped so the true peak stays under -1.5 dB) through `AVAudioMix`. Then the share sheet (Instagram, Save to Photos, Files) with the caption copied to the clipboard.
 
 ## Pure code in TiffTokCore (tested on the macOS runner)
 - `ShotPlanner.swift`: port of `pipeline/podclip/shots.py` (`turns`, backchannel drop, dual regions, single shots, overlay, merge, minimum shot, `plan`, `apply_layout`) with `Rules` defaults from `config.py`. Words carry speaker names (`left`/`right`) after mapping labels through `setup.voices`.
-- `CaptionLines.swift`: port of `captions.lines` and `apply_overrides` (line breaks: ≤ 4 words, punctuation breaks, gap > 0.8 s).
+- `CaptionLines.swift`: port of `captions.lines` and `apply_overrides` (line breaks: ≤ 4 words, ≤ 18 characters, punctuation, gap > 0.8 s, speaker change).
 - `ClipTrim.swift`: word snapping and length limits.
 - Golden tests: `ios/tools/make_golden.py` runs the Python planner and captions on synthetic transcripts (several speaker patterns, each layout) and writes `ios/TiffTokCore/Tests/TiffTokCoreTests/Fixtures/golden_shots.json` and `golden_captions.json`; the Swift tests must reproduce them exactly (times to 3 decimals).
 
