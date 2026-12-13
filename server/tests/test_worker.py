@@ -209,14 +209,11 @@ def test_brand_config():
     assert session_config({}, 1920, 1080, {"BRAND_HOOK": "1"})["brand"] == {"hook_title": True}
 
 
-def test_brand_default_logo(tmp_path):
-    logo = tmp_path / "logo.png"
-    assert worker.brand_config({}, logo) == {"hook_title": True}  # no file, no logo
-    logo.write_bytes(b"png")
-    assert worker.brand_config({}, logo)["logo"] == str(logo)
-    assert worker.brand_config({"BRAND_LOGO": ""}, logo)["logo"] == str(logo)
-    assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"}, logo)
-    assert worker.brand_config({"BRAND_LOGO": "/x.png"}, logo)["logo"] == "/x.png"
+def test_brand_no_logo_by_default():
+    assert "logo" not in worker.brand_config({})
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": ""})
+    assert "logo" not in worker.brand_config({"BRAND_LOGO": "none"})
+    assert worker.brand_config({"BRAND_LOGO": "/brand/logo.png"})["logo"] == "/brand/logo.png"
 
 
 def clip_job(stub, **over):
