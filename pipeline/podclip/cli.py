@@ -163,6 +163,8 @@ def cmd_check(cfg, a):
     if bad:
         print("\n".join(bad))
         sys.exit(1)
+    for w in probe.warnings(info):
+        print(f"Note: {w}")
     v = info["video"]
     print(f"OK: {v['codec']} {v['width']}x{v['height']}, {info['duration']:.0f}s")
 

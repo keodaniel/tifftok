@@ -72,9 +72,9 @@ captions:
 
 # brand:                    # logo + hook title + end text (all optional)
 #   logo: brand/logo.png     # transparent PNG; "" = no logo
-#   logo_corner: tr          # tl | tr | bl | br
+#   logo_corner: tl          # tl | tr | bl | br
 #   logo_width: 180          # px at 1080 wide
-#   logo_margin: 48
+#   logo_margin: 65          # px from the edges; never inside Instagram's UI bands
 #   logo_opacity: 0.9
 #   hook_title: true         # the clip's "hook" over the first hook_seconds
 #   hook_seconds: 2.5

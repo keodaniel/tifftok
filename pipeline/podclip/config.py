@@ -50,9 +50,9 @@ class Captions:
 @dataclass
 class Brand:
     logo: str = ""              # PNG path (transparent); "" = no logo
-    logo_corner: str = "tr"     # tl | tr | bl | br
+    logo_corner: str = "tl"     # tl | tr | bl | br
     logo_width: int = 180       # px at 1080 wide (scaled with preview)
-    logo_margin: int = 48       # px from both edges; top corners also clear 120 px (Instagram's top bar)
+    logo_margin: int = 65       # px from the edges; never less than the Reels UI bands (render.REELS_SAFE)
     logo_opacity: float = 0.9
     hook_title: bool = True     # show the clip's hook over the first hook_seconds
     hook_seconds: float = 2.5
