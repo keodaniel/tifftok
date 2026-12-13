@@ -181,6 +181,11 @@ public struct EpisodeDetail: Codable, Equatable, Sendable {
 public struct HostSetup: Codable, Equatable, Sendable {
     public var box: [Double]?
     public var face: [Double]?
+    public var seen: Double?
+
+    public init(box: [Double]? = nil, face: [Double]? = nil, seen: Double? = nil) {
+        self.box = box; self.face = face; self.seen = seen
+    }
 }
 
 public struct Hosts: Codable, Equatable, Sendable {
@@ -286,6 +291,37 @@ public struct EditBundle: Codable, Equatable, Sendable {
     public var loudness: Loudness?
 }
 
+/// The `asset` sent with a new audio episode: the Photos asset and its display size.
+public struct AssetInfo: Codable, Equatable, Sendable {
+    public var localId: String
+    public var duration: Double
+    public var width: Double
+    public var height: Double
+    public var fps: Double
+
+    public init(localId: String, duration: Double, width: Double, height: Double, fps: Double) {
+        self.localId = localId; self.duration = duration; self.width = width; self.height = height; self.fps = fps
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case localId = "local_id"
+        case duration, width, height, fps
+    }
+}
+
+/// GET /api/episodes/:id/setup (the parts the phone needs).
+public struct SetupState: Codable, Equatable, Sendable {
+    public var status: String
+    public var source: String?
+    public var setup: Setup?
+    public var swapSpeakers: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case status, source, setup
+        case swapSpeakers = "swap_speakers"
+    }
+}
+
 /// Mouth-movement track uploaded with an audio episode (PUT /api/episodes/:id/mouth).
 public struct MouthSample: Codable, Equatable, Sendable {
     public var t: Double
@@ -300,4 +336,35 @@ public struct MouthTrack: Codable, Equatable, Sendable {
     public var samples: [MouthSample]
 
     public init(rate: Int, samples: [MouthSample]) { self.rate = rate; self.samples = samples }
+}
+
+/// The two hosts' display names. Comes from the show (GET /api/settings today, the show record later);
+/// never hard-coded in the app.
+public struct HostNames: Codable, Equatable, Sendable {
+    public var left: String
+    public var right: String
+
+    public init(left: String, right: String) {
+        self.left = left
+        self.right = right
+    }
+
+    public static let placeholder = HostNames(left: "Host 1", right: "Host 2")
+
+    /// Names by screen side, after a swap of who sits where.
+    public func onScreen(swapped: Bool) -> (left: String, right: String) {
+        swapped ? (right, left) : (left, right)
+    }
+}
+
+/// GET /api/settings: a back-compat view of the default show's host names.
+public struct ShowSettings: Codable, Equatable, Sendable {
+    public var hosts: HostNames
+}
+
+/// Setup statuses that ask the user to check the framing (`needs_tiff` is the pre-shows name).
+public enum SetupStatus {
+    public static func needsCheck(_ status: String?) -> Bool {
+        status == "proposed" || status == "needs_review" || status == "needs_tiff"
+    }
 }

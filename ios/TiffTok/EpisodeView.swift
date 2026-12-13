@@ -6,6 +6,8 @@ final class EpisodeModel: ObservableObject {
     @Published var detail: EpisodeDetail?
     @Published var bundle: EditBundle?
     @Published var errorMessage: String?
+    /// The server answered 404: the OptiPlex has not finished this audio episode yet.
+    @Published var bundleNotReady = false
 
     func load(id: String, auth: AuthStore) async {
         let api = auth.makeClient()
@@ -19,7 +21,19 @@ final class EpisodeModel: ObservableObject {
             errorMessage = error.localizedDescription
         }
         // The bundle only exists for audio episodes once the OptiPlex has finished (404 before).
-        bundle = try? await api.bundle(id)
+        do {
+            bundle = try await api.bundle(id)
+            bundleNotReady = false
+        } catch let error as APIError {
+            if case .server(let status, _) = error, status == 404 {
+                bundle = nil
+                bundleNotReady = true
+            } else {
+                auth.handle(error)
+            }
+        } catch {
+            // Offline or cancelled: keep what is on screen.
+        }
     }
 }
 
@@ -30,6 +44,11 @@ struct EpisodeView: View {
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model = EpisodeModel()
     @State private var tab: Tab = .clips
+    @State private var showSetup = false
+
+    private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
+    private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
+    private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
 
     var body: some View {
         ScrollView {
@@ -43,6 +62,23 @@ struct EpisodeView: View {
                 if let message = model.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
                 }
+                if needsSpeakerCheck {
+                    Button { showSetup = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "person.2.crop.square.stack").font(.title3).foregroundStyle(Theme.highlight)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Check speakers").font(.headline)
+                                Text("Make sure \(auth.hosts.left) and \(auth.hosts.right) are on the right sides.")
+                                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.secondaryText)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .card()
+                    }
+                    .buttonStyle(.plain)
+                }
                 switch tab {
                 case .clips: clipsGrid
                 case .full: FullEpisodeSection(meta: model.bundle?.meta)
@@ -53,6 +89,12 @@ struct EpisodeView: View {
         .refreshable { await model.load(id: summary.id, auth: auth) }
         .task { await model.load(id: summary.id, auth: auth) }
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showSetup) {
+            SetupSheet(episodeId: summary.id) {
+                Task { await model.load(id: summary.id, auth: auth) }
+            }
+            .environmentObject(auth)
+        }
     }
 
     private var header: some View {
@@ -69,10 +111,15 @@ struct EpisodeView: View {
     }
 
     @ViewBuilder private var clipsGrid: some View {
-        let clips = model.detail?.clips ?? []
+        let clips = (isAudio ? model.bundle?.clips : nil) ?? model.detail?.clips ?? []
         if clips.isEmpty {
-            EmptyState(icon: "scissors", title: "No clips yet",
-                       message: "Clips show up here as soon as the episode finishes processing.")
+            if isAudio && model.bundleNotReady {
+                EmptyState(icon: "waveform", title: "Your clips are on the way",
+                           message: "TiffTok is listening to the episode. Pull down to refresh in a few minutes.")
+            } else {
+                EmptyState(icon: "scissors", title: "No clips yet",
+                           message: "Clips show up here as soon as the episode finishes processing.")
+            }
         } else {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(clips) { ClipCard(clip: $0) }

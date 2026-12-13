@@ -2,6 +2,10 @@
 
 Status: draft v0.1 (2026-12-13). DK asked for a native app with the web app's full functionality, built in Swift/SwiftUI in `ios/`. The web app keeps working alongside it; both talk to the same API and share the same episode state.
 
+## Not show-specific
+
+DK (2026-12-13): the app is a general podcast editor. Nothing about one show is compiled in: the server address is `ServerURL` in `ios/project.yml`; host names, branding (colours, caption font, logo) and AI prompts come from the show record on the server (task 13), with neutral defaults ("Host 1", "Host 2", the app's own purple theme). The app name and bundle id stay "TiffTok" / `com.tanktiff.tifftok` until DK picks a product name.
+
 ## Why native
 
 - **Upload in minutes, not hours.** The app pulls the audio out of the video on the phone (AVFoundation, about 30 MB per hour at 64 kbps AAC mono) and uploads only that. A 1 h 4K episode is 20+ GB; its audio is under 1% of that.
@@ -87,6 +91,10 @@ The web app uses Web Push (VAPID). The native app needs APNs: the Worker signs a
 | Run again (re-render, pick new clips, start over) | Same three actions in the episode's menu | M5 |
 | Push and email alerts | APNs alerts (email stays server-side) | M5 |
 | Install as Home Screen app | n/a (TestFlight, later App Store) | M0 |
+| Script review: AI cuts and Reels proposal, feedback, approve (task 11) | Script screen: struck-through tangents, Reel cards to keep or skip, "Ask for changes", Approve | M3 |
+| Rename and delete an episode, clip posters (tasks 09-10) | Episode menu: Rename, Delete; posters drawn on the phone from the video | M1 |
+| Trim by tapping words (task 10) | Transcript editor: tap first and last word | M3 |
+| Shows: host names, branding, prompts (task 13, "general podcast editor") | Show picker and settings; host names, colours, caption style and logo come from the show | M2 (names), M5 (branding) |
 
 ## Milestones
 

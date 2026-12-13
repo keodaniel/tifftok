@@ -60,7 +60,7 @@ public enum EditMath {
         normalise(keep).reduce(0) { $0 + max(0, min($1[1], end) - max($1[0], start)) }
     }
 
-    /// Keep ranges plus the ranges of restored cuts (Tiff un-struck them), normalised.
+    /// Keep ranges plus the ranges of restored cuts (the user un-struck them), normalised.
     public static func applyingRestored(keep: [[Double]], cuts: [Cut], restored: Set<String> = []) -> [[Double]] {
         var all = keep
         for c in cuts where c.restored == true || restored.contains(c.id) {

@@ -14,4 +14,4 @@ cd ios/TiffTokCore && swift test      # core tests (Foundation only, also run on
 cd .. && xcodegen generate && open TiffTok.xcodeproj
 ```
 
-Requires Xcode 26, iOS 17+ deployment target, no third-party dependencies. Sign-in uses the Cloudflare Access web login at https://clips.tanktiff.com/ and keeps `CF_Authorization` in the Keychain.
+Requires Xcode 26, iOS 17+ deployment target, no third-party dependencies. Sign-in uses the Cloudflare Access web login of the server named by `ServerURL` in `project.yml` and keeps `CF_Authorization` in the Keychain.

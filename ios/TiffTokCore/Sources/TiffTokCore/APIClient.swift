@@ -52,14 +52,14 @@ public final class APIClient: @unchecked Sendable {
     /// `source` is "audio" or "video". `asset` and `setup` are optional JSON objects.
     public func createEpisode(
         fileName: String, sizeBytes: Int, title: String? = nil,
-        source: String = "video", asset: [String: Double]? = nil, setup: Setup? = nil
+        source: String = "video", asset: AssetInfo? = nil, setup: Setup? = nil
     ) async throws -> CreatedEpisode {
         struct Body: Encodable {
             let file_name: String
             let size_bytes: Int
             let title: String?
             let source: String
-            let asset: [String: Double]?
+            let asset: AssetInfo?
             let setup: Setup?
         }
         struct R: Decodable { let id: String; let part_size: Int; let part_count: Int }
@@ -88,6 +88,29 @@ public final class APIClient: @unchecked Sendable {
     public func putMouth(_ id: String, _ track: MouthTrack) async throws {
         let data = try JSONEncoder().encode(track)
         _ = try await raw("PUT", "/api/episodes/\(id)/mouth", body: data, contentType: "application/json")
+    }
+
+    public func setupState(_ id: String) async throws -> SetupState {
+        try await send("GET", "/api/episodes/\(id)/setup")
+    }
+
+    /// action is "confirm" or "swap".
+    public func setupAction(_ id: String, action: String) async throws {
+        struct Body: Encodable { let action: String }
+        _ = try await raw("POST", "/api/episodes/\(id)/setup", body: try JSONEncoder().encode(Body(action: action)), contentType: "application/json")
+    }
+
+    public func confirmSetup(_ id: String) async throws { try await setupAction(id, action: "confirm") }
+    public func swapSpeakers(_ id: String) async throws { try await setupAction(id, action: "swap") }
+
+    /// The hosts' names for the default show; placeholders when the server has none.
+    public func hostNames() async throws -> HostNames {
+        do {
+            let s: ShowSettings = try await send("GET", "/api/settings")
+            return s.hosts
+        } catch APIError.server(let status, _) where status == 404 {
+            return .placeholder
+        }
     }
 
     public func bundle(_ id: String) async throws -> EditBundle {
