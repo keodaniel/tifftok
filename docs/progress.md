@@ -5,8 +5,8 @@ The one place for status. Update it when a task starts or finishes (CLAUDE.md, W
 Last updated: 2026-12-13.
 
 ## Now
-- **Milestone 1, prove the clips:** all seven tasks done; next is Tiff comparing five real clips with her CapCut versions (the gate).
-- **Task 06 (speaker setup):** built (PR 4) and checked on real footage (IMG_2525, 2026-12-13): faces found in 97.5% of samples, crops on each face, voices matched correctly at confidence 0.73 (the same mapping that needed a manual swap before). D1 migration 0005 is applied. After merge: deploy the Worker from a `develop` worktree, then `docker compose up -d --build` in `server/`.
+- **Milestone 1, prove the clips:** all seven tasks done. **Gate needs redefining:** it asks Tiff to compare clips with her CapCut versions, but there are none to compare with (DK, 2026-12-13). New gate not decided yet.
+- **Task 06 (speaker setup):** built and merged (PR 4); checked on real footage (IMG_2525, 2026-12-13): faces found in 97.5% of samples, crops on each face, voices matched correctly at confidence 0.73 (the mapping that needed a manual swap before). D1 migration 0005 is applied. To go live: deploy the Worker from a `develop` worktree, then `docker compose up -d --build` in `server/`.
 - **Next to build:** task 07 (full episode).
 - **Deployed (2026-12-13):** Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip` with `FAKE_PIPELINE=0`. Push and email alerts are on and confirmed on a real phone and inbox. Deploy only from a `develop` worktree: a deploy from a task branch once shipped task 06 code without its migration and every API call returned 500.
 
@@ -14,7 +14,7 @@ Last updated: 2026-12-13.
 
 | # | Milestone | Status | Gate |
 | --- | --- | --- | --- |
-| 1 | Prove the clips | In progress | Tiff compares five clips from one real episode with her CapCut versions and accepts the style |
+| 1 | Prove the clips | In progress | Tiff compares five clips from one real episode with her CapCut versions and accepts the style. **Needs a new gate:** no CapCut versions exist (2026-12-13); not decided yet |
 | 2 | Upload test | Not started | Real 20 GB file passes the spec checklist; upload path chosen |
 | 3 | End-to-end processing | Deployed (2026-12-13); a real 3.5-min episode (IMG_2525) ran upload → clips | One real episode runs through untouched |
 | 3b | Full episode | Task 06 built, 07 specced | Tiff publishes one full episode with ≤ 10 minutes of fixes |
@@ -27,7 +27,7 @@ Last updated: 2026-12-13.
 3. ✓ **Clip selection output** (task 02). `title, hook, category, score, layout, caption, reason`.
 4. ✓ **Branding template** (task 02). Logo, hook title, optional end card; config `brand:`.
 5. ✓ **Captions independent of shots** (task 02: `plan --force`, `podclip captions`).
-6. ✓ **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`). Also check that fillers ("um", "uh") survive; task 07 depends on it. Prep done (2026-12-13): fixed the diarization import for WhisperX 3.4+ (it would have crashed), Whisper now prompted to keep fillers (`WHISPER_PROMPT`), `podclip stats` reports speakers and fillers. Test 2 (2026-12-13, IMG_2525, 3.5 min): transcription, language detection and diarization ran without errors; 613 words, 2 speakers (515 / 98 words), 0 words without a speaker. Fillers: 6 "uh", no "um", so Whisper may still drop some (matters for task 07). DK confirmed the split is right (Wes, left, did most of the talking) and the voice samples match the hosts.
+6. ✓ **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`). Also check that fillers ("um", "uh") survive; task 07 depends on it. Prep done (2026-12-13): fixed the diarization import for WhisperX 3.4+ (it would have crashed), Whisper now prompted to keep fillers (`WHISPER_PROMPT`), `podclip stats` reports speakers and fillers. Test 2 (2026-12-13, IMG_2525, 3.5 min): transcription, language detection and diarization ran without errors; 613 words, 2 speakers (515 / 98 words), 0 words without a speaker. Fillers: 6 "uh", no "um", so Whisper may still drop some (matters for task 07). DK confirmed the split is right (Wes, left, did most of the talking) and the voice samples match the hosts. Still needed one **Swap speakers**: diarization labels come in no fixed order and the worker maps SPEAKER_00 to the left seat; task 06 voice matching should remove this. Task 07 shouldn't rely on transcript fillers alone; spot-check by ear on the first full episode.
 7. ✓ **Render both framings** (`podclip render --layout split --layout active_speaker`).
 
 ## Task specs
@@ -40,10 +40,10 @@ Last updated: 2026-12-13.
 | [04](tasks/04-app-polish.md) | Home Screen app | Built (2026-12-10) |
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
-| [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 and milestone task 6 |
+| [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 (built) and milestone task 6 (done) |
 
 ## Small items (no task spec)
-- ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Still to do: confirm the placement on a real Reels screenshot.
+- ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.
 
 ## Open decisions
 In `docs/spec.md`, Open decisions.

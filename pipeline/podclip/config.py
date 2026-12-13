@@ -60,7 +60,7 @@ class Brand:
     hook_size: int = 76
     hook_color: str = "FFFFFF"
     hook_box: str = "CC0000"    # colour of the box behind the hook; "" = outline only
-    hook_margin_v: int = 300    # px from the top
+    hook_margin_v: int = 300    # px from the top (pushed below a top-corner logo)
     end_text: str = ""          # e.g. "Follow @tanktiff for more"; shown over the last end_seconds
     end_seconds: float = 2.0
 
