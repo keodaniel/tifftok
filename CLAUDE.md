@@ -26,7 +26,9 @@ podclip run session.yaml                              # see pipeline/README.md
 ```
 
 ## Status
-Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) waits only on verifying WhisperX on real audio; task 06 (speaker setup) is built and needs a real-footage check; next to build is task 07 (full episode). Not deployed yet.
+Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) waits on Tiff comparing five clips with her CapCut versions; task 06 (speaker setup) is built and passed its real-footage check; next to build is task 07 (full episode).
+
+**Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip`. Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):
