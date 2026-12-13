@@ -4,6 +4,7 @@ import { isBusy, statusWord } from '../format';
 import { needsTiff } from '../setup';
 import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import ClipCard from './ClipCard';
+import FullEpisodeCard from './FullEpisodeCard';
 
 export default function EpisodePage({ id }: { id: string }) {
   const [data, setData] = useState<{ episode: Episode; clips: Clip[] } | null>(null);
@@ -96,6 +97,8 @@ export default function EpisodePage({ id }: { id: string }) {
           <span>Make sure the right host is on the right side. Tap to review.</span>
         </a>
       )}
+
+      {ep && <FullEpisodeCard id={id} episodeStatus={ep.status} />}
 
       {ep?.status === 'queued' && (
         <p className="muted">Waiting for the clip computer to pick this up.</p>

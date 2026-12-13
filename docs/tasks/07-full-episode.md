@@ -1,6 +1,6 @@
 # 07 · Full episode: landscape edit, fillers and pauses out, title and chapters
 
-Status: building (2026-12-13). Spec: `docs/spec.md` FR-21 to FR-23, Processing pipeline "Full episode (landscape)". Needs task 06 (confirmed host boxes) and milestone task 6 (WhisperX verified on real audio, keeping fillers).
+Status: built (2026-12-13), not yet run on a real episode. Spec: `docs/spec.md` FR-21 to FR-23, Processing pipeline "Full episode (landscape)". Needs task 06 (confirmed host boxes) and milestone task 6 (WhisperX verified on real audio, keeping fillers).
 
 ## Goal
 
@@ -111,6 +111,14 @@ Worker routes: claim order is setup previews, episodes, clip renders, then edits
 - Route `#/e/<id>/full`: player (edited video), title with alternatives to pick, summary, chapters (time + title, add/remove), "Copy description" (summary + `0:00 Intro` lines), cut list grouped by kind with counts and seconds saved, each cut with "Play around" (seek to 3 s before its join) and Restore; "Re-render (N restored)"; downloads (video, subtitles). Status and stage while it runs, with a time estimate.
 - Episode page: a "Full episode" card (start / status / open).
 - Home: "Make a full episode" lists uploaded episodes to pick from, plus an "Also make the full episode" switch on upload.
+
+## As built (2026-12-13): changes from the spec above
+- Chunks are named `chunk_<hash>.mp4` (not `chunk_NNN`) and cut on a grid in source time, so a restore renames only its own chunk. A restore that removes a join flips close/wide until the next speaker turn, so it can re-render more than one chunk.
+- Audio: joins get a 20 ms fade out and in (in the silence the cut points land in) instead of a crossfade, which would shorten the audio and drift from the picture. Pieces are copied from one decoded `source48.wav` on the 30 fps grid, the same grid the video uses, so sound and picture stay in sync over an hour.
+- Levels: a gap is measured inside its edges (0.1 s trimmed each side, 75th percentile), because word timestamps are loose and a word tail made every long pause look "loud".
+- A cut filler removes the filler and the silence around it, leaving ~0.32 s; a pause is shortened to max(target, 0.32 s) because of the 0.10 s head and 0.22 s tail. Merging a piece under 1.2 s drops the shorter adjacent cut.
+- No LLM key or a failed call: `episode.json` falls back to a title from the first sentence and evenly spaced chapters, with a `warning`.
+- Migration is `0007_full_edit.sql` (0006 was taken by task 08). The edit is claimed after episodes and clip renders, only once the episode is `ready`. Tiff's saved title/summary/chapters survive re-renders.
 
 ## Open
 - Repeated takes and tangents (cutroom's "tight" edit): later, needs the LLM.

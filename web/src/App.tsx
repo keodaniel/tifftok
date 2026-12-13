@@ -3,10 +3,11 @@ import Home from './components/Home';
 import ClipEditor from './components/ClipEditor';
 import SetupPage from './components/SetupPage';
 import EpisodePage from './components/EpisodePage';
+import FullEpisodePage from './components/FullEpisodePage';
 
-function parseHash(): { id: string | null; clip: string | null; setup: boolean } {
-  const m = window.location.hash.match(/^#\/e\/([^/?]+)(?:\/c\/([^/?]+)|\/(setup))?/);
-  return { id: m ? decodeURIComponent(m[1]) : null, clip: m?.[2] ? decodeURIComponent(m[2]) : null, setup: m?.[3] === 'setup' };
+function parseHash(): { id: string | null; clip: string | null; setup: boolean; full: boolean } {
+  const m = window.location.hash.match(/^#\/e\/([^/?]+)(?:\/c\/([^/?]+)|\/(setup|full))?/);
+  return { id: m ? decodeURIComponent(m[1]) : null, clip: m?.[2] ? decodeURIComponent(m[2]) : null, setup: m?.[3] === 'setup', full: m?.[3] === 'full' };
 }
 
 export default function App() {
@@ -25,6 +26,8 @@ export default function App() {
         <ClipEditor key={`${route.id}/${route.clip}`} episodeId={route.id} clipId={route.clip} />
       ) : route.id && route.setup ? (
         <SetupPage key={route.id} id={route.id} />
+      ) : route.id && route.full ? (
+        <FullEpisodePage key={route.id} id={route.id} />
       ) : route.id ? (
         <EpisodePage key={route.id} id={route.id} />
       ) : (
