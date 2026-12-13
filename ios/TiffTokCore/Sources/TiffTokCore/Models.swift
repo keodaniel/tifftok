@@ -139,9 +139,11 @@ public struct EpisodeSummary: Codable, Hashable, Identifiable, Sendable {
     public var clipCount: Int?
     public var sourceKind: String?
     public var showId: String?
+    public var scriptStatus: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error
+        case scriptStatus = "script_status"
         case showId = "show_id"
         case createdAt = "created_at"
         case setupStatus = "setup_status"
@@ -167,9 +169,11 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
     public var sourceKind: String?
     public var generation: Int?
     public var showId: String?
+    public var scriptStatus: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error, generation
+        case scriptStatus = "script_status"
         case showId = "show_id"
         case fileName = "file_name"
         case sizeBytes = "size_bytes"

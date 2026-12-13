@@ -3,6 +3,7 @@ import TiffTokCore
 
 @main
 struct TiffTokApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var auth = AuthStore()
 
     var body: some Scene {

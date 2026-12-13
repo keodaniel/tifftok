@@ -873,13 +873,19 @@ def process_audio(api: Api, ep: dict, env):
                       for s in ("left", "right")}}
     setup = _audio_phase_voices(api, ep, env, src, work, base, fake)
 
-    api.stage(eid, "selecting")
     clips_path = work / "clips.json"
-    if not clips_path.exists():
-        if fake:
-            clips_path.write_text(json.dumps(fake_clips(duration, count), indent=2))
-        else:
-            podclip_run("select", session)
+    review = env.get("SCRIPT_REVIEW", "1") != "0"
+    if review:
+        # Same flow as video (task 11): propose a script and wait, or carry on with the approved one.
+        if not phase_script(api, ep, env, session, work, {"duration": duration}, fake, count):
+            return
+    else:
+        api.stage(eid, "selecting")
+        if not clips_path.exists():
+            if fake:
+                clips_path.write_text(json.dumps(fake_clips(duration, count), indent=2))
+            else:
+                podclip_run("select", session)
     clips = json.loads(clips_path.read_text())
     if not clips:
         clips_path.unlink()
@@ -893,8 +899,11 @@ def process_audio(api: Api, ep: dict, env):
 
     api.stage(eid, "cutting")
     profile = "balanced"
+    approved = ep.get("script") if review and isinstance(ep.get("script"), dict) \
+        and ep["script"].get("status") == "approved" else None
     if fake:
-        editlib.save(fake_edit(duration, profile, None), work / "edit.json")
+        # real tighten reads the approved tangents from work/script.json; the fake takes them directly
+        editlib.save(fake_edit(duration, profile, None, (approved or {}).get("tangents")), work / "edit.json")
     else:
         if not (work / "levels.json").exists():
             podclip_run("levels", session)
@@ -903,7 +912,11 @@ def process_audio(api: Api, ep: dict, env):
     api.stage(eid, "writing")
     out.mkdir(parents=True, exist_ok=True)
     if fake:
-        (out / "episode.json").write_text(json.dumps(fake_meta(ep.get("title") or ""), indent=1))
+        meta = fake_meta(ep.get("title") or "")
+        if approved:
+            meta.update({k: approved[k] for k in ("title", "alternatives", "summary", "chapters", "tags")
+                         if approved.get(k)})
+        (out / "episode.json").write_text(json.dumps(meta, indent=1))
     else:
         podclip_run("summarize", session)
     loud = {"integrated_lufs": None, "true_peak_db": None} if fake else loudness_stats(src)

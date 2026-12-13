@@ -14,6 +14,11 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
+  APNS_KEY_P8?: string;
+  APNS_KEY_ID?: string;
+  APNS_TEAM_ID?: string;
+  APNS_TOPIC?: string;
+  APNS_SANDBOX?: string;
   NOTIFY_EMAILS?: string;
   NOTIFY_FROM?: string;
   APP_URL?: string;
@@ -857,6 +862,18 @@ route("POST", "/api/push/unsubscribe", async (req, env) => {
   const b = await body(req);
   if (typeof b.endpoint !== "string" || !b.endpoint) throw new HttpError(400, "endpoint required");
   await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(b.endpoint).run();
+  return json({ ok: true });
+});
+
+route("POST", "/api/push/apns", async (req, env) => {
+  const b = await body(req);
+  if (typeof b.token !== "string" || !/^[0-9a-fA-F]{32,200}$/.test(b.token)) throw new HttpError(400, "token must be a hex string of 32-200 characters");
+  await env.DB.prepare("INSERT INTO apns_devices (token,created_at) VALUES (?,?) ON CONFLICT(token) DO NOTHING").bind(b.token.toLowerCase(), now()).run();
+  return json({ ok: true });
+});
+
+route("DELETE", "/api/push/apns/:token", async (_req, env, p) => {
+  await env.DB.prepare("DELETE FROM apns_devices WHERE token=?").bind(p[0].toLowerCase()).run();
   return json({ ok: true });
 });
 

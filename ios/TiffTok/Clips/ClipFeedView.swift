@@ -50,7 +50,7 @@ struct ClipFeedView: View {
         .sheet(item: $model.share) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
-        .alert("TiffTok", isPresented: Binding(
+        .alert(AppInfo.name, isPresented: Binding(
             get: { model.message != nil }, set: { if !$0 { model.message = nil } })
         ) {
             Button("OK", role: .cancel) {}

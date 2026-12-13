@@ -4,3 +4,4 @@ DerivedData
 xcuserdata
 .swiftpm
 TiffTok/Info.plist
+TiffTok/TiffTok.entitlements
