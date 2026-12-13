@@ -73,7 +73,7 @@ def test_fit_aspect_and_bounds():
 
 def test_captions_highlight_each_word():
     w = [Word(0.0, 0.3, "Hello", "a"), Word(0.35, 0.7, "world.", "a"), Word(1.0, 1.3, "Next", "b")]
-    ass = captions.build(w, 0, 2, Captions(), 1080, 1920)
+    ass = captions.build(w, 0, 2, Captions(highlight="FFD400"), 1080, 1920)
     events = [l for l in ass.splitlines() if l.startswith("Dialogue")]
     assert len(events) == 3
     assert "{\\c&H00D4FF&}HELLO{\\r} WORLD." in events[0]
@@ -114,3 +114,16 @@ def test_logo_corners_never_inside_reels_ui():
     assert logo_position("bl", 48) == ("65", "H-h-422")
     assert logo_position("br", 300) == ("W-w-300", "H-h-422")
     assert logo_position("tl", 65, 0.5) == ("32", "125")  # preview scale
+
+
+def test_default_style_is_p2p():
+    """Bundled Anton font, purple highlight and hook box; the font file ships with the package."""
+    from podclip import render
+    from podclip.config import Brand
+    ass = captions.build([Word(0.0, 0.3, "Hi", "a")], 0, 1, Captions(), 1080, 1920)
+    assert "Style: Default,Anton,112,&H00FFFFFF,&H00F21F9B," in ass
+    hook = captions.brand({"hook": "Big lift"}, Brand(), 1080, 1920, 10)
+    style = next(l for l in hook.splitlines() if l.startswith("Style: Hook"))
+    assert style.startswith("Style: Hook,Anton,96,&H00FFFFFF,") and "&H00D4127A" in style
+    assert ",0,-1,0,0,100,100," in style  # not faux-bold, italic
+    assert (render.FONTS / "Anton-Regular.ttf").is_file()

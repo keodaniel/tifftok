@@ -74,7 +74,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{c.font},{c.size},{_ass_color(c.color)},{hi},&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,{c.outline},0,2,60,60,{c.margin_v},1
+Style: Default,{c.font},{c.size},{_ass_color(c.color)},{hi},&H00000000,&H80000000,{-1 if c.bold else 0},0,0,0,100,100,0,0,1,{c.outline},0,2,60,60,{c.margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -125,6 +125,13 @@ def wrap(text: str, max_chars: int, max_lines: int = 2) -> list[str]:
     return lines
 
 
+_NARROW = {"anton": 0.46, "bebas neue": 0.42, "oswald": 0.5}  # condensed fonts fit more letters per line
+
+
+def _letter_em(font: str) -> float:
+    return _NARROW.get(font.strip().lower(), 0.62)
+
+
 def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_bottom: int = 0) -> str:
     """Hook title over the first `hook_seconds` and optional end text over the last `end_seconds`.
 
@@ -132,10 +139,10 @@ def brand(clip: dict, b: Brand, width: int, height: int, duration: float, logo_b
     hook = str(clip.get("hook") or "").strip()
     margin_v = max(b.hook_margin_v, round((logo_bottom + 40) * height / 1920) if logo_bottom else 0)
     box = bool(b.hook_box)
-    hook_style = (f"Style: Hook,DejaVu Sans,{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
+    hook_style = (f"Style: Hook,{b.hook_font},{b.hook_size},{_ass_color(b.hook_color)},&H00FFFFFF,"
                   f"{_ass_color(b.hook_box) if box else '&H00000000'},"
                   f"{_ass_color(b.hook_box) if box else '&H80000000'},"
-                  f"-1,0,0,0,100,100,0,0,{3 if box else 1},{18 if box else 6},0,8,60,60,{margin_v},1")
+                  f"{-1 if b.hook_bold else 0},{-1 if b.hook_italic else 0},0,0,100,100,0,0,{4 if box else 1},{18 if box else 6},0,8,60,60,{margin_v},1")
     end_style = hook_style.replace("Style: Hook", "Style: End")
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -152,8 +159,8 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    # about 0.62 em per bold uppercase letter, inside 60 px side margins and the box padding
-    max_chars = max(8, int((width - 120 - (36 if box else 0)) / (b.hook_size * 0.62)))
+    # average em per uppercase letter, inside 60 px side margins and the box padding
+    max_chars = max(8, int((width - 120 - (36 if box else 0)) / (b.hook_size * _letter_em(b.hook_font))))
 
     def event(style: str, text: str, start: float, end: float) -> str:
         t = "\\N".join(_clean(x, True) for x in wrap(text, max_chars))

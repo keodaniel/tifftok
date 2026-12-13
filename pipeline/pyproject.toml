@@ -19,3 +19,6 @@ podclip = "podclip.cli:main"
 
 [tool.setuptools]
 packages = ["podclip"]
+
+[tool.setuptools.package-data]
+podclip = ["fonts/*.ttf", "fonts/*.txt"]

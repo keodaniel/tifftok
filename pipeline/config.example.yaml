@@ -62,25 +62,28 @@ rules:
 
 captions:
   enabled: true
-  font: DejaVu Sans
-  size: 80
+  font: Anton               # bundled (OFL); any installed font works
+  bold: false
+  size: 112
   max_words: 4
   uppercase: true
   color: FFFFFF
-  highlight: FFD400
+  highlight: 9B1FF2          # P2P purple
   margin_v: 560
 
 # brand:                    # logo + hook title + end text (all optional)
 #   logo: brand/logo.png     # transparent PNG; "" = no logo
 #   logo_corner: tl          # tl | tr | bl | br
-#   logo_width: 180          # px at 1080 wide
+#   logo_width: 260          # px at 1080 wide
 #   logo_margin: 65          # px from the edges; never inside Instagram's UI bands
 #   logo_opacity: 0.9
 #   hook_title: true         # the clip's "hook" over the first hook_seconds
 #   hook_seconds: 2.5
-#   hook_size: 76
+#   hook_font: Anton
+#   hook_italic: true
+#   hook_size: 96
 #   hook_color: FFFFFF
-#   hook_box: CC0000         # "" = outline only
+#   hook_box: 7A12D4         # "" = outline only
 #   hook_margin_v: 300
 #   end_text: "Follow @tanktiff for more"
 #   end_seconds: 2.0
