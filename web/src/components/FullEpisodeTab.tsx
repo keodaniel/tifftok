@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/full.css';
-import { hostNameFor, useHosts } from '../hosts';
+import { hostNameFor } from '../hosts';
+import { useShow } from '../shows';
 import {
   editSrtUrl, editVideoUrl, getEdit, getSetup, getTranscript, patchEdit, startEdit,
   type EditCut, type EditInfo, type EditProfile, type Status, type Word,
@@ -22,7 +23,7 @@ const WAITING: Status[] = ['uploading', 'queued', 'processing', 'waiting_setup']
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function FullEpisodeTab({ id, episodeStatus }: { id: string; episodeStatus?: Status }) {
+export default function FullEpisodeTab({ id, episodeStatus, showId }: { id: string; episodeStatus?: Status; showId?: string }) {
   const [info, setInfo] = useState<EditInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -107,7 +108,7 @@ export default function FullEpisodeTab({ id, episodeStatus }: { id: string; epis
       )}
 
       {info && status === 'ready' && (
-        <ReadyView key={info.generation} id={id} info={info} onRerender={() => setTick((t) => t + 1)} onStart={start} setErr={setErr} />
+        <ReadyView key={info.generation} id={id} showId={showId} info={info} onRerender={() => setTick((t) => t + 1)} onStart={start} setErr={setErr} />
       )}
     </>
   );
@@ -137,9 +138,10 @@ function Progress({ info }: { info: EditInfo }) {
 }
 
 function ReadyView({
-  id, info, onRerender, onStart, setErr,
+  id, showId, info, onRerender, onStart, setErr,
 }: {
   id: string;
+  showId?: string;
   info: EditInfo;
   onRerender: () => void;
   onStart: (p?: EditProfile) => Promise<void>;
@@ -166,6 +168,7 @@ function ReadyView({
       <Downloads id={id} info={info} title={info.meta?.title} />
       {cutsData && (
         <CutsView
+          showId={showId}
           id={id}
           info={info}
           videoRef={videoRef}
@@ -345,9 +348,10 @@ function MetaEditor({
 }
 
 function CutsView({
-  id, info, videoRef, onRerender, setErr,
+  id, showId, info, videoRef, onRerender, setErr,
 }: {
   id: string;
+  showId?: string;
   info: EditInfo;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   onRerender: () => void;
@@ -419,7 +423,7 @@ function CutsView({
       {words === undefined && <p className="muted">Loading the transcript…</p>}
 
       {words && (
-        <Transcript episodeId={id} words={words} cuts={cuts} restored={restored} totals={totals} onTap={onCutTap} />
+        <Transcript episodeId={id} showId={showId} words={words} cuts={cuts} restored={restored} totals={totals} onTap={onCutTap} />
       )}
 
       {words === null && (
@@ -484,9 +488,10 @@ function CutsView({
 }
 
 function Transcript({
-  episodeId, words, cuts, restored, totals, onTap,
+  episodeId, showId, words, cuts, restored, totals, onTap,
 }: {
   episodeId: string;
+  showId?: string;
   words: Word[];
   cuts: EditCut[];
   restored: ReadonlySet<string>;
@@ -496,7 +501,7 @@ function Transcript({
   const rootRef = useRef<HTMLDivElement>(null);
   const next = useRef({ filler: -1, pause: -1, tangent: -1 });
   const paras = useMemo(() => paragraphs(transcriptWithCuts(words, cuts, restored)), [words, cuts, restored]);
-  const hosts = useHosts();
+  const show = useShow(showId);
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   useEffect(() => {
     let alive = true;
@@ -538,7 +543,7 @@ function Transcript({
       </p>
       <div className="card tx-body" onClick={onClick}>
         {paras.map((p, i) => (
-          <ParagraphView key={i} p={p} name={hostNameFor(p.speaker, who.voices, who.swap, hosts)} />
+          <ParagraphView key={i} p={p} name={hostNameFor(p.speaker, who.voices, who.swap, show)} />
         ))}
       </div>
     </div>

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from . import llm
+from .brief import brief, display_name
 from .edit import Timeline
 from .transcript import Word, sentences
 
@@ -10,6 +11,7 @@ MIN_GAP = 10.0
 PROMPT = """You are helping publish a podcast episode to YouTube. Below is the transcript of the edited episode,
 one sentence per line: [mm:ss] SPEAKER: text. Stamps are in the final video's time.
 
+{brief}
 Write:
 - title: a specific, curiosity-driving title, at most 70 characters, no clickbait lies;
 - alternatives: {n_alt} other title options;
@@ -110,11 +112,11 @@ def summarize(cfg, words: list[Word], edit: dict) -> dict:
         out["warning"] = "no transcript"
         return out
     try:
-        speaker = getattr(cfg, "speaker_of", lambda s: None)
+        speaker = lambda s: display_name(cfg, s)  # noqa: E731
         text = "\n".join(f"[{int(round(t)) // 60:02d}:{int(round(t)) % 60:02d}] {speaker(sp) or sp}: {tx}"
                          for t, sp, tx in sents)
         n_ch = "3-8" if dur >= 600 else "3-5"
-        prompt = PROMPT.format(n_alt=3, chapters=n_ch, minutes=dur / 60, transcript=text)
+        prompt = PROMPT.format(brief=brief(cfg), n_alt=3, chapters=n_ch, minutes=dur / 60, transcript=text)
         r = llm.parse_json(llm.ask(cfg, prompt, max_tokens=3000))
         if not isinstance(r, dict):
             raise ValueError("reply is not a JSON object")

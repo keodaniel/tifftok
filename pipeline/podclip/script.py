@@ -1,6 +1,6 @@
 """Episode script (task 11): one LLM pass over the whole transcript -> `work/script.json`.
 
-The script holds what the AI proposes and what Tiff decides: off-topic stretches to cut ("tangents"),
+The script holds what the AI proposes and what the reviewer decides: off-topic stretches to cut ("tangents"),
 Reel suggestions, title, summary, chapters and tags. Times are source seconds on sentence boundaries.
 Everything except `write` (the LLM call) is pure. See docs/tasks/11-script-review.md.
 """
@@ -12,8 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import llm
+from .brief import brief, categories, display_name, people
 from .config import Config
-from .select import CATEGORIES, LAYOUTS, _score, _text
+from .select import LAYOUTS, _score, _text
 from .summarize import _spaced, stamp, validate_chapters
 from .transcript import Sentence, Word, sentences
 
@@ -22,9 +23,10 @@ MIN_TANGENT = 20.0
 EDGE = 30.0           # no tangent within this many seconds of the start or end
 ALT_TITLES = 3
 
-PROMPT = """You are the editor of a podcast: two hosts talk, and the recording is raw footage. Below is the
+PROMPT = """You are the editor of a podcast: {people} talk, and the recording is raw footage. Below is the
 diarized transcript, one sentence per line: [index] [mm:ss] Speaker: text
 
+{brief}
 Do one editorial pass over the whole recording and reply with a script:
 - title: a specific, curiosity-driving title for the full episode, at most 70 characters;
 - alternatives: {n_alt} other title options;
@@ -49,14 +51,14 @@ Reply with only a JSON object, no prose. All indices refer to the [index] number
   "chapters": [{{"from": 0, "title": "Intro"}}],
   "tangents": [{{"from": <i>, "to": <j>, "topic": "<what it is about, 2-6 words>", "reason": "<one sentence: why it is unrelated>"}}],
   "reels": [{{"from": <i>, "to": <j>, "title": "<short internal name>", "hook": "<on-screen opening title>",
-             "category": "<coaching|opinion|story|funny|other>", "score": <0-100>,
+             "category": "<{categories}>", "score": <0-100>,
              "layout": "<active_speaker|split|wide>", "caption": "<Instagram caption>", "reason": "<one sentence>"}}]}}
 
 Field rules for reels:
 - hook: shown on screen over the first seconds; at most 8 words, punchy, not a copy of the first sentence.
-- category: coaching (advice, how-to), opinion (a take or argument), story (an anecdote), funny, or other.
+- category: one of {categories}; "other" when none fits.
 - score: integer 0-100, how likely this Reel is to do well (100 = very likely).
-- layout: "split" for a fast back-and-forth between the two speakers; "wide" when both are reacting, laughing, or a demo is shown; otherwise "active_speaker".
+- layout: "split" for a fast back-and-forth between the speakers; "wide" when everyone is reacting, laughing, or a demo is shown; otherwise "active_speaker".
 - caption: 1-3 sentences plus up to 3 hashtags, no emojis unless spoken in the clip.
 {previous}
 TRANSCRIPT ({minutes:.0f} min)
@@ -64,7 +66,7 @@ TRANSCRIPT ({minutes:.0f} min)
 """
 
 REVISE = """
-PREVIOUS SCRIPT. The producer reviewed it. Items are shown as [from-to] with her decision
+PREVIOUS SCRIPT. The producer reviewed it. Items are shown as [from-to] with their decision
 (tangent: cut or keep; Reel: make or skip).
 Title: {title}
 {items}
@@ -72,8 +74,8 @@ Title: {title}
 PRODUCER FEEDBACK:
 {feedback}
 
-Write a revised full script that follows the feedback. Keep a tangent she chose to keep out of the tangents
-(or mark it again only if the feedback says so); keep Reels she chose to make unless the feedback says otherwise;
+Write a revised full script that follows the feedback. Keep a tangent they chose to keep out of the tangents
+(or mark it again only if the feedback says so); keep Reels they chose to make unless the feedback says otherwise;
 you may add new items. Reply with the complete script in the same JSON format.
 """
 
@@ -84,7 +86,7 @@ def speaker_names(cfg: Config, words: list[Word]) -> dict[str, str]:
     out: dict[str, str] = {}
     for w in words:
         if w.speaker is not None and w.speaker not in out:
-            out[w.speaker] = cfg.speaker_of(w.speaker) or w.speaker
+            out[w.speaker] = display_name(cfg, w.speaker) or w.speaker
     return out
 
 
@@ -125,7 +127,8 @@ def build_prompt(sents: list[Sentence], cfg: Config, names: dict | None = None,
     block = _previous_block(previous, sents, feedback) if previous and feedback else ""
     return PROMPT.format(n_alt=ALT_TITLES, min_tangent=MIN_TANGENT, edge=EDGE, max_reels=MAX_REELS,
                          min_len=s.min_len, max_len=s.max_len, instructions=s.instructions,
-                         previous=block, minutes=dur / 60, transcript=transcript_text(sents, names))
+                         previous=block, brief=brief(cfg), people=people(cfg),
+                         categories="|".join(categories(cfg)), minutes=dur / 60, transcript=transcript_text(sents, names))
 
 
 # --- parse -------------------------------------------------------------------------------
@@ -160,6 +163,7 @@ def parse(text: str, sents: list[Sentence], cfg: Config) -> dict:
         i = _idx(c.get("from"), len(sents)) if isinstance(c, dict) else None
         if i is not None and _text(c.get("title")):
             chapters.append({"at": round(sents[i].start, 3), "title": _text(c.get("title"))})
+    cats = categories(cfg)
     tangents = []
     for t in r.get("tangents") or []:
         sp = _span(t, sents)
@@ -175,7 +179,7 @@ def parse(text: str, sents: list[Sentence], cfg: Config) -> dict:
         category, layout = _text(c.get("category")).lower(), _text(c.get("layout")).lower().replace(" ", "_")
         reels.append({"id": make_id("reel", sp[0]), "start": round(sp[0], 3), "end": round(sp[1], 3),
                       "title": _text(c.get("title")), "hook": hook,
-                      "category": category if category in CATEGORIES else "other",
+                      "category": category if category in cats else "other",
                       "score": _score(c.get("score", 50)),
                       "layout": layout if layout in LAYOUTS else "active_speaker",
                       "caption": _text(c.get("caption")) or hook, "reason": _text(c.get("reason"))})
@@ -242,7 +246,7 @@ def validate(script: dict, sents: list[Sentence], duration: float, cfg: Config) 
 
 
 def revise_ids(new: dict, old: dict) -> dict:
-    """Carry Tiff's decisions over from `old` to the items of `new` that have the same id."""
+    """Carry the reviewer's decisions over from `old` to the items of `new` that have the same id."""
     for key in ("tangents", "reels"):
         prev = {i["id"]: i.get("decision") for i in old.get(key, [])}
         for item in new.get(key, []):
@@ -317,7 +321,7 @@ def load_approved(cfg: Config) -> dict | None:
 
 
 def cut_tangents(script: dict | None) -> list[dict]:
-    """Tangents Tiff approved for cutting (source time)."""
+    """Tangents the reviewer approved for cutting (source time)."""
     return [t for t in (script or {}).get("tangents", []) if t.get("decision", "cut") == "cut"]
 
 

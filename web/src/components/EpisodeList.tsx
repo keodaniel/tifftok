@@ -2,7 +2,7 @@ import '../styles/library.css';
 import { useEffect, useRef, useState } from 'react';
 import { deleteEpisode, listEpisodes, type EpisodeSummary } from '../api';
 import { isBusy, sizeLabel, statusWord } from '../format';
-import { needsTiff } from '../setup';
+import { needsReview } from '../setup';
 import { editStatusWord } from '../fullEpisode';
 import { useUpload } from '../uploadStore';
 import { isStalledUpload } from '../project';
@@ -145,7 +145,7 @@ export default function EpisodeList() {
           </li>
         )}
         {rows.map((e) => {
-          const check = needsTiff(e.setup_status);
+          const check = needsReview(e.setup_status);
           if (isStalledUpload(e, now, uploading?.id)) {
             return (
               <li key={e.id}>

@@ -1,5 +1,5 @@
 export type Status = 'uploading' | 'queued' | 'processing' | 'waiting_setup' | 'waiting_review' | 'ready' | 'failed';
-export type SetupStatus = 'none' | 'proposed' | 'needs_tiff' | 'confirmed';
+export type SetupStatus = 'none' | 'proposed' | 'needs_review' | 'confirmed';
 export type ScriptStatus = 'none' | 'writing' | 'proposed' | 'approved';
 export type EditStatus = 'none' | 'queued' | 'processing' | 'ready' | 'failed';
 export type Stage = 'downloading' | 'checking' | 'setup' | 'transcribing' | 'voices' | 'selecting' | 'rendering' | 'uploading' | 'waiting_setup' | 'scripting' | 'waiting_review';
@@ -12,6 +12,7 @@ export interface EpisodeSummary {
   error: string | null;
   created_at: string;
   clip_count: number;
+  show_id?: string;
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
   script_status?: ScriptStatus;
@@ -28,6 +29,7 @@ export interface Episode {
   stage: Stage | null;
   error: string | null;
   swap_speakers: number;
+  show_id?: string;
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
   script_status?: ScriptStatus;
@@ -40,7 +42,8 @@ export interface Episode {
 
 export type Decision = 'approved' | 'rejected' | null;
 
-export type Category = 'coaching' | 'opinion' | 'story' | 'funny' | 'other';
+/** Categories come from the show (ai.categories); 'other' always exists. */
+export type Category = string;
 export type Layout = 'active_speaker' | 'split' | 'wide';
 
 export interface Clip {
@@ -102,7 +105,7 @@ const json = (method: string, data?: unknown): RequestInit => ({
   body: data === undefined ? undefined : JSON.stringify(data),
 });
 
-export const createEpisode = (b: { title?: string; file_name: string; size_bytes: number }) =>
+export const createEpisode = (b: { title?: string; file_name: string; size_bytes: number; show_id?: string }) =>
   request<{ id: string; part_size: number; part_count: number }>('/api/episodes', json('POST', b));
 
 export const listParts = (id: string) =>
@@ -175,7 +178,7 @@ export interface SetupData {
 
 export interface SetupInfo {
   status: SetupStatus;
-  source: 'auto' | 'previous' | 'tiff' | null;
+  source: 'auto' | 'previous' | 'user' | null;
   setup: SetupData | null;
   swap_speakers: number;
   /** File name to URL. */
@@ -282,6 +285,55 @@ export const deleteEpisode = (id: string) =>
 export interface Hosts { left: string; right: string }
 export interface Settings { hosts: Hosts }
 
+/** Old clients: the default show's left and right host names. */
 export const getSettings = () => request<Settings>('/api/settings');
 
 export const putSettings = (s: Settings) => request<Settings>('/api/settings', json('PUT', s));
+
+export const moveEpisode = (id: string, show_id: string) =>
+  request<{ episode: Episode }>(`/api/episodes/${id}`, json('PATCH', { show_id })).then((r) => r.episode);
+
+// Shows (task 13): one record per podcast.
+export type Seat = 'left' | 'right';
+export interface ShowHost { name: string; seat: Seat | null }
+export interface ShowBrand {
+  caption_font: string;
+  /** 6-digit RGB hex without "#". */
+  caption_color: string;
+  caption_highlight: string;
+  caption_uppercase: boolean;
+  hook_title: boolean;
+  hook_font: string;
+  hook_color: string;
+  hook_box: string;
+  end_text: string;
+}
+export interface ShowAi {
+  about: string;
+  tone: string;
+  categories: string[];
+  hashtags: string[];
+  keep: string;
+  cut: string;
+}
+export interface ShowClips { count: number; min_len: number; max_len: number; layout: Layout }
+export interface Show {
+  id: string;
+  name: string;
+  hosts: ShowHost[];
+  brand: ShowBrand;
+  ai: ShowAi;
+  clips: ShowClips;
+  created_at?: string;
+  updated_at?: string;
+}
+/** What a save sends: everything the settings page edits. */
+export type ShowDraft = Pick<Show, 'name' | 'hosts' | 'brand' | 'ai' | 'clips'>;
+
+export const listShows = () => request<{ shows: Show[]; default_id: string }>('/api/shows');
+export const getShow = (id: string) => request<Show>(`/api/shows/${id}`);
+export const createShow = (b: Partial<ShowDraft> & { name: string }) => request<Show>('/api/shows', json('POST', b));
+export const patchShow = (id: string, b: Partial<ShowDraft>) => request<Show>(`/api/shows/${id}`, json('PATCH', b));
+export const deleteShow = (id: string) => request<{ ok: true }>(`/api/shows/${id}`, { method: 'DELETE' });
+export const setDefaultShow = (id: string) =>
+  request<{ ok?: true; default_id?: string }>('/api/settings/default_show', json('PUT', { id }));

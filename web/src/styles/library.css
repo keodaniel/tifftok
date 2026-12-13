@@ -74,3 +74,13 @@ input.sr-only:focus-visible + .lib-new { outline: 3px solid #fff; outline-offset
   flex: none; width: 44px; height: 44px; border-radius: 22px; border: 0; background: var(--surface-2); color: var(--text);
   font-size: 1.4rem; line-height: 1; cursor: pointer;
 }
+
+/* Show picker in the upload sheet (task 13) */
+.us-shows { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 2px 16px 4px; scrollbar-width: none; }
+.us-shows::-webkit-scrollbar { display: none; }
+.us-show {
+  flex: none; min-height: 44px; max-width: 70vw; padding: 0 16px; border-radius: 22px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.us-show[aria-checked='true'] { background: var(--text); color: #111; border-color: var(--text); }

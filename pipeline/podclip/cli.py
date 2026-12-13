@@ -202,7 +202,7 @@ def cmd_run(cfg, a):
 
 
 # --- speaker setup: hosts' faces, voices, preview stills -----------------------------
-NOT_FOUND_EXIT = 2  # setup could not find both hosts: the server asks Tiff
+NOT_FOUND_EXIT = 2  # setup could not find both hosts: the server asks the user
 DEFAULT_BOXES = {"left": (0.05, 0.1, 0.4, 0.8), "right": (0.55, 0.1, 0.4, 0.8)}  # fractions, as the server's
 
 
@@ -486,9 +486,9 @@ def main(argv=None):
         if name in ("render", "run"):
             p.add_argument("--layout", action="append", choices=shots.LAYOUTS,
                            help="render this framing instead of the clip's, to out/<id>.<layout>.mp4 (repeatable)")
-    p = sub.add_parser("script", help="one LLM pass -> work/script.json for Tiff's review")
+    p = sub.add_parser("script", help="one LLM pass -> work/script.json for review")
     p.add_argument("config")
-    p.add_argument("--feedback", help="Tiff's notes: revise the existing script")
+    p.add_argument("--feedback", help="the reviewer's notes: revise the existing script")
     p.add_argument("--clips", action="store_true", help="write clips.json from the approved script's Reels")
     for name in ("levels", "tighten", "episode-plan", "episode-render", "summarize", "episode"):
         p = sub.add_parser(name)

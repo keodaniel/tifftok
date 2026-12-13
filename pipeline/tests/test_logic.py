@@ -116,15 +116,15 @@ def test_logo_corners_never_inside_reels_ui():
     assert logo_position("tl", 65, 0.5) == ("32", "125")  # preview scale
 
 
-def test_default_style_is_p2p():
-    """Bundled Anton font, purple highlight and hook box; the font file ships with the package."""
+def test_default_style_is_neutral():
+    """Bundled Anton font, yellow highlight and dark hook box; the font file ships with the package."""
     from podclip import render
     from podclip.config import Brand
     ass = captions.build([Word(0.0, 0.3, "Hi", "a")], 0, 1, Captions(), 1080, 1920)
-    assert "Style: Default,Anton,112,&H00FFFFFF,&H00F21F9B," in ass
+    assert "Style: Default,Anton,112,&H00FFFFFF,&H000AD6FF," in ass
     hook = captions.brand({"hook": "Big lift"}, Brand(), 1080, 1920, 10)
     style = next(l for l in hook.splitlines() if l.startswith("Style: Hook"))
-    assert style.startswith("Style: Hook,Anton,96,&H00FFFFFF,") and "&H00D4127A" in style
+    assert style.startswith("Style: Hook,Anton,96,&H00FFFFFF,") and "&H001E1C1C" in style
     assert ",0,0,0,0,100,100,0,0,4," in style  # not faux-bold, upright (italic overhangs the box), one box
     assert (render.FONTS / "Anton-Regular.ttf").is_file()
 

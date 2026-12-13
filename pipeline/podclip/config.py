@@ -44,7 +44,7 @@ class Captions:
     max_chars: int = 18         # Anton is narrow: 18 letters at 112 px fit inside the side margins
     uppercase: bool = True
     color: str = "FFFFFF"       # RGB hex
-    highlight: str = "9B1FF2"   # RGB hex, the word being spoken (P2P purple)
+    highlight: str = "FFD60A"   # RGB hex, the word being spoken
     outline: int = 7
     margin_v: int = 560         # px from bottom; keeps clear of Instagram's UI
 
@@ -63,9 +63,9 @@ class Brand:
     hook_italic: bool = False   # libass sizes the box on upright glyphs: italic text overhangs its right edge
     hook_size: int = 96
     hook_color: str = "FFFFFF"
-    hook_box: str = "7A12D4"    # colour of the box behind the hook (P2P purple); "" = outline only
+    hook_box: str = "1C1C1E"    # colour of the box behind the hook; "" = outline only
     hook_margin_v: int = 300    # px from the top (pushed below a top-corner logo)
-    end_text: str = ""          # e.g. "Follow @tanktiff for more"; shown over the last end_seconds
+    end_text: str = ""          # e.g. "Follow us for more"; shown over the last end_seconds
     end_seconds: float = 2.0
 
 
@@ -88,7 +88,7 @@ class Selection:
     count: int = 5
     min_len: float = 25.0
     max_len: float = 60.0
-    instructions: str = ""               # extra guidance, e.g. "favor coaching takeaways"
+    instructions: str = ""               # extra guidance, e.g. "favor practical takeaways"
 
 
 @dataclass
@@ -113,6 +113,22 @@ class Edit:
     chunk_seconds: float = 300.0        # video rendered in chunks of about this length
 
 
+DEFAULT_CATEGORIES = ["advice", "opinion", "story", "funny", "other"]
+
+
+@dataclass
+class Show:
+    """What the podcast is, for prompts. Everything is optional; empty means no brief."""
+    name: str = ""
+    about: str = ""
+    tone: str = ""
+    categories: list[str] = field(default_factory=lambda: list(DEFAULT_CATEGORIES))
+    hashtags: list[str] = field(default_factory=list)
+    keep: str = ""                       # always keep this kind of moment
+    cut: str = ""                        # always cut this kind of moment
+    hosts: list[dict] = field(default_factory=list)  # [{"name": ..., "seat": "left" | "right" | None}]
+
+
 @dataclass
 class Config:
     sources: dict[str, Source]
@@ -128,6 +144,7 @@ class Config:
     selection: Selection = field(default_factory=Selection)
     transcription: Transcription = field(default_factory=Transcription)
     edit: Edit = field(default_factory=Edit)
+    show: Show = field(default_factory=Show)
     base_dir: Path = Path(".")
 
     # --- resolved paths -------------------------------------------------
@@ -213,7 +230,7 @@ def load(path: str | Path) -> Config:
         if sp.box is not None and len(sp.box) != 4:
             raise ValueError(f"speakers.{name}.box must be [x, y, w, h]")
     sections = {"rules": Rules, "captions": Captions, "output": Output, "brand": Brand,
-                "selection": Selection, "transcription": Transcription, "edit": Edit}
+                "selection": Selection, "transcription": Transcription, "edit": Edit, "show": Show}
     kwargs = {k: _build(c, raw.pop(k, None), k) for k, c in sections.items()}
     cfg = Config(sources=sources, speakers=speakers, base_dir=path.parent.resolve(), **kwargs, **raw)
     if cfg.brand.logo_corner not in ("tl", "tr", "bl", "br"):

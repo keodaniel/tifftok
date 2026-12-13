@@ -1,7 +1,7 @@
 """Input check: is the source a plain H.264 SDR file the pipeline can handle?
 
 `probe` runs ffprobe; `problems` (blocking) and `warnings` (not blocking) are pure and return
-plain-English messages for Tiff.
+plain-English messages for the user.
 """
 from __future__ import annotations
 

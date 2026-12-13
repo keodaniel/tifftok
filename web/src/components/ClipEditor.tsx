@@ -8,7 +8,8 @@ import {
   clipWords, contextWords, edgeQuote, endAt, isRenderDirty, nudgeEnd, nudgeStart, renderFields, startAt,
   type ClipWord, type TrimResult,
 } from '../editor';
-import { hostNameFor, useHosts } from '../hosts';
+import { hostNameFor } from '../hosts';
+import { useShow } from '../shows';
 import { LAYOUT_NAMES, mmssd } from '../format';
 
 const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
@@ -32,7 +33,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const [caption, setCaption] = useState('');
   const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sheet, setSheet] = useState<ClipWord | null>(null);
-  const hosts = useHosts();
+  const show = useShow(episode?.show_id);
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   const [busy, setBusy] = useState(false);
   const [videoKey, setVideoKey] = useState(0);
@@ -320,7 +321,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
                   {w === cws[0] && ctx.before.length > 0 && <span className="ctx-label ctx-rule">Clip starts</span>}
                   {w === ctx.after[0] && <span className="ctx-label ctx-rule">Clip ends · after the clip…</span>}
                   {(k === 0 || allWords[k - 1].speaker !== w.speaker) && w.speaker && (
-                    <span className="spk" aria-hidden="true">{hostNameFor(w.speaker, who.voices, who.swap, hosts)}</span>
+                    <span className="spk" aria-hidden="true">{hostNameFor(w.speaker, who.voices, who.swap, show)}</span>
                   )}
                   <button
                     type="button"

@@ -3,7 +3,7 @@ import { deleteEpisode, type ReprocessMode } from '../api';
 import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, onRename, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, shows, showId, onMove, onRename, onSwap, onRun, onClose }: {
   id: string;
   title: string;
   /** Check framing, swap, re-render and the like (only when the episode is ready or failed). */
@@ -11,6 +11,10 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
   /** Show "Open the script" (task 11) once the episode's script is approved. */
   scriptApproved?: boolean;
   onRename: () => void;
+  /** Other shows this episode could belong to (empty when there is only one). */
+  shows: { id: string; name: string }[];
+  showId?: string;
+  onMove: (showId: string) => Promise<void>;
   clipCount: number;
   busy: boolean;
   onSwap: () => Promise<void>;
@@ -20,6 +24,7 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
   const [pending, setPending] = useState<ReprocessMode | null>(null);
   const [working, setWorking] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [delErr, setDelErr] = useState<string | null>(null);
 
   const doDelete = async () => {
@@ -54,7 +59,22 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
     <div className="sheet-wrap">
       <div className="sheet-backdrop" onClick={onClose} />
       <div className="sheet" role="dialog" aria-modal="true" aria-label="Project options">
-        {confirmDelete ? (
+        {moving ? (
+          <>
+            <h2>Move to a show</h2>
+            <p className="muted small">The show decides host names, caption look and how the AI edits. Clips you already made keep their look until you re-render.</p>
+            <ul className="pj-menu">
+              {shows.map((s) => (
+                <li key={s.id}>
+                  <button className="pj-row" disabled={working || s.id === showId} onClick={() => run(() => onMove(s.id))}>
+                    {s.name}{s.id === showId && <span className="muted">Current show</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="btn-row"><button className="btn" onClick={() => setMoving(false)}>Back</button></div>
+          </>
+        ) : confirmDelete ? (
           <>
             <h2>{`Delete ${title}?`}</h2>
             <p className="muted">This removes the video, all clips and the full episode. It can't be undone.</p>
@@ -83,6 +103,13 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
               <li>
                 <button className="pj-row" onClick={() => { onClose(); onRename(); }}>Rename</button>
               </li>
+              {shows.length > 1 && (
+                <li>
+                  <button className="pj-row" onClick={() => setMoving(true)}>
+                    Move to another show<span className="muted">{shows.find((s) => s.id === showId)?.name ?? 'Choose a show'}</span>
+                  </button>
+                </li>
+              )}
               {scriptApproved && (
                 <li>
                   <a className="pj-row" href={`#/e/${id}/script`} onClick={onClose}>

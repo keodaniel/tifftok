@@ -95,6 +95,8 @@ describe("full episode edit", () => {
     const first = await claim();
     expect(first.clip?.id).toBe(clip.id);
     const second = await claim();
+    expect(second.edit.show).toMatchObject({ id: "default" });
+    delete second.edit.show;
     expect(second.edit).toEqual({
       id, title: "My Episode", size_bytes: 100, swap_speakers: 0, profile: "light",
       restored: ["cdeadbeef"], generation: 1, setup, script: null,
@@ -136,7 +138,7 @@ describe("full episode edit", () => {
     expect((await rg.arrayBuffer()).byteLength).toBe(10);
   });
 
-  it("keeps Tiff's meta on the next done, and cleans old generations", async () => {
+  it("keeps the user's meta on the next done, and cleans old generations", async () => {
     await drain();
     const id = await readyEpisode();
     await startEdit(id);

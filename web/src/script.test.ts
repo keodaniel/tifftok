@@ -102,9 +102,19 @@ describe('decisions and navigation', () => {
 describe('speakerNames', () => {
   const voices = { SPEAKER_00: 'left', SPEAKER_01: 'right' };
   it('maps seats to host names, honoring swap', () => {
+    const show = { hosts: [{ name: 'Sam', seat: 'left' as const }, { name: 'Jo', seat: 'right' as const }] };
+    const n = speakerNames(voices, 0, ['SPEAKER_00', 'SPEAKER_01'], show);
+    expect([n('SPEAKER_00'), n('SPEAKER_01'), n(null)]).toEqual(['Sam', 'Jo', '']);
+    expect(speakerNames(voices, 1, [], show)('SPEAKER_00')).toBe('Jo');
+  });
+  it('uses the neutral defaults without a show', () => {
     const n = speakerNames(voices, 0, ['SPEAKER_00', 'SPEAKER_01']);
-    expect([n('SPEAKER_00'), n('SPEAKER_01'), n(null)]).toEqual(['Wes', 'Tiff', '']);
-    expect(speakerNames(voices, 1, [])('SPEAKER_00')).toBe('Tiff');
+    expect([n('SPEAKER_00'), n('SPEAKER_01')]).toEqual(['Host 1', 'Host 2']);
+  });
+  it('names a third voice after the first off-camera host', () => {
+    const show = { hosts: [{ name: 'Sam', seat: 'left' as const }, { name: 'Jo', seat: 'right' as const }, { name: 'Alex', seat: null }] };
+    const n = speakerNames(voices, 0, ['SPEAKER_00', 'SPEAKER_01', 'SPEAKER_02'], show);
+    expect(n('SPEAKER_02')).toBe('Alex');
   });
   it('falls back to Speaker N', () => {
     const n = speakerNames(undefined, 0, ['SPEAKER_01', 'SPEAKER_00']);

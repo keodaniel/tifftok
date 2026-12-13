@@ -36,7 +36,48 @@ def test_snap_minimal_clip_gets_defaults_and_orders_by_start():
 
 
 def test_prompt_formats_and_lists_fields():
-    p = select.PROMPT.format(count=5, min_len=30, max_len=90, instructions="", transcript="[0.0] a: hi.")
-    for k in ("category", "score", "layout", "caption", "reason", "coaching|opinion", "split", "wide", "8 words"):
+    p = select.PROMPT.format(count=5, min_len=30, max_len=90, instructions="", transcript="[0.0] a: hi.",
+                             brief="", categories="advice|opinion", people="the hosts")
+    for k in ("category", "score", "layout", "caption", "reason", "advice|opinion", "split", "wide", "8 words"):
         assert k in p
     assert "[0.0] a: hi." in p and "{" in p and "{{" not in p
+
+
+def _show_cfg():
+    from podclip.config import Show, Speaker
+    cfg = Config(sources={}, speakers={"a": Speaker(source="s"), "b": Speaker(source="s")},
+                 speaker_map={"SPEAKER_00": "a", "SPEAKER_01": "b"})
+    cfg.show = Show(name="Lift Talk", about="Strength training chat", tone="dry", categories=["tip", "rant"],
+                    hashtags=["lifting"], keep="PR attempts", cut="sponsor reads",
+                    hosts=[{"name": "Ann", "seat": "left"}, {"name": "Bo", "seat": "right"}])
+    return cfg
+
+
+def test_prompt_includes_show_brief_categories_and_host_names(monkeypatch):
+    cfg, seen = _show_cfg(), {}
+    monkeypatch.setattr(select, "ask", lambda c, p: seen.setdefault("p", p) and "[]")
+    select.select(cfg, [Word(i * 0.5, i * 0.5 + 0.4, "end." if i % 20 == 19 else f"w{i}", "SPEAKER_00") for i in range(40)])
+    p = seen["p"]
+    for k in ("Show: Lift Talk", "About: Strength training chat", "Tone: dry", "Always keep: PR attempts",
+              "Always cut: sponsor reads", "#lifting", "Hosts: Ann, Bo", "tip|rant|other", "2 people", "Ann:"):
+        assert k in p, k
+    assert "coaching" not in p
+
+
+def test_unset_show_has_no_brief_and_unknown_category_becomes_other():
+    from podclip.brief import brief, categories
+    cfg = Config(sources={}, speakers={})
+    assert brief(cfg) == "" and categories(cfg) == ("advice", "opinion", "story", "funny", "other")
+    raw = [{"start": 0, "end": 30, "category": "coaching"}, {"start": 40, "end": 70, "category": "tip"}]
+    cs = select.snap(raw, sents(), 20, 60, categories(_show_cfg()))
+    assert [c["category"] for c in cs] == ["other", "tip"]
+
+
+def test_config_loads_show_section(tmp_path):
+    from podclip import config
+    f = tmp_path / "s.yaml"
+    f.write_text("sources: {a: x.mp4}\nspeakers: {l: {source: a}}\nshow:\n  name: N\n  keep: k\n"
+                 "  hosts: [{name: A, seat: left}]\n")
+    cfg = config.load(f)
+    assert cfg.show.name == "N" and cfg.show.keep == "k" and cfg.show.hosts == [{"name": "A", "seat": "left"}]
+    assert cfg.show.categories[-1] == "other"

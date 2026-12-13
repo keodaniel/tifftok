@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getEpisode, renameEpisode, reprocessEpisode, swapSpeakers, type Clip, type Episode, type ReprocessMode } from '../api';
+import { getEpisode, moveEpisode, renameEpisode, reprocessEpisode, swapSpeakers, type Clip, type Episode, type ReprocessMode } from '../api';
 import { isBusy, statusWord } from '../format';
-import { needsTiff } from '../setup';
+import { needsReview } from '../setup';
 import { STEP_STAGES, stepIndex } from '../project';
 import ClipGrid from './ClipGrid';
 import FullEpisodeTab from './FullEpisodeTab';
 import ProjectMenu from './ProjectMenu';
 import ProjectTabs from './ProjectTabs';
+import { useShows } from '../shows';
 import '../styles/project.css';
 
 export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: 'clips' | 'full' }) {
@@ -17,6 +18,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [renameErr, setRenameErr] = useState<string | null>(null);
+  const { shows } = useShows();
   const field = useRef<HTMLInputElement>(null);
   const skipBlur = useRef(false);
 
@@ -68,7 +70,18 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
     }
   }, [id]);
 
+  const move = useCallback(async (showId: string) => {
+    try {
+      const updated = await moveEpisode(id, showId);
+      setData((d) => (d ? { ...d, episode: { ...d.episode, show_id: updated.show_id ?? showId } } : d));
+      setErr(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }, [id]);
+
   const ep = data?.episode;
+  const showName = shows.length > 1 ? shows.find((s) => s.id === ep?.show_id)?.name : undefined;
   const clips = data?.clips ?? [];
   const processing = ep?.status === 'processing' || ep?.status === 'uploading';
   const waitingSetup = ep?.status === 'waiting_setup';
@@ -147,6 +160,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
       ) : (
         <h1 className="pj-title">{err ? 'Episode' : 'Loading…'}</h1>
       )}
+      {showName && <p className="pj-show">{showName}</p>}
       {renameErr && <p className="pj-err" role="alert">{renameErr}</p>}
 
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
@@ -166,7 +180,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
         </div>
       )}
 
-      {ep && needsTiff(ep.setup_status) && (
+      {ep && needsReview(ep.setup_status) && (
         <a className="card setup-banner pj-cta" href={`#/e/${id}/setup`}>
           <strong>{waitingSetup ? 'Check who’s where' : 'Check the framing'}</strong>
           <span>
@@ -188,7 +202,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
 
       {ep && <ProjectTabs id={id} tab={tab} clipCount={clips.length} editStatus={ep.edit_status} />}
 
-      {ep && tab === 'full' && <FullEpisodeTab id={id} episodeStatus={ep.status} />}
+      {ep && tab === 'full' && <FullEpisodeTab id={id} episodeStatus={ep.status} showId={ep.show_id} />}
 
       {ep && tab === 'clips' && (
         <>
@@ -212,7 +226,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
       )}
 
       {menu && ep && (
-        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
+        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} shows={shows} showId={ep.show_id} onMove={move} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
       )}
     </>
   );

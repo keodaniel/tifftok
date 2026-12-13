@@ -1,6 +1,7 @@
 import '../styles/library.css';
 import { useEffect, useRef, useState } from 'react';
 import { startUpload, titleFromFileName } from '../uploadStore';
+import { useShows } from '../shows';
 
 const ALSO_KEY = 'tt-also-full';
 const readAlso = () => {
@@ -20,6 +21,9 @@ export default function UploadSheet({ file, onClose }: { file: File; onClose: ()
   const [title, setTitle] = useState(() => titleFromFileName(file.name));
   const [also, setAlso] = useState(readAlso);
   const ref = useRef<HTMLDivElement>(null);
+  const { shows, defaultId } = useShows();
+  const [showPick, setShowPick] = useState<string | null>(null);
+  const showId = shows.find((s) => s.id === showPick)?.id ?? defaultId ?? shows[0]?.id;
 
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
@@ -37,7 +41,7 @@ export default function UploadSheet({ file, onClose }: { file: File; onClose: ()
   };
 
   const start = () => {
-    void startUpload(file, { title, alsoFull: also });
+    void startUpload(file, { title, alsoFull: also, showId });
     onClose();
   };
 
@@ -74,6 +78,19 @@ export default function UploadSheet({ file, onClose }: { file: File; onClose: ()
           onChange={(e) => setTitle(e.target.value)}
           autoComplete="off"
         />
+
+        {shows.length > 1 && (
+          <>
+            <span className="us-label" id="us-show-l">Show</span>
+            <div className="us-shows" role="radiogroup" aria-labelledby="us-show-l">
+              {shows.map((s) => (
+                <button key={s.id} type="button" role="radio" aria-checked={s.id === showId} className="us-show" onClick={() => setShowPick(s.id)}>
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         <div className="us-outputs">
           <div className="us-card is-on">

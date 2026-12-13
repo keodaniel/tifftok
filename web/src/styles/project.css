@@ -81,3 +81,4 @@
 }
 .pj-err { margin: 4px 0 8px; color: #ff8a8a; overflow-wrap: anywhere; }
 .pj-row-danger { color: #ff6b6b; font-weight: 600; }
+.pj-show { margin: 0 0 8px; font-size: 0.85rem; color: var(--muted); }

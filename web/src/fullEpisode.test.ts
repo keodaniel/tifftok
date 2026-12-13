@@ -162,7 +162,7 @@ describe('transcript helpers', () => {
     expect(savedText(372)).toBe('6 min 12 s');
     expect(savedText(45.4)).toBe('45 s');
     expect(speakerLabel('SPEAKER_00')).toBe('Speaker 1');
-    expect(speakerLabel('Tiff')).toBe('Tiff');
+    expect(speakerLabel('Jo')).toBe('Jo');
     expect(speakerLabel(null)).toBe('');
   });
   it('totals live cuts', () => {
