@@ -1,6 +1,6 @@
 # tifftok (TankTiff Clipper)
 
-Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels. Goal: replace most of her CapCut work. Full spec: `docs/spec.md`; read the section you need, not the whole file.
+Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels and a tightened 1920×1080 full episode. Goal: replace most of her CapCut work. Full spec: `docs/spec.md` (v0.3: Reels plus the full episode in landscape); read the section you need, not the whole file.
 
 ## Architecture (decided)
 - **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export. No native app unless the Safari upload test fails.
@@ -25,15 +25,8 @@ cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   #
 podclip run session.yaml                              # see pipeline/README.md
 ```
 
-## Current milestone: 1, prove the clips
-Done when Tiff compares five clips from one real episode against her CapCut versions and accepts the style. A thin web/worker/server slice was built early (2026-12-10, user request) so Tiff can test with a short upload: task 01. Not deployed yet: the user adds Cloudflare Access, API keys and the OptiPlex `.env`. Tasks, in order:
-1. ✓ **Input check** (`podclip/probe.py`, 2026-12-10). Source is H.264 SDR (no tone mapping). ffprobe the file and stop with a clear message if it isn't: codec not `h264`, or HDR (`color_transfer` arib-std-b67/smpte2084, 10-bit). The message names the iPhone fix (Camera → Formats → Most Compatible, HDR Video off).
-2. ✓ **Wide layout** (task 02). Full frame scaled to 1080 wide, centred over a blurred, cropped copy of itself. Add a per-clip `layout` override (`active_speaker | split | wide`) to the plan JSON.
-3. ✓ **Clip selection output** (task 02). 5–15 clips, 30–90 s. The LLM returns `title, hook, category, score, layout, caption, reason` (schema in spec, Processing pipeline).
-4. ✓ **Branding template** (task 02). Logo overlay (corner and size), hook title over the first 2–3 s, optional end card. Config section `brand:`.
-5. ✓ **Captions independent of shots** (task 02: `plan --force`, `podclip captions`). A subtitle fix regenerates only the `.ass`; hand-edited shot plans are kept (today `plan` rewrites both).
-6. **Verify the WhisperX step** on real audio (never run yet; API differs across versions; see `transcript.transcribe`).
-7. ✓ Render both framings (`podclip render --layout split --layout active_speaker`) (switching vs split for the whole clip) so Tiff can pick a default.
+## Status
+Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) waits only on verifying WhisperX on real audio; next to build are task 06 (speaker setup) and task 07 (full episode). Not deployed yet.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):
@@ -43,7 +36,7 @@ For any task bigger than a quick fix (several files, or more than about an hour 
    - **Haiku** for mechanical work: searches, renames, boilerplate, running the test suite and reporting results.
 3. **Run subtasks in parallel** when they touch different files and don't depend on each other's output. Run them in sequence when one needs another's result or they share a file.
 4. **Check every result before accepting it.** Read the diff, run `pytest -q` and the subtask's acceptance checks, and confirm the render output check below for anything that touches `render.py`. Send failures back to the same subagent with the specific error, or fix small issues directly.
-5. **Close out:** tick the task in the milestone list, note any spec changes in the task file, and commit with a message that names the task.
+5. **Close out:** update `docs/progress.md`, note any spec changes in the task file, and commit with a message that names the task.
 
 ## Conventions
 - Minimal dependencies (core is stdlib + PyYAML; WhisperX is an optional extra).
