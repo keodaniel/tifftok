@@ -41,6 +41,7 @@ Last updated: 2026-12-13.
 | [05](tasks/05-notifications.md) | Push notifications and email | Built (2026-12-10); deployed, push and email confirmed on real devices (2026-12-13) |
 | [06](tasks/06-speaker-setup.md) | Speaker setup before rendering: faces, previews, voice matching | Built, real-footage check passed (2026-12-13); PR 4 |
 | [07](tasks/07-full-episode.md) | Full episode in landscape: fillers and pauses out, title, chapters | Spec (2026-12-13); needs 06 (built) and milestone task 6 (done) |
+| [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 
 ## Small items (no task spec)
 - ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.
