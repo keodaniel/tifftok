@@ -122,6 +122,20 @@ public final class APIClient: @unchecked Sendable {
         try await send("PATCH", "/api/clips/\(id)", body: fields)
     }
 
+    /// Keep or skip a clip: "approved", "rejected", or nil to clear the decision.
+    public func decide(clipId: String, decision: String?) async throws {
+        struct Body: Encodable {
+            let decision: String?
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: Keys.self)
+                try c.encode(decision, forKey: .decision)  // nil encodes as JSON null
+            }
+            enum Keys: String, CodingKey { case decision }
+        }
+        _ = try await raw("POST", "/api/clips/\(clipId)/decision",
+                          body: try JSONEncoder().encode(Body(decision: decision)), contentType: "application/json")
+    }
+
     /// Fields to change on the full-episode edit: meta, restored.
     public func patchEdit(_ id: String, fields: [String: JSONValue]) async throws {
         _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
