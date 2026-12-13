@@ -6,15 +6,17 @@ import SetupPage from './components/SetupPage';
 import EpisodePage from './components/EpisodePage';
 import ScriptReview from './components/ScriptReview';
 import UploadBanner from './components/UploadBanner';
+import SettingsPage from './components/SettingsPage';
 
 export interface Route {
   id: string | null;
   clip: string | null;
-  view: 'project' | 'full' | 'setup' | 'script' | 'viewer' | 'editor';
+  view: 'project' | 'full' | 'setup' | 'script' | 'viewer' | 'editor' | 'settings';
 }
 
 export function parseHash(hash: string): Route {
   const m = hash.match(/^#\/e\/([^/?]+)(?:\/(c|v)\/([^/?]+)|\/(setup|full|script))?/);
+  if (/^#\/settings/.test(hash)) return { id: null, clip: null, view: 'settings' };
   if (!m) return { id: null, clip: null, view: 'project' };
   const id = decodeURIComponent(m[1]);
   if (m[2]) return { id, clip: decodeURIComponent(m[3]), view: m[2] === 'c' ? 'editor' : 'viewer' };
@@ -53,6 +55,8 @@ export default function App() {
             <SetupPage key={id} id={id} />
           ) : id && view === 'script' ? (
             <ScriptReview key={id} id={id} />
+          ) : view === 'settings' ? (
+            <SettingsPage />
           ) : id ? (
             <EpisodePage key={id} id={id} tab={view === 'full' ? 'full' : 'clips'} />
           ) : (

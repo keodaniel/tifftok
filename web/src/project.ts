@@ -60,3 +60,22 @@ export function editDot(s: EditStatus | undefined | null): DotColor {
   if (s === 'failed') return 'red';
   return null;
 }
+
+export const STALLED_UPLOAD_MS = 24 * 60 * 60 * 1000;
+
+/** Parses D1 timestamps ("2026-12-13 10:00:00" is UTC) and ISO strings; NaN when bad. */
+export function parseCreatedAt(s: string): number {
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ', 'T') + 'Z';
+  return Date.parse(iso);
+}
+
+/** An upload that began over 24 h ago, wasn't finished, and isn't the one running now. */
+export function isStalledUpload(
+  ep: { id: string; status: string; created_at: string },
+  now: number,
+  activeId: string | null | undefined,
+): boolean {
+  if (ep.status !== 'uploading' || ep.id === activeId) return false;
+  const t = parseCreatedAt(ep.created_at);
+  return Number.isFinite(t) && now - t > STALLED_UPLOAD_MS;
+}

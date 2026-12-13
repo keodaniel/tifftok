@@ -216,18 +216,19 @@ export function nextItemId(script: Pick<Script, 'tangents' | 'reels'>, kind: 'ta
 
 export const HOST_NAMES = { left: 'Wes', right: 'Tiff' } as const;
 
-/** Diarization label to display name: left seat is Wes, right seat is Tiff; "Speaker N" without a voice mapping. */
+/** Diarization label to display name from the host names in Settings (hosts.ts; default Wes left, Tiff right); "Speaker N" without a voice mapping. */
 export function speakerNames(
   voices: Record<string, string> | undefined,
   swap: boolean | number,
   labels: Iterable<string | null>,
+  hosts: { left: string; right: string } = HOST_NAMES,
 ): (label: string | null) => string {
   const eff = effectiveVoices(voices, swap);
   const sorted = Array.from(new Set(Array.from(labels).filter((l): l is string => !!l))).sort();
   return (label) => {
     if (!label) return '';
     const side = eff[label];
-    if (side) return HOST_NAMES[side];
+    if (side) return hosts[side];
     const i = sorted.indexOf(label);
     return `Speaker ${i < 0 ? 1 : i + 1}`;
   };

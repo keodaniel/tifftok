@@ -1,19 +1,38 @@
 import { useState } from 'react';
-import type { ReprocessMode } from '../api';
+import { deleteEpisode, type ReprocessMode } from '../api';
 import { confirmText, needsConfirm, REPROCESS_MODES } from '../reprocess';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, onRename, onSwap, onRun, onClose }: {
   id: string;
+  title: string;
+  /** Check framing, swap, re-render and the like (only when the episode is ready or failed). */
+  actions: boolean;
+  /** Show "Open the script" (task 11) once the episode's script is approved. */
+  scriptApproved?: boolean;
+  onRename: () => void;
   clipCount: number;
   busy: boolean;
-  scriptApproved?: boolean;
   onSwap: () => Promise<void>;
   onRun: (mode: ReprocessMode) => Promise<void>;
   onClose: () => void;
 }) {
   const [pending, setPending] = useState<ReprocessMode | null>(null);
   const [working, setWorking] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [delErr, setDelErr] = useState<string | null>(null);
+
+  const doDelete = async () => {
+    setWorking(true);
+    setDelErr(null);
+    try {
+      await deleteEpisode(id);
+      window.location.hash = '#/';
+    } catch (e) {
+      setDelErr(e instanceof Error ? e.message : String(e));
+      setWorking(false);
+    }
+  };
 
   const run = async (fn: () => Promise<void>) => {
     setWorking(true);
@@ -35,7 +54,17 @@ export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwa
     <div className="sheet-wrap">
       <div className="sheet-backdrop" onClick={onClose} />
       <div className="sheet" role="dialog" aria-modal="true" aria-label="Project options">
-        {pending ? (
+        {confirmDelete ? (
+          <>
+            <h2>{`Delete ${title}?`}</h2>
+            <p className="muted">This removes the video, all clips and the full episode. It can't be undone.</p>
+            {delErr && <p className="pj-err" role="alert">{delErr}</p>}
+            <div className="btn-row">
+              <button className="btn" onClick={() => { setConfirmDelete(false); setDelErr(null); }} disabled={working}>Cancel</button>
+              <button className="btn pj-danger" onClick={doDelete} disabled={working}>{working ? 'Deleting…' : 'Delete'}</button>
+            </div>
+          </>
+        ) : pending ? (
           <>
             <h2>{`Replace ${clipCount} ${clipCount === 1 ? 'clip' : 'clips'}?`}</h2>
             <p className="muted">{find(pending)?.note}</p>
@@ -51,6 +80,9 @@ export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwa
           <>
             <h2>Project options</h2>
             <ul className="pj-menu">
+              <li>
+                <button className="pj-row" onClick={() => { onClose(); onRename(); }}>Rename</button>
+              </li>
               {scriptApproved && (
                 <li>
                   <a className="pj-row" href={`#/e/${id}/script`} onClick={onClose}>
@@ -58,13 +90,13 @@ export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwa
                   </a>
                 </li>
               )}
-              <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>
-              <li>
+              {actions && <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>}
+              {actions && <li>
                 <button className="pj-row" disabled={disabled} onClick={() => run(onSwap)}>
                   Swap speakers<span className="muted">Wrong person on screen. Clips re-render.</span>
                 </button>
-              </li>
-              {REPROCESS_MODES.map((m) => (
+              </li>}
+              {actions && REPROCESS_MODES.map((m) => (
                 <li key={m.mode}>
                   <button className="pj-row" disabled={disabled} onClick={() => pickMode(m.mode)}>
                     {m.mode === 'render' ? 'Re-render clips' : m.label}
@@ -72,6 +104,9 @@ export default function ProjectMenu({ id, clipCount, busy, scriptApproved, onSwa
                   </button>
                 </li>
               ))}
+              <li>
+                <button className="pj-row pj-row-danger" disabled={working} onClick={() => setConfirmDelete(true)}>Delete episode</button>
+              </li>
             </ul>
             <div className="btn-row"><button className="btn" onClick={onClose}>Close</button></div>
           </>

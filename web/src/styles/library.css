@@ -60,3 +60,17 @@ input.sr-only:focus-visible + .lib-new { outline: 3px solid #fff; outline-offset
 .ub.is-error .ub-in { color: #ffcf8a; }
 .ub-link { flex: none; color: var(--accent); font-weight: 600; text-decoration: underline; }
 .ub-spacer { height: calc(env(safe-area-inset-top) + 44px); }
+
+/* Task 10: header gear, row thumbnails, stalled uploads */
+.lib-gear { margin-left: auto; flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border-radius: 22px; color: var(--muted); text-decoration: none; }
+.lib-gear:active { background: var(--surface-2); }
+.lib-thumb {
+  flex: none; width: 36px; height: 64px; border-radius: 6px; display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(160deg, var(--surface-2), #1f1f1f); border: 1px solid var(--line); color: var(--muted);
+  font-weight: 700; font-size: 1.1rem;
+}
+.lib-sub.is-stalled { color: #ffcf8a; }
+.lib-more {
+  flex: none; width: 44px; height: 44px; border-radius: 22px; border: 0; background: var(--surface-2); color: var(--text);
+  font-size: 1.4rem; line-height: 1; cursor: pointer;
+}

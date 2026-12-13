@@ -1,4 +1,4 @@
-import type { SetupData, SetupStatus } from './api';
+import type { Hosts, SetupData, SetupStatus } from './api';
 
 export type Side = 'left' | 'right';
 /** [x, y, w, h] as fractions of the frame. */
@@ -96,4 +96,23 @@ export function fileUrl(files: Record<string, string> | undefined, path: string 
   if (!path) return null;
   const name = path.split('/').pop()!.toLowerCase();
   return files?.[name] ?? null;
+}
+
+/** Caption for a still: "Wes (left)" for the host stills, the fixed name otherwise. */
+export function stillLabel(name: string, hosts: Hosts): string {
+  if (name === 'active_left') return `${hosts.left} (left)`;
+  if (name === 'active_right') return `${hosts.right} (right)`;
+  return STILL_NAMES[name] ?? name;
+}
+
+/** "Wes: Voice 1 · Tiff: Voice 2" under the current mapping. */
+export function voiceStatus(
+  eff: Record<string, Side>,
+  voices: Record<string, string> | undefined,
+  hosts: Hosts,
+): string {
+  return (['left', 'right'] as Side[]).map((s) => {
+    const v = voiceFor(eff, s);
+    return `${hosts[s]}: ${v ? voiceName(voices, v) : 'unknown'}`;
+  }).join(' · ');
 }

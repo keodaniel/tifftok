@@ -5,6 +5,7 @@ import {
   type Episode, type ScriptInfo, type SetupInfo, type Word,
 } from '../api';
 import { mmss } from '../format';
+import { useHosts } from '../hosts';
 import {
   approveText, buildBlocks, collapseStretch, countScript, expanderText, isWriting, nextItemId,
   paragraphsFromWords, speakerNames, summaryLines, withDecision,
@@ -183,9 +184,10 @@ export default function ScriptReview({ id }: { id: string }) {
     document.getElementById(`sr-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
 
+  const hosts = useHosts();
   const names = useMemo<Namer>(
-    () => speakerNames(setup?.setup?.voices, setup?.swap_speakers ?? ep?.swap_speakers ?? 0, (words ?? []).map((w) => w[3])),
-    [setup, ep, words],
+    () => speakerNames(setup?.setup?.voices, setup?.swap_speakers ?? ep?.swap_speakers ?? 0, (words ?? []).map((w) => w[3]), hosts),
+    [setup, ep, words, hosts],
   );
   const blocks = useMemo(
     () => (script && words ? buildBlocks(paragraphsFromWords(words), script) : null),

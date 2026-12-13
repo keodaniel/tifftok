@@ -222,3 +222,6 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
+
+/* Task 10: poster shows until the video paints */
+.vw-video, .vw video { background: #000; }

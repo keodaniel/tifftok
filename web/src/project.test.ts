@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countDecisions, editDot, filterClips, stepIndex, summaryText } from './project';
+import { countDecisions, editDot, filterClips, isStalledUpload, stepIndex, summaryText } from './project';
 
 const clips = [
   { id: 'a', decision: null }, { id: 'b', decision: 'approved' as const },
@@ -33,5 +33,14 @@ describe('project helpers', () => {
     expect(editDot('ready')).toBe('green');
     expect(editDot('failed')).toBe('red');
     expect(editDot('none')).toBeNull();
+  });
+  it('stalled uploads', () => {
+    const now = Date.parse('2026-12-13T12:00:00Z');
+    const old = { id: 'a', status: 'uploading', created_at: '2026-12-12 11:00:00' };
+    expect(isStalledUpload(old, now, null)).toBe(true);
+    expect(isStalledUpload(old, now, 'a')).toBe(false);
+    expect(isStalledUpload({ ...old, created_at: '2026-12-12T13:00:00Z' }, now, null)).toBe(false);
+    expect(isStalledUpload({ ...old, status: 'ready' }, now, null)).toBe(false);
+    expect(isStalledUpload({ ...old, created_at: 'junk' }, now, null)).toBe(false);
   });
 });

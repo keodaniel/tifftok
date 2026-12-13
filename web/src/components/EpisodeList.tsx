@@ -1,10 +1,11 @@
 import '../styles/library.css';
 import { useEffect, useRef, useState } from 'react';
-import { listEpisodes, type EpisodeSummary } from '../api';
+import { deleteEpisode, listEpisodes, type EpisodeSummary } from '../api';
 import { isBusy, sizeLabel, statusWord } from '../format';
 import { needsTiff } from '../setup';
 import { editStatusWord } from '../fullEpisode';
 import { useUpload } from '../uploadStore';
+import { isStalledUpload } from '../project';
 
 export function rowStatus(e: EpisodeSummary): string {
   const base = e.status === 'waiting_setup' ? 'Needs your check' : statusWord(e.status, e.stage, e.clip_count);
@@ -12,11 +13,62 @@ export function rowStatus(e: EpisodeSummary): string {
   return full ? `${base} · Full episode: ${full}` : base;
 }
 
+function Thumb({ title }: { title: string }) {
+  const letter = Array.from(title.trim())[0]?.toUpperCase() ?? '';
+  return <span className="lib-thumb" aria-hidden="true">{letter || '▶'}</span>;
+}
+
+function StalledSheet({ ep, onClose, onDeleted }: { ep: EpisodeSummary; onClose: () => void; onDeleted: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const del = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await deleteEpisode(ep.id);
+      onDeleted();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="sheet-wrap">
+      <div className="sheet-backdrop" onClick={onClose} />
+      <div className="sheet" role="dialog" aria-modal="true" aria-label="Upload stopped">
+        {confirm ? (
+          <>
+            <h2>{`Delete ${ep.title}?`}</h2>
+            <p className="muted">This removes the video, all clips and the full episode. It can't be undone.</p>
+            {err && <p className="pj-err" role="alert">{err}</p>}
+            <div className="btn-row">
+              <button className="btn" onClick={() => setConfirm(false)} disabled={busy}>Cancel</button>
+              <button className="btn pj-danger" onClick={del} disabled={busy}>{busy ? 'Deleting…' : 'Delete'}</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2>Upload stopped</h2>
+            <p className="muted">Resume: pick the same video from New episode.</p>
+            <ul className="pj-menu">
+              <li><button className="pj-row pj-row-danger" onClick={() => setConfirm(true)}>Delete</button></li>
+            </ul>
+            <div className="btn-row"><button className="btn" onClick={onClose}>Close</button></div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function EpisodeList() {
   const [eps, setEps] = useState<EpisodeSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const upload = useUpload();
   const reload = useRef<() => void>(() => {});
+  const [stalledSheet, setStalledSheet] = useState<EpisodeSummary | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -60,7 +112,10 @@ export default function EpisodeList() {
 
   const uploading = upload.kind === 'uploading' ? upload : null;
   // The store's row stands in for the server's "uploading" episode.
-  const rows = (eps ?? []).filter((e) => !(uploading && e.status === 'uploading'));
+  const now = Date.now();
+  const rows = (eps ?? []).filter(
+    (e) => !(uploading && e.status === 'uploading' && !isStalledUpload(e, now, uploading.id)),
+  );
   const empty = eps !== null && rows.length === 0 && !uploading;
 
   return (
@@ -91,9 +146,24 @@ export default function EpisodeList() {
         )}
         {rows.map((e) => {
           const check = needsTiff(e.setup_status);
+          if (isStalledUpload(e, now, uploading?.id)) {
+            return (
+              <li key={e.id}>
+                <div className="lib-row">
+                  <Thumb title={e.title} />
+                  <span className="lib-main">
+                    <span className="lib-title">{e.title}</span>
+                    <span className="lib-sub is-stalled">Upload stopped</span>
+                  </span>
+                  <button className="lib-more" aria-label={`Options for ${e.title}`} aria-haspopup="dialog" onClick={() => setStalledSheet(e)}>⋯</button>
+                </div>
+              </li>
+            );
+          }
           return (
             <li key={e.id}>
               <a className="lib-row" href={`#/e/${e.id}`}>
+                <Thumb title={e.title} />
                 <span className="lib-main">
                   <span className="lib-title">{e.title}</span>
                   <span className={`lib-sub is-${e.status}`}>{rowStatus(e)}</span>
@@ -105,6 +175,9 @@ export default function EpisodeList() {
           );
         })}
       </ul>
+      {stalledSheet && (
+        <StalledSheet ep={stalledSheet} onClose={() => setStalledSheet(null)} onDeleted={() => reload.current()} />
+      )}
     </section>
   );
 }
