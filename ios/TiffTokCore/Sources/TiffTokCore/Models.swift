@@ -37,6 +37,10 @@ public struct Shot: Codable, Equatable, Sendable {
     public var speakers: [String]?
     public var framing: String?
 
+    public init(start: Double, end: Double, layout: String? = nil, speakers: [String]? = nil, framing: String? = nil) {
+        self.start = start; self.end = end; self.layout = layout; self.speakers = speakers; self.framing = framing
+    }
+
     enum CodingKeys: String, CodingKey { case start, end, layout, speakers, framing }
 }
 

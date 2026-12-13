@@ -17,7 +17,11 @@ targets:
     type: application
     platform: iOS
     sources:
-      - TiffTok
+      - path: TiffTok
+        excludes:
+          - "Fonts/**"
+      - path: TiffTok/Fonts
+        buildPhase: resources
     dependencies:
       - package: TiffTokCore
         product: TiffTokCore
@@ -38,6 +42,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - Anton-Regular.ttf
+        NSPhotoLibraryAddUsageDescription: TiffTok saves the clips you export to your photo library when you choose Save Video.
         NSPhotoLibraryUsageDescription: TiffTok reads the episode video you pick so it can extract the audio and, later, render your clips on this phone.
         ITSAppUsesNonExemptEncryption: false
 schemes:
