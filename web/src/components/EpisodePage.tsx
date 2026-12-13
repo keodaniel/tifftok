@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { getEpisode, reprocessEpisode, swapSpeakers, type Clip, type Episode, type ReprocessMode } from '../api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getEpisode, renameEpisode, reprocessEpisode, swapSpeakers, type Clip, type Episode, type ReprocessMode } from '../api';
 import { isBusy, statusWord } from '../format';
 import { needsTiff } from '../setup';
 import { STEP_STAGES, stepIndex } from '../project';
@@ -14,6 +14,11 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [renameErr, setRenameErr] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const skipBlur = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -67,7 +72,40 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
   const clips = data?.clips ?? [];
   const processing = ep?.status === 'processing' || ep?.status === 'uploading';
   const waitingSetup = ep?.status === 'waiting_setup';
-  const canMenu = !!ep && (ep.status === 'ready' || ep.status === 'failed');
+  const canMenu = !!ep && ep.status !== 'uploading';
+  const canActions = !!ep && (ep.status === 'ready' || ep.status === 'failed');
+
+  const startRename = () => {
+    if (!ep) return;
+    setDraft(ep.title);
+    setRenameErr(null);
+    setEditing(true);
+  };
+  useEffect(() => {
+    if (editing) field.current?.select();
+  }, [editing]);
+  const saveRename = async () => {
+    if (!ep || !editing) return;
+    const next = draft.trim();
+    if (!next || next === ep.title) {
+      setEditing(false);
+      setRenameErr(null);
+      return;
+    }
+    const prev = data;
+    setData({ episode: { ...ep, title: next }, clips });
+    setEditing(false);
+    try {
+      const updated = await renameEpisode(id, next);
+      setData((d) => (d ? { ...d, episode: { ...d.episode, title: updated.title } } : d));
+      setRenameErr(null);
+    } catch (e) {
+      setData(prev);
+      setDraft(next);
+      setRenameErr(e instanceof Error ? e.message : String(e));
+      setEditing(true);
+    }
+  };
   const cur = ep ? stepIndex(ep.stage) : -1;
 
   return (
@@ -78,7 +116,38 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
           <button className="pj-more" aria-label="Project options" aria-haspopup="dialog" onClick={() => setMenu(true)}>⋯</button>
         )}
       </div>
-      <h1 className="pj-title">{ep?.title ?? (err ? 'Episode' : 'Loading…')}</h1>
+      {editing ? (
+        <input
+          ref={field}
+          className="pj-title-input"
+          aria-label="Episode title"
+          value={draft}
+          maxLength={120}
+          autoFocus
+          enterKeyHint="done"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+            else if (e.key === 'Escape') { skipBlur.current = true; setEditing(false); setRenameErr(null); }
+          }}
+          onBlur={() => {
+            if (skipBlur.current) { skipBlur.current = false; return; }
+            saveRename();
+          }}
+        />
+      ) : ep ? (
+        <h1 className="pj-title">
+          <button className="pj-title-btn" onClick={startRename} aria-label={`Rename ${ep.title}`}>
+            <span>{ep.title}</span>
+            <svg className="pj-pencil" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            </svg>
+          </button>
+        </h1>
+      ) : (
+        <h1 className="pj-title">{err ? 'Episode' : 'Loading…'}</h1>
+      )}
+      {renameErr && <p className="pj-err" role="alert">{renameErr}</p>}
 
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
 
@@ -135,7 +204,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
       )}
 
       {menu && ep && (
-        <ProjectMenu id={id} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
+        <ProjectMenu id={id} title={ep.title} actions={canActions} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
       )}
     </>
   );

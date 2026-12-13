@@ -73,7 +73,7 @@ export function toEdited(cuts: EditCut[], t: number): number {
 /** Where the player should start for a cut: 3 s before the join. */
 export const seekTarget = (editedAt: number) => Math.max(0, editedAt - 3);
 
-export type CutKind = 'pause' | 'filler';
+export type CutKind = 'pause' | 'filler' | 'tangent';
 
 export interface CutGroup {
   kind: CutKind;
@@ -86,6 +86,7 @@ export interface CutGroup {
 const GROUPS: { kind: CutKind; title: string }[] = [
   { kind: 'pause', title: 'Pauses' },
   { kind: 'filler', title: 'Fillers' },
+  { kind: 'tangent', title: 'Off-topic stretches' },
 ];
 
 /** Counts and seconds saved cover cuts that are in effect. `desired` (restored ids) overrides the flags. */
@@ -106,6 +107,7 @@ export function groupCuts(cuts: EditCut[], restored?: ReadonlySet<string>): CutG
 export function cutLabel(c: EditCut): string {
   const len = c.end - c.start;
   if (c.kind === 'pause') return `${len.toFixed(1)} s pause`;
+  if (c.kind === 'tangent') return `${Math.round(len)} s off-topic${c.text ? `: ${c.text}` : ''}`;
   return c.text ? `“${c.text}”` : `${len.toFixed(1)} s filler`;
 }
 
@@ -241,7 +243,19 @@ export interface PauseToken {
   cut: boolean;
 }
 
-export type TranscriptToken = WordToken | PauseToken;
+/** An off-topic stretch (kind 'tangent'): its words are grouped so a cut one can collapse into one block. */
+export interface TangentToken {
+  type: 'tangent';
+  cutId: string;
+  start: number;
+  end: number;
+  seconds: number;
+  reason: string;
+  cut: boolean;
+  words: WordToken[];
+}
+
+export type TranscriptToken = WordToken | PauseToken | TangentToken;
 
 export interface Paragraph {
   speaker: string | null;
@@ -261,14 +275,19 @@ export function transcriptWithCuts(
 ): TranscriptToken[] {
   const fillers = cuts.filter((c) => c.kind === 'filler').sort((a, b) => a.start - b.start);
   const pauses = cuts.filter((c) => c.kind === 'pause').sort((a, b) => a.start - b.start);
+  const tangents = cuts.filter((c) => c.kind === 'tangent').sort((a, b) => a.start - b.start);
   const out: TranscriptToken[] = [];
   let p = 0;
   let f = 0;
+  let g = 0;
+  let open: TangentToken | null = null;
   const pushPause = (c: EditCut) =>
     out.push({ type: 'pause', cutId: c.id, start: c.start, end: c.end, seconds: c.end - c.start, cut: !restored.has(c.id) });
   words.forEach(([start, end, text, speaker], i) => {
     while (p < pauses.length && pauses[p].start <= start) pushPause(pauses[p++]);
     const mid = (start + end) / 2;
+    while (g < tangents.length && tangents[g].end <= mid) g++;
+    const tg = g < tangents.length && tangents[g].start <= mid && mid < tangents[g].end ? tangents[g] : null;
     while (f < fillers.length && fillers[f].end <= mid) f++;
     const hit = f < fillers.length && fillers[f].start <= mid && mid < fillers[f].end ? fillers[f] : null;
     const t: WordToken = { type: 'word', i, text, start, end, speaker, cut: false };
@@ -276,6 +295,18 @@ export function transcriptWithCuts(
       t.cutId = hit.id;
       t.cut = !restored.has(hit.id);
     }
+    if (tg) {
+      if (!open || open.cutId !== tg.id) {
+        open = {
+          type: 'tangent', cutId: tg.id, start: tg.start, end: tg.end, seconds: tg.end - tg.start,
+          reason: tg.text, cut: !restored.has(tg.id), words: [],
+        };
+        out.push(open);
+      }
+      open.words.push(t);
+      return;
+    }
+    open = null;
     out.push(t);
   });
   while (p < pauses.length) pushPause(pauses[p++]);
@@ -288,7 +319,8 @@ export function paragraphs(tokens: readonly TranscriptToken[]): Paragraph[] {
   let cur: Paragraph | null = null;
   let lastEnd = 0;
   for (const t of tokens) {
-    if (t.type === 'pause') {
+    if (t.type === 'pause' || t.type === 'tangent') {
+      if (t.type === 'tangent') lastEnd = t.end;
       if (!cur) {
         cur = { speaker: null, tokens: [] };
         out.push(cur);
@@ -330,12 +362,14 @@ export function savedText(sec: number): string {
 export function cutTotals(cuts: readonly EditCut[], restored: ReadonlySet<string>) {
   let fillers = 0;
   let pauses = 0;
+  let tangents = 0;
   let saved = 0;
   for (const c of cuts) {
     if (restored.has(c.id)) continue;
     if (c.kind === 'filler') fillers++;
-    else pauses++;
+    else if (c.kind === 'pause') pauses++;
+    else tangents++;
     saved += Math.max(0, c.end - c.start);
   }
-  return { fillers, pauses, saved };
+  return { fillers, pauses, tangents, saved };
 }

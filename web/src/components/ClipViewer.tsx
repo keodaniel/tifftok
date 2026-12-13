@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { clipVideoUrl, getEpisode, setDecision, type Clip, type Decision } from '../api';
+import { clipPosterUrl, clipVideoUrl, getEpisode, setDecision, type Clip, type Decision } from '../api';
 import { CATEGORY_NAMES, mmss } from '../format';
 import { nextId, prevId, indexOfClip, swipeDirection } from '../viewer';
 import '../styles/viewer.css';
@@ -203,6 +203,7 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
             key={`${clip.id}-${clip.version}`}
             ref={videoRef}
             src={clipVideoUrl(clip.id, clip.version)}
+            poster={clip.has_poster ? clipPosterUrl(clip.id, clip.version) : undefined}
             playsInline
             autoPlay
             muted={muted}

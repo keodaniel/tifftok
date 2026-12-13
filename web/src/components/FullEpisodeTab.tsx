@@ -1,13 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/full.css';
+import { hostNameFor, useHosts } from '../hosts';
 import {
-  editSrtUrl, editVideoUrl, getEdit, getTranscript, patchEdit, startEdit,
+  editSrtUrl, editVideoUrl, getEdit, getSetup, getTranscript, patchEdit, startEdit,
   type EditCut, type EditInfo, type EditProfile, type Status, type Word,
 } from '../api';
 import {
   changedCount, chapterErrors, clock, cutLabel, descriptionText, draftFromMeta, ESTIMATE_TEXT, groupCuts,
   initialRestored, isDirty, parseClock, restoreNote, rowsToChapters, seekTarget, sortRows, stageLabel,
-  stageStep, summaryLine, toEdited, EDIT_STAGES, cutTotals, paragraphs, savedText, speakerLabel,
+  stageStep, summaryLine, toEdited, EDIT_STAGES, cutTotals, paragraphs, savedText,
   transcriptWithCuts, type ChapterRow, type MetaDraft, type Paragraph, type TranscriptToken,
 } from '../fullEpisode';
 
@@ -418,7 +419,7 @@ function CutsView({
       {words === undefined && <p className="muted">Loading the transcript…</p>}
 
       {words && (
-        <Transcript words={words} cuts={cuts} restored={restored} totals={totals} onTap={onCutTap} />
+        <Transcript episodeId={id} words={words} cuts={cuts} restored={restored} totals={totals} onTap={onCutTap} />
       )}
 
       {words === null && (
@@ -483,19 +484,29 @@ function CutsView({
 }
 
 function Transcript({
-  words, cuts, restored, totals, onTap,
+  episodeId, words, cuts, restored, totals, onTap,
 }: {
+  episodeId: string;
   words: Word[];
   cuts: EditCut[];
   restored: ReadonlySet<string>;
-  totals: { fillers: number; pauses: number; saved: number };
+  totals: { fillers: number; pauses: number; tangents: number; saved: number };
   onTap: (cutId: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const next = useRef({ filler: -1, pause: -1 });
+  const next = useRef({ filler: -1, pause: -1, tangent: -1 });
   const paras = useMemo(() => paragraphs(transcriptWithCuts(words, cuts, restored)), [words, cuts, restored]);
+  const hosts = useHosts();
+  const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
+  useEffect(() => {
+    let alive = true;
+    getSetup(episodeId)
+      .then((s) => alive && setWho({ voices: s.setup?.voices, swap: s.swap_speakers }))
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [episodeId]);
 
-  const jump = (kind: 'filler' | 'pause') => {
+  const jump = (kind: 'filler' | 'pause' | 'tangent') => {
     const els = rootRef.current?.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`);
     if (!els || els.length === 0) return;
     // Next cut below the middle of the screen, else wrap to the first.
@@ -517,6 +528,9 @@ function Transcript({
       <div className="tx-chips" role="group" aria-label="Jump to a cut">
         <button className="tx-chip" onClick={() => jump('filler')}>{totals.fillers} {totals.fillers === 1 ? 'filler' : 'fillers'}</button>
         <button className="tx-chip" onClick={() => jump('pause')}>{totals.pauses} {totals.pauses === 1 ? 'pause' : 'pauses'}</button>
+        {totals.tangents > 0 && (
+          <button className="tx-chip" onClick={() => jump('tangent')}>{totals.tangents} off-topic</button>
+        )}
         <span className="tx-chip is-static">{savedText(totals.saved)} saved</span>
       </div>
       <p className="small muted tx-hint">
@@ -524,7 +538,7 @@ function Transcript({
       </p>
       <div className="card tx-body" onClick={onClick}>
         {paras.map((p, i) => (
-          <ParagraphView key={i} p={p} />
+          <ParagraphView key={i} p={p} name={hostNameFor(p.speaker, who.voices, who.swap, hosts)} />
         ))}
       </div>
     </div>
@@ -535,11 +549,29 @@ const sameTokens = (a: TranscriptToken[], b: TranscriptToken[]) =>
   a.length === b.length && a.every((t, i) => t.cut === b[i].cut && t.start === b[i].start);
 
 const ParagraphView = memo(
-  function ParagraphView({ p }: { p: Paragraph }) {
+  function ParagraphView({ p, name }: { p: Paragraph; name: string }) {
     return (
       <p className="tx-p">
-        {p.speaker && <span className="tx-spk">{speakerLabel(p.speaker)}</span>}
+        {p.speaker && <span className="tx-spk">{name}</span>}
         {p.tokens.map((t, i) => {
+          if (t.type === 'tangent') {
+            const mins = t.seconds >= 60 ? `${Math.floor(t.seconds / 60)} min ${Math.round(t.seconds % 60)} s` : `${Math.round(t.seconds)} s`;
+            return (
+              <span key={i} className={`tx-tangent${t.cut ? ' is-cut' : ' is-restored'}`}>
+                <span className="tx-tangent-head">
+                  <span className="tx-tangent-what">
+                    <strong>{t.cut ? 'Cut: off-topic' : 'Kept: off-topic'}</strong>
+                    {` · ${mins}`}
+                    {t.reason && <span className="tx-tangent-why">{t.reason}</span>}
+                  </span>
+                  <button type="button" className="btn tx-tangent-btn" data-cut={t.cutId} data-kind="tangent" aria-pressed={!t.cut}>
+                    {t.cut ? 'Keep' : 'Cut'}
+                  </button>
+                </span>
+                {!t.cut && <span className="tx-tangent-words">{t.words.map((w) => w.text).join(' ')} </span>}
+              </span>
+            );
+          }
           if (t.type === 'pause') {
             return (
               <button
@@ -565,7 +597,7 @@ const ParagraphView = memo(
       </p>
     );
   },
-  (a, b) => a.p.speaker === b.p.speaker && sameTokens(a.p.tokens, b.p.tokens),
+  (a, b) => a.p.speaker === b.p.speaker && a.name === b.name && sameTokens(a.p.tokens, b.p.tokens),
 );
 
 function More({ onStart, current }: { onStart: (p: EditProfile) => Promise<void>; current: EditProfile }) {

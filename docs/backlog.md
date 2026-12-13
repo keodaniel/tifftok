@@ -9,7 +9,7 @@ The user is Tiff, on her iPhone, in the Home Screen app. Her loop: upload an epi
 
 ## Summary
 
-Task 09 (2026-12-13) addressed items 1, 2, 3, 4, 7 (refetch on return; no pull-to-refresh), 9 and 12. Still open: 5, 6, 8 (step bar done, no time estimate), 10, 11, 13–16.
+Task 09 (2026-12-13) addressed items 1, 2, 3, 4, 7 (refetch on return; no pull-to-refresh), 9 and 12. Task 10 addressed 5, 10, 11 (trim by tapping words; no source preview yet) and 13. Still open: 6, 8 (step bar done, no time estimate), 14–16.
 
 | # | Item | Pri | Size |
 | --- | --- | --- | --- |

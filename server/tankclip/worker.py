@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 from podclip import edit as editlib
-from podclip import faces, transcript
+from podclip import faces, render, transcript
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
 
 CHUNK = 1 << 20
@@ -205,6 +205,13 @@ class Api:
                               timeout=600) as r:
                 r.read()
 
+    def upload_poster(self, eid, key, path: Path):
+        with open(path, "rb") as f:
+            with self.request("PUT", f"/api/worker/episodes/{eid}/clips/{key}/poster", f,
+                              {"Content-Type": "image/jpeg", "Content-Length": str(path.stat().st_size)},
+                              timeout=120) as r:
+                r.read()
+
     # --- full episode edit (task 07) ---
     def edit_stage(self, eid, stage):
         print(f"[{eid}] edit stage: {stage}", flush=True)
@@ -246,6 +253,16 @@ class Api:
 
 NOT_FOUND_EXIT = 2  # podclip setup: both hosts not found
 SETUP_FILE_KEYS = ("previews", "samples")
+
+
+def send_poster(api, eid, key, video: Path):
+    """Poster JPEG next to the clip, uploaded right after the video. Never fails the job."""
+    try:
+        jpg = video.with_suffix(".jpg")
+        render.poster(video, jpg)
+        api.upload_poster(eid, key, jpg)
+    except Exception as e:  # noqa: BLE001
+        print(f"[{eid}] warning: poster for {key} failed: {e}", flush=True)
 
 
 def decide_setup_status(setup: dict, last_setup: dict | None) -> tuple[str, str]:
@@ -502,6 +519,7 @@ def process(api: Api, ep: dict, env):
         if not f.exists():
             raise JobError(f"Clip {c['id']} was not rendered")
         api.upload_clip(eid, c["id"], f)
+        send_poster(api, eid, c["id"], f)
         result.append({"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
                        "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
                        "category": c.get("category") or "other", "score": c.get("score", 50),
@@ -578,6 +596,7 @@ def process_clip(api: Api, clip: dict, env):
     if not f.exists():
         raise JobError(f"Clip {key} was not rendered")
     api.upload_clip(eid, key, f)
+    send_poster(api, eid, key, f)
     api.rendered(clip["id"])
     print(f"[{eid}] re-rendered {key}", flush=True)
 

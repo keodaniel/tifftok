@@ -46,6 +46,11 @@ export interface ClipWord {
   speaker: string | null;
   edited: boolean;
   hidden: boolean;
+  /** Word timing in source seconds, for trimming. */
+  t0: number;
+  t1: number;
+  /** Set for words outside the clip (shown dimmed, trim only). */
+  context?: 'before' | 'after';
 }
 
 /** Words inside [start, end] (by midpoint), with overrides applied. `i` indexes the full list. */
@@ -69,6 +74,8 @@ export function clipWords(
       speaker: w[3],
       edited: has && !hidden && ov !== w[2],
       hidden,
+      t0: w[0],
+      t1: w[1],
     });
   });
   return out;
@@ -106,4 +113,71 @@ export function edgeQuote(words: ClipWord[], which: 'first' | 'last', n = 6): st
   const pick = which === 'first' ? vis.slice(0, n) : vis.slice(-n);
   const t = pick.map((w) => w.text).join(' ');
   return which === 'first' ? `“${t}…”` : `“…${t}”`;
+}
+
+const endsSentence = (t: string) => /[.?!…]["')\]”’]*$/.test(t.trim());
+const midOf = (w: Word) => (w[0] + w[1]) / 2;
+
+/**
+ * Words just outside [start, end]: about two sentences (or `maxSec` seconds) before the start and after the end.
+ * Same `i` indexing as clipWords; no overrides (context words can't be edited).
+ */
+export function contextWords(
+  words: Word[],
+  start: number,
+  end: number,
+  maxSec = 15,
+): { before: ClipWord[]; after: ClipWord[] } {
+  const mk = (j: number, context: 'before' | 'after'): ClipWord => ({
+    i: j, text: words[j][2], original: words[j][2], speaker: words[j][3], edited: false, hidden: false,
+    t0: words[j][0], t1: words[j][1], context,
+  });
+  let i0 = words.findIndex((w) => midOf(w) >= start);
+  if (i0 < 0) i0 = words.length;
+  let i1 = -1;
+  words.forEach((w, j) => { if (midOf(w) <= end) i1 = j; });
+
+  const before: ClipWord[] = [];
+  let seen = 0;
+  for (let j = i0 - 1; j >= 0; j--) {
+    if (start - words[j][0] > maxSec) break;
+    if (j < i0 - 1 && endsSentence(words[j][2])) {
+      seen++;
+      if (seen >= 2) break;
+    }
+    before.unshift(mk(j, 'before'));
+  }
+
+  const after: ClipWord[] = [];
+  seen = 0;
+  for (let j = i1 + 1; j < words.length; j++) {
+    if (words[j][1] - end > maxSec) break;
+    after.push(mk(j, 'after'));
+    if (endsSentence(words[j][2])) {
+      seen++;
+      if (seen >= 2) break;
+    }
+  }
+  return { before, after };
+}
+
+export type TrimResult = { ok: true; value: number } | { ok: false; reason: string };
+
+const checkLen = (s: number, e: number): string | null =>
+  e - s < MIN_LEN - EPS ? `Clip must be at least ${MIN_LEN} s` : e - s > MAX_LEN + EPS ? `Clip can be at most ${MAX_LEN} s` : null;
+
+/** Start the clip at this word. Needs the word to begin before the current end, and a 5 to 120 s clip. */
+export function startAt(word: Word, end: number): TrimResult {
+  const value = word[0];
+  if (value >= end - EPS) return { ok: false, reason: 'Start must be before the end' };
+  const bad = checkLen(value, end);
+  return bad ? { ok: false, reason: bad } : { ok: true, value };
+}
+
+/** End the clip after this word. Needs the word to end after the current start, and a 5 to 120 s clip. */
+export function endAt(word: Word, start: number): TrimResult {
+  const value = word[1];
+  if (value <= start + EPS) return { ok: false, reason: 'End must be after the start' };
+  const bad = checkLen(start, value);
+  return bad ? { ok: false, reason: bad } : { ok: true, value };
 }

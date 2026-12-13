@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { EditCut } from './api';
+import type { EditCut, Word } from './api';
 import {
   changedCount, chapterErrors, clock, cutLabel, descriptionText, groupCuts, initialRestored, parseClock,
   seekTarget, sortRows, transcriptWithCuts, paragraphs, savedText, cutTotals, speakerLabel, stageLabel, stageStep, summaryLine, toEdited, hashtags,
+  type TangentToken,
 } from './fullEpisode';
 
 const cut = (id: string, start: number, end: number, kind: 'pause' | 'filler' = 'pause', restored = false, text = ''): EditCut => ({
@@ -166,6 +167,32 @@ describe('transcript helpers', () => {
   });
   it('totals live cuts', () => {
     const cs = [cut('a', 0, 2), cut('b', 5, 5.5, 'filler'), cut('c', 9, 10)];
-    expect(cutTotals(cs, new Set(['c']))).toEqual({ fillers: 1, pauses: 1, saved: 2.5 });
+    expect(cutTotals(cs, new Set(['c']))).toEqual({ fillers: 1, pauses: 1, tangents: 0, saved: 2.5 });
+  });
+});
+
+describe('transcriptWithCuts: off-topic stretches', () => {
+  const words: Word[] = [
+    [0, 0.5, 'hello', 'SPEAKER_00'],
+    [1, 1.5, 'random', 'SPEAKER_00'],
+    [2, 2.5, 'tangent', 'SPEAKER_00'],
+    [3, 3.5, 'back', 'SPEAKER_00'],
+  ];
+  const cuts: EditCut[] = [{ id: 't1', start: 0.9, end: 2.8, kind: 'tangent', text: 'Talks about lunch', restored: false }];
+
+  it('groups the words of a cut stretch into one block', () => {
+    const toks = transcriptWithCuts(words, cuts, new Set());
+    expect(toks.map((t) => t.type)).toEqual(['word', 'tangent', 'word']);
+    const tg = toks[1] as TangentToken;
+    expect(tg.words.map((w) => w.text)).toEqual(['random', 'tangent']);
+    expect(tg.cut).toBe(true);
+    expect(tg.reason).toBe('Talks about lunch');
+  });
+
+  it('marks a kept stretch and counts it in the totals', () => {
+    const toks = transcriptWithCuts(words, cuts, new Set(['t1']));
+    expect((toks[1] as TangentToken).cut).toBe(false);
+    expect(cutTotals(cuts, new Set()).tangents).toBe(1);
+    expect(cutTotals(cuts, new Set(['t1'])).tangents).toBe(0);
   });
 });

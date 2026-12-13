@@ -38,7 +38,7 @@
 .pj-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .pj-tile { display: block; color: inherit; text-decoration: none; min-width: 0; }
 .pj-thumb { position: relative; aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #000; }
-.pj-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pj-thumb img, .pj-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
 .pj-tile.is-skipped .pj-thumb { opacity: 0.4; }
 .pj-score, .pj-len, .pj-mark {
   position: absolute; padding: 2px 8px; border-radius: 8px; font-size: 0.8rem; font-weight: 700;
@@ -67,3 +67,17 @@
 .pj-row .muted { font-size: 0.85rem; }
 .pj-row:disabled { opacity: 0.5; }
 .pj-danger { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* Task 10: rename, delete */
+.pj-title-btn {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.pj-title-btn span { min-width: 0; }
+.pj-pencil { flex: none; color: var(--muted); opacity: 0.7; }
+.pj-title-input {
+  width: 100%; box-sizing: border-box; min-height: 48px; margin: 0 0 4px; padding: 0 12px; font: inherit; font-size: 1.25rem; font-weight: 700;
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 10px;
+}
+.pj-err { margin: 4px 0 8px; color: #ff8a8a; overflow-wrap: anywhere; }
+.pj-row-danger { color: #ff6b6b; font-weight: 600; }

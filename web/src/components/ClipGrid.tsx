@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { clipVideoUrl, type Clip } from '../api';
+import { clipPosterUrl, clipVideoUrl, type Clip } from '../api';
 import { mmss } from '../format';
 import { countDecisions, filterClips, FILTERS, summaryText, type ClipFilter } from '../project';
 import '../styles/project.css';
@@ -30,7 +30,11 @@ export default function ClipGrid({ clips, episodeId }: { clips: Clip[]; episodeI
               aria-label={c.title}
             >
               <div className="pj-thumb">
-                <video src={clipVideoUrl(c.id, c.version) + '#t=1'} preload="metadata" muted playsInline />
+                {c.has_poster ? (
+                  <img src={clipPosterUrl(c.id, c.version)} loading="lazy" alt="" />
+                ) : (
+                  <video src={clipVideoUrl(c.id, c.version) + '#t=1'} preload="metadata" muted playsInline />
+                )}
                 {c.score != null && <span className="pj-score">{c.score}</span>}
                 {c.decision === 'approved' && <span className="pj-mark kept">Kept ✓</span>}
                 {c.decision === 'rejected' && <span className="pj-mark skipped">Skipped</span>}

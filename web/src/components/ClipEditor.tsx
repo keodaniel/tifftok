@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../styles/editor.css';
 import {
-  clipVideoUrl, getEpisode, getTranscript, patchClip, renderClip,
+  clipVideoUrl, getEpisode, getSetup, getTranscript, patchClip, renderClip,
   type Clip, type Episode, type Layout, type Word,
 } from '../api';
 import {
-  clipWords, edgeQuote, isRenderDirty, nudgeEnd, nudgeStart, renderFields, type ClipWord,
+  clipWords, contextWords, edgeQuote, endAt, isRenderDirty, nudgeEnd, nudgeStart, renderFields, startAt,
+  type ClipWord, type TrimResult,
 } from '../editor';
+import { hostNameFor, useHosts } from '../hosts';
 import { LAYOUT_NAMES, mmssd } from '../format';
 
 const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
@@ -29,6 +32,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const [caption, setCaption] = useState('');
   const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sheet, setSheet] = useState<ClipWord | null>(null);
+  const hosts = useHosts();
+  const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   const [busy, setBusy] = useState(false);
   const [videoKey, setVideoKey] = useState(0);
   const savedCaption = useRef('');
@@ -48,8 +53,13 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     let alive = true;
     (async () => {
       try {
-        const [d, t] = await Promise.all([getEpisode(episodeId), getTranscript(episodeId).catch(() => null)]);
+        const [d, t, su] = await Promise.all([
+          getEpisode(episodeId),
+          getTranscript(episodeId).catch(() => null),
+          getSetup(episodeId).catch(() => null),
+        ]);
         if (!alive) return;
+        if (su) setWho({ voices: su.setup?.voices, swap: su.swap_speakers });
         const c = d.clips.find((x) => x.id === clipId);
         if (!c) throw new Error('Clip not found');
         setEpisode(d.episode);
@@ -99,6 +109,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const locked = isRendering || busy;
 
   const cws = useMemo(() => (words ? clipWords(words, start, end, overrides) : []), [words, start, end, overrides]);
+  const ctx = useMemo(() => (words ? contextWords(words, start, end, 15) : { before: [], after: [] }), [words, start, end]);
   const firstQ = edgeQuote(cws, 'first');
   const lastQ = edgeQuote(cws, 'last');
 
@@ -182,6 +193,15 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   }
 
   const len = end - start;
+  const allWords = [...ctx.before, ...cws, ...ctx.after];
+  const trimFor = (w: ClipWord): { start: TrimResult | null; end: TrimResult | null } => {
+    const raw = words?.[w.i];
+    if (!raw) return { start: null, end: null };
+    return {
+      start: w.context === 'after' || raw[0] >= end ? null : startAt(raw, end),
+      end: w.context === 'before' || raw[1] <= start ? null : endAt(raw, start),
+    };
+  };
   const failed = clip.render_status === 'failed';
   const nudge = (label: string, target: number | null, apply: (n: number) => void, text: string) => (
     <button
@@ -294,16 +314,22 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
             <p className="muted">No words in this range</p>
           ) : (
             <p className="words" aria-labelledby="sub-l">
-              {cws.map((w, k) => (
+              {ctx.before.length > 0 && <span className="ctx-label">…before the clip</span>}
+              {allWords.map((w, k) => (
                 <span key={w.i} className="word-wrap">
-                  {(k === 0 || cws[k - 1].speaker !== w.speaker) && w.speaker && (
-                    <span className="spk" aria-hidden="true">{speakerTag(w.speaker)}</span>
+                  {w === cws[0] && ctx.before.length > 0 && <span className="ctx-label ctx-rule">Clip starts</span>}
+                  {w === ctx.after[0] && <span className="ctx-label ctx-rule">Clip ends · after the clip…</span>}
+                  {(k === 0 || allWords[k - 1].speaker !== w.speaker) && w.speaker && (
+                    <span className="spk" aria-hidden="true">{hostNameFor(w.speaker, who.voices, who.swap, hosts)}</span>
                   )}
                   <button
                     type="button"
-                    className={`word${w.edited ? ' is-edited' : ''}${w.hidden ? ' is-hidden' : ''}`}
+                    className={`word${w.edited ? ' is-edited' : ''}${w.hidden ? ' is-hidden' : ''}${w.context ? ' is-context' : ''}`}
                     data-word={w.i}
-                    aria-label={w.hidden ? `${w.original}, hidden` : w.edited ? `${w.text}, edited from ${w.original}` : undefined}
+                    aria-label={
+                      w.context ? `${w.text}, ${w.context === 'before' ? 'before' : 'after'} the clip`
+                        : w.hidden ? `${w.original}, hidden` : w.edited ? `${w.text}, edited from ${w.original}` : undefined
+                    }
                     onClick={() => setSheet(w)}
                   >
                     {w.text}
@@ -339,6 +365,9 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
       {sheet && (
         <WordSheet
           word={sheet}
+          trim={trimFor(sheet)}
+          onStart={(v) => { setStart(v); setSheet(null); }}
+          onEnd={(v) => { setEnd(v); setSheet(null); }}
           onClose={() => setSheet(null)}
           onSave={(text) => { setOverride(sheet.i, text === sheet.original ? null : text); setSheet(null); }}
           onHide={() => { setOverride(sheet.i, ''); setSheet(null); }}
@@ -349,28 +378,31 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   );
 }
 
-function speakerTag(s: string): string {
-  const m = s.match(/(\d+)$/);
-  return m ? `S${Number(m[1]) + 1}` : s;
-}
-
 function WordSheet({
-  word, onClose, onSave, onHide, onUndo,
+  word, trim, onStart, onEnd, onClose, onSave, onHide, onUndo,
 }: {
   word: ClipWord;
+  trim: { start: TrimResult | null; end: TrimResult | null };
+  onStart: (v: number) => void;
+  onEnd: (v: number) => void;
   onClose: () => void;
   onSave: (t: string) => void;
   onHide: () => void;
   onUndo: () => void;
 }) {
   const [text, setText] = useState(word.hidden ? word.original : word.text);
+  const isCtx = !!word.context;
   const ref = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const opener = useRef<Element | null>(document.activeElement);
 
   useEffect(() => {
-    input.current?.focus();
-    input.current?.select();
+    if (input.current) {
+      input.current.focus();
+      input.current.select();
+    } else {
+      ref.current?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
+    }
     const back = opener.current as HTMLElement | null;
     return () => {
       // the word button may have been re-rendered: find it again
@@ -403,8 +435,30 @@ function WordSheet({
     <div className="sheet-wrap" onKeyDown={onKey}>
       <div className="sheet-backdrop" onClick={onClose} />
       <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-t" ref={ref}>
-        <h2 id="sheet-t">Edit word</h2>
-        <p className="small muted">Heard: “{word.original}”</p>
+        <h2 id="sheet-t">{isCtx ? 'Trim here' : 'Edit word'}</h2>
+        <p className="small muted">{isCtx ? `“${word.original}” is ${word.context === 'before' ? 'before' : 'after'} the clip` : `Heard: “${word.original}”`}</p>
+        {(trim.start || trim.end) && (
+          <div className="trim-actions">
+            {trim.start && (
+              <button type="button" className="btn trim-btn" disabled={!trim.start.ok} onClick={() => trim.start!.ok && onStart(trim.start!.value)}>
+                Start here
+              </button>
+            )}
+            {trim.end && (
+              <button type="button" className="btn trim-btn" disabled={!trim.end.ok} onClick={() => trim.end!.ok && onEnd(trim.end!.value)}>
+                End here
+              </button>
+            )}
+          </div>
+        )}
+        {[trim.start, trim.end].map((t, n) => t && !t.ok && (
+          <p key={n} className="small muted trim-why">{n === 0 ? 'Start here: ' : 'End here: '}{t.reason}</p>
+        ))}
+        {isCtx ? (
+          <div className="btn-row">
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          </div>
+        ) : (
         <form onSubmit={submit}>
           <label className="sr-only" htmlFor="sheet-in">Subtitle text</label>
           <input
@@ -427,6 +481,7 @@ function WordSheet({
             <button type="button" className="btn" onClick={onClose}>Cancel</button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

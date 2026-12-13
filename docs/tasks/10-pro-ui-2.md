@@ -43,3 +43,8 @@ The lead adds the `api.ts` functions and the `#/settings` route before the subta
 
 ## Acceptance (lead)
 All four suites green; local run (wrangler dev + FAKE_PIPELINE) shows posters in the grid, rename, delete, host names in editor/setup/transcript, trim-by-word; iPhone-size screenshots in the PR; migration 0008 called out in the PR.
+
+## Notes after building (2026-12-13)
+- Clip length stays 5–120 s (the Worker already caps clips at 120 s), not 180.
+- The poster route stores the poster next to the video key of the episode's *current* generation and needs only that video in R2, not a clip row: on a first run or a reprocess the OptiPlex sends video, poster, then `done`, and `done` sets `has_poster` from R2. Test: "posters sent before done".
+- The full-episode transcript also shows cuts of kind `tangent` (off-topic stretches from task 11's script) as one collapsed block with Keep / Cut.

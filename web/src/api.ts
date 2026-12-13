@@ -195,7 +195,8 @@ export interface EditCut {
   id: string;
   start: number;
   end: number;
-  kind: 'filler' | 'pause';
+  /** 'tangent': an off-topic stretch the AI script cut (text = its reason; task 11). */
+  kind: 'filler' | 'pause' | 'tangent';
   text: string;
   restored: boolean;
 }
