@@ -131,8 +131,8 @@ ios/
 - `GET /api/episodes/:id/bundle`: the bundle above.
 - Web app: an audio episode shows its clips and transcript with "Rendered on iPhone" instead of a player (no video in R2).
 
-## Open questions for DK
+## Decisions (DK, 2026-12-13)
 
-1. Bundle id and app name on the Home Screen: `com.tanktiff.tifftok`, "TiffTok"? (Can't change the bundle id after the first TestFlight upload.)
-2. Is the Apple Developer account in DK's name or Tiff's? Whoever owns it gets the TestFlight admin emails.
-3. Does Tiff record in HDR? The phone can tone-map, but Most Compatible + HDR off keeps preview and export identical to what she sees in Photos.
+1. Bundle id `com.tanktiff.tifftok`, Home Screen name "TiffTok".
+2. The Apple Developer account is DK's.
+3. Tiff records in SDR (HDR off). The app still tone-maps HDR to BT.709 on export in case an HDR file slips through.
