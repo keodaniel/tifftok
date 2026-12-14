@@ -79,7 +79,7 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ### 3. Spotify-ready audio export from the phone (saves ~15 min, S)
 
-**Why.** The episode ships audio-only on Spotify. The full-episode tab exports a 1080p video, which is the wrong product today: she'd still have to strip the audio out in another app, and the video render takes minutes. **Needs DK's OK:** on 2026-12-13 DK chose not to add an audio-only path to task 07 on the server. This is different: it's an export option on the phone, a few hours of work, and it doesn't change the server pipeline.
+**Why.** The episode ships audio-only on Spotify. The full-episode tab exports a 1080p video, which is the wrong product today: she'd still have to strip the audio out in another app, and the video render takes minutes. **Approved by DK (2026-12-14)** as a phone-only export. The 2026-12-13 call not to add an audio-only path to task 07 still holds for the server pipeline, which doesn't change.
 
 **What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet).
 
