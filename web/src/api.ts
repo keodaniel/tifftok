@@ -17,6 +17,8 @@ export interface EpisodeSummary {
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
   script_status?: ScriptStatus;
+  /** The original recording was deleted from R2; finished clips remain. */
+  source_missing?: boolean;
 }
 
 export type ReprocessMode = 'render' | 'clips' | 'full';
@@ -37,6 +39,8 @@ export interface Episode {
   setup_status?: SetupStatus;
   edit_status?: EditStatus;
   script_status?: ScriptStatus;
+  /** The original recording was deleted from R2; finished clips remain. */
+  source_missing?: boolean;
   edit_stage?: string | null;
   reprocess?: ReprocessMode | null;
   generation?: number;
