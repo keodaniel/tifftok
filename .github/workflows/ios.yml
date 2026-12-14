@@ -51,7 +51,7 @@ jobs:
   ui-tests:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ui-tests')
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90   # the suite outgrew 45 min (PRs 25 and 28 both hit it, 2026-12-14)
     steps:
       - uses: actions/checkout@v4
 
@@ -96,7 +96,7 @@ jobs:
           xcodebuild test -project TiffTok.xcodeproj -scheme TiffTok \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/R.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "Test Case|Test Suite|PERF|PODCAST_|error:|\*\* TEST" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep --line-buffered -E "Test Case|Test Suite|PERF|PODCAST_|error:|\*\* TEST" || true
           # tee ran inside a pipe; the real status comes from the log
           if grep -q "\*\* TEST FAILED \*\*" "$RUNNER_TEMP/xcodebuild.log"; then exit 1; fi
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
