@@ -374,6 +374,13 @@ class Api:
                           {"Content-Type": "application/x-subrip", "Content-Length": str(len(data))}) as r:
             r.read()
 
+    def put_edit_audio(self, eid, path: Path):
+        """Preview audio of the source timeline for the cut review queue (raw body, audio/mp4)."""
+        data = path.read_bytes()
+        with self.request("PUT", f"/api/worker/episodes/{eid}/edit/audio", data,
+                          {"Content-Type": "audio/mp4", "Content-Length": str(len(data))}, timeout=600) as r:
+            r.read()
+
     def edit_done(self, eid, meta, edit):
         self.json("POST", f"/api/worker/episodes/{eid}/edit/done", {"meta": meta, "edit": edit})
 
@@ -951,6 +958,8 @@ def process_audio(api: Api, ep: dict, env):
     else:
         if not (work / "levels.json").exists():
             podclip_run("levels", session)
+        if not (work / "vad.json").exists():
+            podclip_run("vad", session)
         podclip_run("tighten", session, "--profile", profile)
 
     api.stage(eid, "writing")
@@ -1082,7 +1091,21 @@ def fake_edit(duration: float, profile: str, restored, tangents=None) -> dict:
     for s0, e0, topic in spans:
         cuts.append({"id": editlib.cut_id("tangent", s0), "start": round(s0, 3), "end": round(e0, 3),
                      "kind": "tangent", "text": topic})
+    if duration > 9.0 and not any(s0 < 8.2 and e0 > 7.0 for s0, e0, _ in spans):
+        cuts.append({"id": editlib.cut_id("retake", 7.0), "start": 7.0, "end": 8.2, "kind": "retake",
+                     "text": "we went to"})
     cuts.sort(key=lambda c: c["start"])
+    n = 0
+    for c in cuts:
+        if c["kind"] == "retake":
+            c["tier"], c["why"] = "review", 'Sounds like a restart: "we went to"'
+        elif c["kind"] == "tangent":
+            c["tier"], c["why"] = "auto", "Approved in the script review"
+        elif (n := n + 1) % 3 == 0:
+            c["tier"] = "review"
+            c["why"] = "Long silence, maybe on purpose" if c["kind"] == "pause" else "Tight against the next word"
+        else:
+            c["tier"], c["why"] = "auto", ""
     keep, hidden, pos = [], [], 0.0
     for c in cuts:
         c["restored"] = c["id"] in restored
@@ -1096,7 +1119,7 @@ def fake_edit(duration: float, profile: str, restored, tangents=None) -> dict:
     keep = editlib.normalise(keep)
     return {"profile": profile, "source_duration": round(duration, 3),
             "duration": round(editlib.duration(keep), 3), "keep": keep, "cuts": cuts,
-            "hidden": hidden, "flags": []}
+            "hidden": hidden, "flags": [], "vad": {"used": False, "trimmed": 0, "dropped": 0}}
 
 
 FAKE_EPISODE_SECONDS = 10
@@ -1132,6 +1155,22 @@ def write_overrides_if_changed(work: Path, restored) -> bool:
             pass
     editlib.save_overrides(want, p)
     return True
+
+
+def make_preview_audio(src: Path, out: Path, fake: bool = False):
+    """Mono 24 kHz AAC of the source timeline (~22 MB/h). Fake mode falls back to a 10 s sine."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    enc = ["-ac", "1", "-ar", "24000", "-c:a", "aac", "-b:a", "48k", "-f", "ipod"]
+    if fake and not src.exists():
+        cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "10", *enc, str(out)]
+    else:
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn", *enc, str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 and fake:  # the fake source may carry no audio stream
+        cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "10", *enc, str(out)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not out.exists():
+        raise JobError(f"Could not make the preview audio: {r.stderr[-300:]}")
 
 
 def process_edit(api: Api, job: dict, env):
@@ -1176,6 +1215,8 @@ def process_edit(api: Api, job: dict, env):
     else:
         if not (work / "levels.json").exists():
             podclip_run("levels", session)
+        if not (work / "vad.json").exists():
+            podclip_run("vad", session)
         podclip_run("tighten", session, "--profile", profile)
 
     api.edit_stage(eid, "rendering")
@@ -1196,6 +1237,9 @@ def process_edit(api: Api, job: dict, env):
             raise JobError(f"{f.name} was not produced")
     api.edit_upload(eid, video)
     api.edit_srt(eid, srt)
+    preview = work / "preview.m4a"
+    make_preview_audio(src, preview, fake)
+    api.put_edit_audio(eid, preview)
     edit = {k: v for k, v in editlib.load(work / "edit.json").items() if k != "keep"}
     api.edit_done(eid, json.loads(meta_path.read_text()), edit)
     print(f"[{eid}] edit done", flush=True)

@@ -7,7 +7,8 @@ RUN apt-get update \
 
 # CPU-only PyTorch first so whisperx doesn't pull the CUDA build.
 RUN pip install --no-cache-dir torch torchaudio --index-url https://download.pytorch.org/whl/cpu \
- && pip install --no-cache-dir whisperx
+ && pip install --no-cache-dir whisperx \
+ && pip install --no-cache-dir silero-vad onnxruntime
 
 # YuNet face detector for the speaker setup (podclip falls back to Haar cascades without it).
 RUN mkdir -p /opt/models \

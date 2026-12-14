@@ -111,6 +111,8 @@ class Edit:
     enabled: bool = True
     profile: str = "balanced"           # light | balanced | tight (pause table in docs/spec.md)
     chunk_seconds: float = 300.0        # video rendered in chunks of about this length
+    auto_apply: bool = True             # false: every cut is queued for review (task 18)
+    retakes: bool = True                # cut restarted sentences as kind "retake" (task 18)
 
 
 DEFAULT_CATEGORIES = ["advice", "opinion", "story", "funny", "other"]

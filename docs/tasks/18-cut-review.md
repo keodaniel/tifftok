@@ -1,6 +1,6 @@
 # 18 · Faster full-episode edit: cut review queue, trust tiers, retakes, voice check
 
-Status: in progress (2026-12-14). Chunk B of the build order (`docs/ios-backlog.md`, "Build order: chunks"): items 4, 5, 7 and P9 (`docs/backlog.md`). Builds on task 07 (`tighten.py`, `edit.json`) and task 11 (approved tangents).
+Status: built (2026-12-14), not deployed; iPhone part pending. Chunk B of the build order (`docs/ios-backlog.md`, "Build order: chunks"): items 4, 5, 7 and P9 (`docs/backlog.md`). Builds on task 07 (`tighten.py`, `edit.json`) and task 11 (approved tangents).
 
 ## Goal
 
@@ -84,3 +84,10 @@ Later, after the server side is merged, coordinated with the chunk A thread (it 
 
 ## Real-episode check (after deploy)
 On one real episode: no pause cut inside a VAD speech segment; count of `auto` vs `review`; listen to 20 auto cuts (none should need restoring) and every retake. Then measure Tiff's review time against the item 2 timer.
+
+## As built (2026-12-14): changes from the spec above
+- **Retakes are stricter than rule 1 above**, because a retake cut is applied by default and a false one loses real content. The abandoned attempt must be at most 8 words (4 when only 2 words repeat), must not end a sentence, and must show a hesitation: a pause ≥ 0.25 s or a filler inside it, or a cut-off mark (`-`, `,`, `…`) on its last word. "I think it's great and I think we should go" is not a retake.
+- Pause tier reasons are checked in the order long, quiet (or no level measured), no voice check, trimmed. The "close to a laugh" rule only demotes a cut that would otherwise be `auto`. Tangents with an edge inside speech become `review` ("The join may clip a word").
+- `cut_feedback` rows need the cut to exist in `edit_cuts`; `cut-stats` returns 404 for an unknown show.
+- Web: "Hear what's cut" plays at most 6 s of a long cut. On iOS Safari `audio.volume` is read-only, so the cut plays at full volume there (the native app will use its own player). Swipe is built with pointer events but only the buttons and keys were driven in tests.
+- Screenshots: `/mnt/project-files/cut-review/` (project files).
