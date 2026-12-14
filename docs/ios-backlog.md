@@ -32,6 +32,7 @@ Ranked by minutes saved per day of work, with blockers first.
 | # | Item | Saves | Conf | Size | Public | Where |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Get the app onto Tiff's phone and run one real episode | gate | H | S | yes | DK, ops |
+| 1b | A way in for App Review: read-only reviewer login on a stored sample episode | 0 | H | S | blocker | Worker, app |
 | 2 | Measure the edit: per-screen timer and a one-line "how long did this take?" | gate | H | S | yes | app, Worker |
 | 3 | Spotify-ready audio export from the phone | 15 | H | S | yes | app |
 | 4 | Cut review queue: hear each cut, keep or restore in one tap | 60 | M | M | yes | app |
@@ -65,6 +66,20 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 - Run one real 1-hour episode end to end from the phone: pick, upload, script review, Reels, full episode, export. Log every crash, wait and confusing screen as new backlog items.
 
 **Done when** Tiff exports one Reel and the full episode from the phone.
+
+### 1b. A way in for App Review (blocker for public, S)
+
+**Approved by DK (2026-12-14)**, ranked right after item 1. His answers: the sample episode is the most recent P2P episode, and a separate read-only reviewer login that opens only that sample is fine.
+
+**Why.** PR 19 (task 18, open) adds a `-demo` launch mode with a fake server and sample episodes, built for simulator tests. That raises a release question the list doesn't cover: Apple's reviewer has to get past sign-in. Guideline 2.1 asks for a demo account with the backend switched on; a built-in demo mode counts only with Apple's prior approval and must show the full app ([Apple news](https://developer.apple.com/news?id=xk8d7p8c), [summary](https://newly.app/how-to/app-store-demo-account-requirement)). Today the app signs in with Cloudflare Access email codes, which a reviewer can't receive, and the backend is a home server that may be off during review. Item 16 (accounts) is the long fix; this is the small one that unblocks the first submission, and is needed even for TestFlight external testers (Beta App Review has the same rule).
+
+**What.**
+- Worker: a reviewer login that doesn't need an email code: a per-deployment service token (already the planned fallback auth, see `docs/ios.md`) entered as user name and password on the sign-in screen, that is read-only and opens only one fully processed sample episode (script, Reels, full episode): the most recent P2P episode, chosen in deployment config. No show-specific strings in the app.
+- The reviewer can't upload or change anything; every screen reads the stored episode from R2/D1, so review doesn't depend on the OptiPlex being up. Upload and edit buttons say why they're off for this account.
+- App Store Connect: credentials and a two-line walkthrough in App Review Information notes (DK).
+- Keep `-demo` as a test-only flag; don't rely on it for review unless Apple approves it.
+
+**Saves** no editing minutes. **Public:** blocker (App Review and external TestFlight). **Conf:** H. **Size:** S. **Where:** Worker, app (sign-in screen). **Reuses:** the service-token auth path; PR 19's demo mode stays for tests only.
 
 ### 2. Measure the edit (gate, S)
 
@@ -228,17 +243,7 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-### P1. A way in for App Review (blocker for public, S) — proposed 2026-12-14
-
-**Why (what's new).** PR 19 (task 18, open) adds a `-demo` launch mode with a fake server and sample episodes, built for simulator tests. That raises a release question the list doesn't cover: Apple's reviewer has to get past sign-in. Guideline 2.1 asks for a demo account with the backend switched on; a built-in demo mode counts only with Apple's prior approval and must show the full app ([Apple news](https://developer.apple.com/news?id=xk8d7p8c), [summary](https://newly.app/how-to/app-store-demo-account-requirement)). Today the app signs in with Cloudflare Access email codes, which a reviewer can't receive, and the backend is a home server that may be off during review. Item 16 (accounts) is the long fix; this is the small one that unblocks the first submission, and is needed even for TestFlight external testers (Beta App Review has the same rule).
-
-**What.**
-- Worker: a reviewer login that doesn't need an email code: a per-deployment service token (already the planned fallback auth, see `docs/ios.md`) entered as user name and password on the sign-in screen, mapped to a read-mostly "Sample show" with one fully processed episode (script, Reels, full episode). Config only; no show-specific strings in the app.
-- Uploads from that account run on a short sample, or are accepted and answered from the stored episode, so review doesn't depend on the OptiPlex being up.
-- App Store Connect: credentials and a two-line walkthrough in App Review Information notes (DK).
-- Keep `-demo` as a test-only flag; don't rely on it for review unless Apple approves it.
-
-**Saves** no editing minutes. **Public:** blocker (App Review and external TestFlight). **Conf:** H. **Size:** S. **Where:** Worker, app (sign-in screen). **Reuses:** PR 19's demo fixtures as the sample episode's data.
+(Empty. The 2026-12-14 proposal became item 1b.)
 
 ## Rejected
 
