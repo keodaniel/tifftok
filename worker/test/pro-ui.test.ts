@@ -95,6 +95,7 @@ describe("delete", () => {
 describe("settings", () => {
   it("defaults, saves, validates", async () => {
     let r = await call("/api/settings");
+    // the migration turns the seeded legacy hosts row into the default show
     expect(await r.json()).toEqual({ hosts: { left: "Wes", right: "Tiff" } });
     expect((await jreq("PUT", "/api/settings", { hosts: { left: "", right: "T" } })).status).toBe(400);
     expect((await jreq("PUT", "/api/settings", { hosts: { left: "A", right: "x".repeat(31) } })).status).toBe(400);
@@ -103,10 +104,12 @@ describe("settings", () => {
     r = await jreq("PUT", "/api/settings", { hosts: { left: " Sam ", right: "Jo" } });
     expect(await r.json()).toEqual({ hosts: { left: "Sam", right: "Jo" } });
     expect(await (await call("/api/settings")).json()).toEqual({ hosts: { left: "Sam", right: "Jo" } });
-    await E.DB.prepare("UPDATE settings SET value='not json' WHERE key='hosts'").run();
-    expect(await (await call("/api/settings")).json()).toEqual({ hosts: { left: "Wes", right: "Tiff" } });
+    // a broken or missing show falls back to neutral names
+    await E.DB.prepare("UPDATE shows SET hosts_json='not json'").run();
+    expect(await (await call("/api/settings")).json()).toEqual({ hosts: { left: "Host 1", right: "Host 2" } });
+    await E.DB.prepare("DELETE FROM shows").run();
     await E.DB.prepare("DELETE FROM settings").run();
-    expect(await (await call("/api/settings")).json()).toEqual({ hosts: { left: "Wes", right: "Tiff" } });
+    expect(await (await call("/api/settings")).json()).toEqual({ hosts: { left: "Host 1", right: "Host 2" } });
   });
 });
 

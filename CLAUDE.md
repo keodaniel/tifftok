@@ -1,6 +1,6 @@
-# tifftok (TankTiff Clipper)
+# tifftok (Podclip)
 
-Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels and a tightened 1920×1080 full episode. Goal: replace most of her CapCut work. Full spec: `docs/spec.md` (v0.3: Reels plus the full episode in landscape); read the section you need, not the whole file.
+A general podcast editor: turns a podcast recording (one iPhone, landscape, two hosts on camera, 4K H.264 SDR) into publication-ready 1080×1920 Instagram Reels and a tightened 1920×1080 full episode. Nothing in product code is specific to one podcast: hosts, look, AI guidance and clip defaults live in a **show** (task 13, `docs/tasks/13-shows.md`). The first show is P2P (`shows/p2p.json`, Tiff and Wes); keep P2P specifics in that profile and deployment config, never in code, prompts or UI copy. Full spec: `docs/spec.md` (v0.3: Reels plus the full episode in landscape); read the section you need, not the whole file.
 
 ## Architecture (decided)
 - **Web app** (React + TS PWA on Cloudflare Pages, behind Cloudflare Access): upload, review, export.
@@ -14,16 +14,17 @@ Turns Tiff's podcast recordings (one iPhone, landscape, two hosts, 4K H.264 SDR)
 - `pipeline/`: podclip (Python 3.10+, ffmpeg). Working and tested: input check (`probe.py`, `podclip check`), speaker setup (`faces.py`: `podclip setup|voices|preview`), transcript model, speaker-switch planner, ASS captions, single-pass ffmpeg render, LLM clip selection.
 - `worker/`: Cloudflare Worker (TS, no framework): API on D1 + R2 and serves `web/dist`. Deploy + Access steps: `worker/README.md`.
 - `web/`: React + TS + Vite app: upload (resumable 50 MiB parts through the Worker), clip review, and the clip editor (`#/e/<id>/c/<clipId>`: trims snapped to words, layout, on-screen title, per-word subtitle fixes, caption; re-renders one clip on the OptiPlex), Home Screen app (manifest, icons) and push notifications (`public/sw.js`: push only, no caching). Specs: `docs/tasks/0N-*.md`.
-- `server/`: `tankclip` worker for the OptiPlex (Docker Compose): polls the API, runs podclip, uploads clips. Setup: `server/README.md`.
+- `shows/`: show profiles that can be loaded into D1 (`worker/scripts/import-show.mjs`).
+- `server/`: `clipworker` (was `tankclip`) worker for the OptiPlex (Docker Compose): polls the API, runs podclip, uploads clips. Setup: `server/README.md`.
 - `ios/`: native iPhone app (SwiftUI, XcodeGen `project.yml`, `TiffTokCore` Swift package). Built only on the GitHub macOS runner (`.github/workflows/ios.yml`); no Mac here. Plan: `docs/ios.md`.
 - `docs/spec.md`: MVP spec v0.2. `docs/tasks/01-mvp-test.md`: the thin end-to-end slice for Tiff's first test (API contract, D1 schema).
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 120 tests (2 skipped)
-cd server && pip install -e . && pytest -q            # 30 tests (needs pipeline installed)
-cd web && npm install && npm test && npm run build    # 94 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 43 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 137 tests (2 skipped)
+cd server && pip install -e . && pytest -q            # 53 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 136 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 70 tests
 podclip run session.yaml                              # see pipeline/README.md
 podclip episode session.yaml                          # full episode in landscape (task 07)
 ```
@@ -31,7 +32,7 @@ podclip episode session.yaml                          # full episode in landscap
 ## Status
 Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) has all tasks done but needs a new gate (there are no CapCut versions to compare with); task 06 (speaker setup) is built and passed its real-footage check; task 07 (full episode) is built, not yet deployed or run on a real episode.
 
-**Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs `tankclip`. Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them.
+**Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs the worker (`tankclip` until the task 13 rebuild, then `clipworker`). Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):

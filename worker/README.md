@@ -13,7 +13,7 @@ npx wrangler dev                                    # http://localhost:8787
 npm test && npm run typecheck
 ```
 
-Process uploads locally: `API_URL=http://localhost:8787 WORKER_TOKEN=dev-token FAKE_PIPELINE=1 python -m tankclip.worker --once` (see `server/README.md`).
+Process uploads locally: `API_URL=http://localhost:8787 WORKER_TOKEN=dev-token FAKE_PIPELINE=1 python -m clipworker.worker --once` (see `server/README.md`).
 
 ## First deploy
 
@@ -72,3 +72,14 @@ Task 07 adds columns `edit_*` on `episodes` (migration `0007_full_edit.sql`; app
 ## Script review
 
 Task 11 adds `script_json`, `script_status` (`none | writing | proposed | approved`), `script_feedback` and `want_full` on `episodes` (migration `0009_script.sql`; apply it before deploying the code). Worker: `PUT /api/worker/episodes/:id/script` parks the episode at `waiting_review` and pushes "Script ready to review"; the claim's `episode` (and the edit claim) carries the approved `script`, plus `script_feedback` and, while revising, `script_draft`. User: `GET|PATCH /api/episodes/:id/script`, `POST .../script/revise`, `.../script/approve` (`{full?}` queues the edit too) and `.../script/reels` (`{ids}`, queues one clip render per Reel; the clip key is the Reel id). Spec: `docs/tasks/11-script-review.md`.
+
+## Shows
+
+Task 13 (`docs/tasks/13-shows.md`) adds the `shows` table and `episodes.show_id` (migration `0011_shows.sql`). The migration creates show `default` ("My podcast") from the old host names. Load a profile over it right after the migration, before deploying the code:
+
+```bash
+npx wrangler d1 migrations apply tifftok --remote
+node scripts/import-show.mjs ../shows/p2p.json --id default --remote
+```
+
+Routes: `GET|POST /api/shows`, `GET|PATCH|DELETE /api/shows/:id`, `PUT /api/settings/default_show`. `GET|PUT /api/settings` stay as a view of the default show's left/right host names for older clients. Every worker job from `/api/worker/claim` carries `show`. Setup status `needs_tiff` is now `needs_review` (an old OptiPlex worker's `needs_tiff` is still accepted).

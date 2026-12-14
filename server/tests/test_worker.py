@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from tankclip import worker
-from tankclip.worker import fake_clips, fake_edit, fake_transcript, session_config
+from clipworker import worker
+from clipworker.worker import fake_clips, fake_edit, fake_transcript, session_config
 
 
 def test_session_config_boxes_and_values():
@@ -169,7 +169,7 @@ class Stub:
     def confirm(self, **ep_over):
         """Tiff confirms: setup status flips and the API queues the episode again."""
         self.setup["status"] = "confirmed"
-        self.setup["source"] = "tiff"
+        self.setup["source"] = "user"
         self.episode.update(setup_status="confirmed", **ep_over)
         self.queue.append({"episode": self.episode})
 
@@ -209,7 +209,7 @@ def test_job_flow(stub_env, tmp_path):
     done = [b for w, b in stub.events if w == "done"]
     assert len(done) == 1 and done[0]["clips"][0]["key"] == "clip01"
     c0 = done[0]["clips"][0]
-    assert c0["caption"] == "Test caption 1. #test" and c0["category"] == "coaching"
+    assert c0["caption"] == "Test caption 1. #test" and c0["category"] == "advice"
     assert c0["score"] == 90 and c0["layout"] == "active_speaker" and c0["reason"]
     assert c0["subtitle_overrides"] == {}
     assert not [1 for w, _ in stub.events if w == "fail"]
@@ -309,17 +309,17 @@ def test_pure_setup_helpers():
     assert worker.decide_setup_status(a, None) == ("proposed", "auto")
     b["hosts"]["left"]["box"][0] += 500  # moved far more than 5% of the width
     assert worker.decide_setup_status(a, b) == ("proposed", "auto")
-    assert worker.decide_setup_status({**a, "found": False}, a) == ("needs_tiff", "auto")
+    assert worker.decide_setup_status({**a, "found": False}, a) == ("needs_review", "auto")
     assert worker.voices_status(0.9, "proposed", 0.6) == "proposed"
     assert worker.voices_status(0.9, "confirmed", 0.6) == "confirmed"
-    assert worker.voices_status(0.5, "confirmed", 0.6) == "needs_tiff"
-    assert worker.voices_status(None, "proposed", 0.6) == "needs_tiff"
+    assert worker.voices_status(0.5, "confirmed", 0.6) == "needs_review"
+    assert worker.voices_status(None, "proposed", 0.6) == "needs_review"
     assert worker.swap_voices({"SPEAKER_00": "left", "SPEAKER_01": "right"}) == {"SPEAKER_00": "right", "SPEAKER_01": "left"}
     assert worker.swap_voices(None) == {}
-    reply = {"status": "confirmed", "source": "tiff", "swap_speakers": 1,
+    reply = {"status": "confirmed", "source": "user", "swap_speakers": 1,
              "setup": {"voices": {"SPEAKER_00": "left"}, "status": "proposed", "source": "auto"}}
     c = worker.confirmed_setup(reply)
-    assert c["voices"] == {"SPEAKER_00": "right"} and c["status"] == "confirmed" and c["source"] == "tiff"
+    assert c["voices"] == {"SPEAKER_00": "right"} and c["status"] == "confirmed" and c["source"] == "user"
     assert reply["setup"]["voices"] == {"SPEAKER_00": "left"}  # input untouched
     assert worker.setup_files({"previews": {"a": "previews/Active_Left.jpg"},
                                "samples": {"SPEAKER_00": "previews/voice_SPEAKER_00.m4a"}}) == {
@@ -362,13 +362,13 @@ def test_auto_confirm_goes_straight_through(stub_env):
     assert stub.setup["status"] == "confirmed"
 
 
-def test_low_voice_confidence_needs_tiff(stub_env):
+def test_low_voice_confidence_needs_review(stub_env):
     stub, env = stub_env
     env["FAKE_VOICE_CONFIDENCE"] = "0.4"
     assert worker.run_once(env) is True
     puts = [b for w, b in stub.events if w == "setup"]
-    assert [p["status"] for p in puts] == ["proposed", "needs_tiff"]
-    assert stub.setup["status"] == "needs_tiff"
+    assert [p["status"] for p in puts] == ["proposed", "needs_review"]
+    assert stub.setup["status"] == "needs_review"
     assert [w for w, _ in stub.events].count("wait_setup") == 1
 
 
@@ -408,7 +408,7 @@ def test_setup_preview_claim_uploads_stills(stub_env, tmp_path):
     setup["voices"] = {"SPEAKER_00": "left", "SPEAKER_01": "right"}
     stub.queue[:] = [{"setup_preview": {"id": "ep1", "title": "T", "size_bytes": len(stub.source),
                                          "swap_speakers": 0, "setup": setup}}]
-    stub.setup.update(status="proposed", source="tiff")
+    stub.setup.update(status="proposed", source="user")
     assert worker.run_once(env) is True
     assert {"active_left.jpg", "active_right.jpg", "split.jpg", "wide.jpg", "land_wide.jpg"} <= set(stub.setup_files)
     put = [b for w, b in stub.events if w == "setup"]
@@ -676,13 +676,13 @@ def test_audio_episode_end_to_end(audio_env, tmp_path):
     assert worker.run_once(env) is False
 
 
-def test_audio_episode_without_mouth_track_needs_tiff(audio_env):
+def test_audio_episode_without_mouth_track_needs_review(audio_env):
     stub, env = audio_env
     stub.mouth = None
     assert worker.run_once(env) is True
     bundle = next(b for w, b in stub.events if w == "bundle")
     assert bundle["setup"]["voices"] == {}
-    assert stub.setup["status"] == "needs_tiff"
+    assert stub.setup["status"] == "needs_review"
     assert [1 for w, _ in stub.events if w == "done"]
 
 
@@ -919,6 +919,63 @@ def test_poster_failure_does_not_fail_job(stub_env, monkeypatch):
     clip_job(stub)
     assert worker.run_once(env) is True
     assert stub.uploads == ["video"] and "clip_rendered" in [w for w, _ in stub.events]
+
+
+SHOW = {"id": "s1", "name": "Lift Talk",
+        "hosts": [{"name": "Ann", "seat": "left"}, {"name": "Bo", "seat": "right"},
+                  {"name": "Cy", "seat": None}],
+        "brand": {"caption_font": "Inter", "caption_color": "EEEEEE", "caption_highlight": "00FF00",
+                  "caption_uppercase": False, "hook_title": False, "hook_font": "Inter", "hook_color": "111111",
+                  "hook_box": "FFFFFF", "end_text": "Follow us"},
+        "ai": {"about": "Lifting", "tone": "dry", "categories": ["tip", "other"], "hashtags": ["lift"],
+               "keep": "PRs", "cut": "ads"},
+        "clips": {"count": 7, "min_len": 15, "max_len": 45, "layout": "wide"}}
+
+
+def test_session_config_with_show_maps_everything(tmp_path):
+    env = {"CLIP_COUNT": "3", "BRAND_END_TEXT": "env text", "BRAND_LOGO": "/brand/logo.png"}
+    c = session_config({"show": SHOW}, 1920, 1080, env)
+    assert c["captions"] == {"font": "Inter", "color": "EEEEEE", "highlight": "00FF00", "uppercase": False}
+    assert c["brand"] == {"logo": "/brand/logo.png", "hook_title": False, "hook_font": "Inter",
+                          "hook_color": "111111", "hook_box": "FFFFFF", "end_text": "Follow us"}
+    assert c["selection"] == {"count": 7, "min_len": 15.0, "max_len": 45.0}
+    assert c["transcription"]["max_speakers"] == 3
+    assert c["show"] == {"name": "Lift Talk", "about": "Lifting", "tone": "dry", "categories": ["tip", "other"],
+                         "hashtags": ["lift"], "keep": "PRs", "cut": "ads",
+                         "hosts": [{"name": "Ann", "seat": "left"}, {"name": "Bo", "seat": "right"},
+                                   {"name": "Cy", "seat": None}]}
+    import yaml
+    from podclip import config
+    p = tmp_path / "s.yaml"
+    p.write_text(yaml.safe_dump(c))
+    cfg = config.load(p)
+    assert cfg.captions.highlight == "00FF00" and cfg.show.categories == ["tip", "other"]
+
+
+def test_session_config_show_falls_back_to_env_and_min_two_speakers():
+    show = {"name": "X", "hosts": [{"name": "A", "seat": "left"}], "brand": {"end_text": ""}}
+    c = session_config({"show": show}, 1920, 1080, {"CLIP_COUNT": "4", "BRAND_END_TEXT": "env text"})
+    assert c["selection"]["count"] == 4 and c["transcription"]["max_speakers"] == 2
+    assert c["brand"]["end_text"] == "env text" and "captions" not in c
+
+
+def test_session_config_without_show_is_unchanged():
+    c = session_config({}, 1920, 1080, {})
+    assert "show" not in c and "captions" not in c and c["transcription"]["max_speakers"] == 2
+    assert c["selection"] == {"count": 3, "min_len": 20.0, "max_len": 60.0}
+
+
+def test_with_show_finds_the_show_for_each_job_type():
+    clip = {"episode": {"id": "e", "show": SHOW}}
+    assert worker.with_show(clip, clip["episode"])["show"] is SHOW
+    assert worker.with_show({"id": "e", "show": SHOW})["show"] is SHOW
+    assert "show" not in worker.with_show({"id": "e"})
+    assert worker.with_show({"episode": {"id": "e"}, "show": SHOW}, {"id": "e"})["show"] is SHOW
+
+
+def test_setup_status_reads_old_and_new_names():
+    assert worker._status("needs_review") == "needs_review" and worker._status("needs_old") == "needs_review"
+    assert worker._status("weird") == "proposed" and worker._status("confirmed") == "confirmed"
 
 
 # --- audio + script review (task 17 part B) ---------------------------------

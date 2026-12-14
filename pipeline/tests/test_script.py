@@ -276,3 +276,16 @@ def test_cli_tighten_and_summarize_use_approved_script(tmp_path, monkeypatch):
     cli.main(["summarize", str(s)])
     meta = json.loads((tmp_path / "out" / "episode.json").read_text())
     assert meta["title"] == sc["title"]
+
+
+def test_script_prompt_has_brief_custom_categories_and_host_names():
+    from podclip.config import Show
+    cfg = cfg_for()
+    cfg.show = Show(name="Lift Talk", categories=["tip", "rant"], keep="PRs",
+                    hosts=[{"name": "Ann", "seat": "left"}, {"name": "Bo", "seat": "right"}])
+    p = S.build_prompt(SENTS, cfg, {"SPEAKER_00": "Ann"})
+    assert "Show: Lift Talk" in p and "Always keep: PRs" in p and "tip|rant|other" in p and "2 people talk" in p
+    assert "coaching" not in p
+    sc = S.parse(reply(), SENTS, cfg)
+    assert {r["category"] for r in sc["reels"]} <= {"tip", "rant", "other"}
+    assert "ABOUT THE SHOW" not in S.build_prompt(SENTS, cfg_for(), None) and "the hosts talk" in S.build_prompt(SENTS, cfg_for(), None)

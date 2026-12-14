@@ -6,7 +6,7 @@ import SetupPage from './components/SetupPage';
 import EpisodePage from './components/EpisodePage';
 import ScriptReview from './components/ScriptReview';
 import UploadBanner from './components/UploadBanner';
-import SettingsPage from './components/SettingsPage';
+import ShowSettings from './components/ShowSettings';
 
 export interface Route {
   id: string | null;
@@ -56,7 +56,7 @@ export default function App() {
           ) : id && view === 'script' ? (
             <ScriptReview key={id} id={id} />
           ) : view === 'settings' ? (
-            <SettingsPage />
+            <ShowSettings />
           ) : id ? (
             <EpisodePage key={id} id={id} tab={view === 'full' ? 'full' : 'clips'} />
           ) : (

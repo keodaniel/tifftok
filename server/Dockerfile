@@ -22,4 +22,4 @@ RUN pip install --no-cache-dir "/src/pipeline[faces]" /src/server
 
 ENV DATA_DIR=/data PYTHONUNBUFFERED=1 PODCLIP_YUNET=/opt/models/face_detection_yunet_2023mar.onnx
 VOLUME /data
-CMD ["python", "-m", "tankclip.worker"]
+CMD ["python", "-m", "clipworker.worker"]

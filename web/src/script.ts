@@ -1,5 +1,6 @@
-import type { Word } from './api';
-import { effectiveVoices } from './setup';
+import type { Show, Word } from './api';
+import { hostNameFor } from './hosts';
+import { DEFAULT_SHOW } from './showModel';
 
 export type TangentDecision = 'cut' | 'keep';
 export type ReelDecision = 'make' | 'skip';
@@ -214,21 +215,18 @@ export function nextItemId(script: Pick<Script, 'tangents' | 'reels'>, kind: 'ta
   return ids[(at + 1) % ids.length];
 }
 
-export const HOST_NAMES = { left: 'Wes', right: 'Tiff' } as const;
-
-/** Diarization label to display name from the host names in Settings (hosts.ts; default Wes left, Tiff right); "Speaker N" without a voice mapping. */
+/** Diarization label to display name from the episode's show (seat hosts, then off-camera hosts); "Speaker N" otherwise. */
 export function speakerNames(
   voices: Record<string, string> | undefined,
   swap: boolean | number,
   labels: Iterable<string | null>,
-  hosts: { left: string; right: string } = HOST_NAMES,
+  show: Pick<Show, 'hosts'> | null | undefined = DEFAULT_SHOW,
 ): (label: string | null) => string {
-  const eff = effectiveVoices(voices, swap);
   const sorted = Array.from(new Set(Array.from(labels).filter((l): l is string => !!l))).sort();
   return (label) => {
     if (!label) return '';
-    const side = eff[label];
-    if (side) return hosts[side];
+    const name = hostNameFor(label, voices, swap, show, sorted);
+    if (name !== label && !/^Speaker \d+$/.test(name)) return name;
     const i = sorted.indexOf(label);
     return `Speaker ${i < 0 ? 1 : i + 1}`;
   };

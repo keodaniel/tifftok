@@ -68,7 +68,7 @@ captions:
   max_words: 4
   uppercase: true
   color: FFFFFF
-  highlight: 9B1FF2          # P2P purple
+  highlight: FFD60A          # the word being spoken
   margin_v: 560
 
 # brand:                    # logo + hook title + end text (all optional)
@@ -83,10 +83,22 @@ captions:
 #   hook_italic: false       # true overhangs the box on the right
 #   hook_size: 96
 #   hook_color: FFFFFF
-#   hook_box: 7A12D4         # "" = outline only
+#   hook_box: 1C1C1E         # "" = outline only
 #   hook_margin_v: 300
-#   end_text: "Follow @tanktiff for more"
+#   end_text: "Follow us for more"
 #   end_seconds: 2.0
+
+# show:                     # what the podcast is: goes into every LLM prompt (all optional)
+#   name: My podcast
+#   about: Two friends talk about training and recovery.
+#   tone: warm, direct, a little funny
+#   categories: [advice, opinion, story, funny, other]   # "other" is always allowed
+#   hashtags: [podcast, fitness]
+#   keep: concrete advice and personal stories
+#   cut: housekeeping, mic checks, sponsor reads
+#   hosts:                   # seat: left | right | null (off camera)
+#     - {name: Host 1, seat: left}
+#     - {name: Host 2, seat: right}
 
 # edit:                     # full episode in landscape (task 07: podclip episode)
 #   profile: balanced        # light | balanced | tight: how hard long pauses are shortened

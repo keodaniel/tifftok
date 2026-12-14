@@ -5,6 +5,7 @@ import NotifyCard from './NotifyCard';
 import EpisodeList from './EpisodeList';
 import UploadSheet from './UploadSheet';
 import { useUpload } from '../uploadStore';
+import { APP_NAME } from '../brand';
 
 /** iOS can deliver the file well after the picker closes; only give up on focus after this long. */
 const WAIT_GIVE_UP_MS = 60_000;
@@ -48,7 +49,7 @@ export default function Home() {
   return (
     <>
       <div className="lib-head">
-        <h1>Tank Clips</h1>
+        <h1>{APP_NAME}</h1>
         <input
           ref={input}
           id="file"

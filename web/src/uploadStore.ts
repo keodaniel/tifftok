@@ -45,6 +45,8 @@ export function titleFromFileName(name: string): string {
 export interface StartOptions {
   title?: string;
   alsoFull?: boolean;
+  /** Which show the episode belongs to (default show when omitted). */
+  showId?: string;
   upload?: (file: File, opts: UploadOptions) => Promise<string>;
   startEdit?: (id: string) => Promise<unknown>;
 }
@@ -64,7 +66,7 @@ export async function startUpload(file: File, opts: StartOptions = {}): Promise<
       onProgress: (sent, total) => patch({ sent, total }),
       deps: {
         createEpisode: async (b) => {
-          const r = await createEpisode({ ...b, title });
+          const r = await createEpisode({ ...b, title, ...(opts.showId ? { show_id: opts.showId } : {}) });
           patch({ id: r.id });
           return r;
         },

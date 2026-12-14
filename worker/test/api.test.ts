@@ -250,6 +250,10 @@ describe("tifftok API", () => {
     r = await call("/api/worker/claim", { method: "POST", headers: auth });
     expect(r.status).toBe(200);
     const cj = ((await r.json()) as any).clip;
+    expect(cj.show).toMatchObject({ id: "default", name: "My podcast" });
+    expect(cj.episode.show).toEqual(cj.show);
+    delete cj.show;
+    delete cj.episode.show;
     expect(cj).toEqual({
       id: a.id, episode_id: id, key: "a", start: 12.5, end: 45, layout: "wide", hook: "New",
       subtitle_overrides: { "3": "yo", "4": "" },
@@ -381,7 +385,7 @@ describe("speaker setup", () => {
     let s = await getW(id);
     expect(s).toMatchObject({ status: "none", source: null, setup: null, swap_speakers: 0 });
     expect((await putSetup(id, SETUP, "bogus")).status).toBe(400);
-    expect((await putSetup(id, SETUP, "proposed", "tiff")).status).toBe(400);
+    expect((await putSetup(id, SETUP, "proposed", "user")).status).toBe(400);
     expect((await putSetup(id, [], "proposed")).status).toBe(400);
     expect((await putSetup("nope", SETUP)).status).toBe(404);
     expect((await putSetup(id, SETUP)).status).toBe(200);
@@ -395,7 +399,7 @@ describe("speaker setup", () => {
     expect(u).toMatchObject({ status: "proposed", source: "auto", swap_speakers: 0, setup: SETUP });
   });
 
-  it("pushes when the status becomes proposed or needs_tiff, not on repeats", async () => {
+  it("pushes when the status becomes proposed or needs_review, not on repeats", async () => {
     const id = await mk("Big Show");
     const sent: any[] = [];
     const ctx2 = { waitUntil(p: Promise<unknown>) { sent.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -406,7 +410,7 @@ describe("speaker setup", () => {
     expect(sent.length).toBe(1);
     await put("proposed");
     expect(sent.length).toBe(1);
-    await put("needs_tiff");
+    await put("needs_review");
     expect(sent.length).toBe(2);
     await put("confirmed");
     expect(sent.length).toBe(2);
@@ -414,25 +418,25 @@ describe("speaker setup", () => {
     expect(msgSetup(id, "Big Show")).toMatchObject({ title: "Check the framing for Big Show", url: `/#/e/${id}/setup` });
   });
 
-  it("merge rules: confirmed is never lowered, Tiff's hosts are kept", async () => {
+  it("merge rules: confirmed is never lowered, the user's hosts are kept", async () => {
     const id = await mk();
     await putSetup(id, SETUP, "proposed");
     expect((await jpost(`/api/episodes/${id}/setup`, { action: "confirm" })).status).toBe(200);
-    expect(await getW(id)).toMatchObject({ status: "confirmed", source: "tiff" });
+    expect(await getW(id)).toMatchObject({ status: "confirmed", source: "user" });
     await putSetup(id, { ...SETUP, voices: { SPEAKER_00: "left" } }, "proposed");
     let s = await getW(id);
     expect(s.status).toBe("confirmed");
     expect(s.setup.voices).toEqual({ SPEAKER_00: "left" });
-    await putSetup(id, SETUP, "needs_tiff");
-    expect((await getW(id)).status).toBe("needs_tiff");
+    await putSetup(id, SETUP, "needs_review");
+    expect((await getW(id)).status).toBe("needs_review");
 
-    // adjust, then the server's re-render PUT carries old boxes: Tiff's win
+    // adjust, then the server's re-render PUT carries old boxes: the user's win
     const id2 = await mk();
     await putSetup(id2, SETUP, "proposed");
     await jpost(`/api/episodes/${id2}/setup`, { action: "adjust", hosts: { left: [0.1, 0.1, 0.3, 0.8] } });
     await putSetup(id2, { ...SETUP, previews: { active_left: "new" } }, "proposed", "auto");
     s = await getW(id2);
-    expect(s).toMatchObject({ status: "proposed", source: "tiff" });
+    expect(s).toMatchObject({ status: "proposed", source: "user" });
     expect(s.setup.hosts.left.box).toEqual([384, 216, 1152, 1728]);
     expect(s.setup.hosts.right.box).toEqual(SETUP.hosts.right.box);
     expect(s.setup.previews).toEqual({ active_left: "new" });
@@ -455,8 +459,8 @@ describe("speaker setup", () => {
     expect(await r.json()).toMatchObject({ setup_status: "confirmed", status: "queued" });
     ep = (await detail(id)).episode;
     expect(ep).toMatchObject({ status: "queued", stage: null, setup_status: "confirmed" });
-    expect(await getW(id)).toMatchObject({ source: "tiff" });
-    // confirming again keeps the source (here tiff) and status
+    expect(await getW(id)).toMatchObject({ source: "user" });
+    // confirming again keeps the source (here user) and status
     expect((await jpost(`/api/episodes/${id}/setup`, { action: "confirm" })).status).toBe(200);
     {
       const c = (await (await call("/api/worker/claim", { method: "POST", headers: auth })).json()) as any;
@@ -516,7 +520,7 @@ describe("speaker setup", () => {
     const r = await adj({ left: [0.1, 0.1, 0.25, 0.75], right: [0.6, 0.1, 0.3, 0.8] });
     expect(r.status).toBe(200);
     const s = await getW(id);
-    expect(s).toMatchObject({ status: "proposed", source: "tiff" });
+    expect(s).toMatchObject({ status: "proposed", source: "user" });
     expect(s.setup.hosts.left.box).toEqual([384, 216, 960, 1620]);
     expect(s.setup.hosts.left.seen).toBe(0.9);
     expect(s.setup.hosts.right.box).toEqual([2304, 216, 1152, 1728]);

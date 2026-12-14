@@ -1,0 +1,27 @@
+{
+  "name": "P2P – Performance 2 Platform",
+  "hosts": [
+    { "name": "Wes", "seat": "left" },
+    { "name": "Tiff", "seat": "right" }
+  ],
+  "brand": {
+    "caption_font": "Anton",
+    "caption_color": "FFFFFF",
+    "caption_highlight": "9B1FF2",
+    "caption_uppercase": true,
+    "hook_title": true,
+    "hook_font": "Anton",
+    "hook_color": "FFFFFF",
+    "hook_box": "7A12D4",
+    "end_text": ""
+  },
+  "ai": {
+    "about": "",
+    "tone": "",
+    "categories": ["coaching", "opinion", "story", "funny", "other"],
+    "hashtags": [],
+    "keep": "",
+    "cut": ""
+  },
+  "clips": { "count": 3, "min_len": 20, "max_len": 60, "layout": "active_speaker" }
+}

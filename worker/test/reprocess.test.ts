@@ -154,7 +154,7 @@ describe("reprocess", () => {
   it("full mode resets setup and deletes setup files", async () => {
     const id = await readyEpisode();
     await E.DB.prepare(
-      "UPDATE episodes SET setup_json='{\"frame\":[10,10]}', setup_source='tiff', setup_status='confirmed', swap_speakers=1, setup_preview_pending=1 WHERE id=?",
+      "UPDATE episodes SET setup_json='{\"frame\":[10,10]}', setup_source='user', setup_status='confirmed', swap_speakers=1, setup_preview_pending=1 WHERE id=?",
     ).bind(id).run();
     await E.BUCKET.put(`episodes/${id}/setup/left.jpg`, bytes(10, 1));
     await E.BUCKET.put(`episodes/${id}/setup/voice.m4a`, bytes(10, 2));

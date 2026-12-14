@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { APP_NAME } from '../brand';
 
 const KEY = 'tt-a2hs-dismissed';
 
@@ -28,7 +29,7 @@ export default function InstallHint() {
   return (
     <aside className="install-hint" aria-label="Add to Home Screen">
       <p>
-        <strong>Add Tank Clips to your Home Screen</strong>
+        <strong>Add {APP_NAME} to your Home Screen</strong>
         <br />
         Tap <span className="share-glyph" aria-label="the Share button">Share</span>, then <em>Add to Home Screen</em>. It opens full screen, like an app.
       </p>

@@ -75,7 +75,8 @@ const setupPrefix = (id: string) => `episodes/${id}/setup/`;
 const SETUP_FILE_RE = /^[a-z0-9_]+\.(jpg|m4a)$/;
 const MAX_SETUP_FILE_BYTES = 10_000_000;
 const MAX_SETUP_JSON_BYTES = 200_000;
-const SETUP_STATUSES = ["proposed", "needs_tiff", "confirmed"];
+// "needs_tiff" is accepted from old workers and stored as "needs_review".
+const SETUP_STATUSES = ["proposed", "needs_review", "needs_tiff", "confirmed"];
 
 async function body(req: Request): Promise<any> {
   try {
@@ -150,6 +151,7 @@ route("POST", "/api/episodes", async (req, env) => {
   const size = b.size_bytes;
   if (typeof b.file_name !== "string" || !b.file_name) throw new HttpError(400, "file_name required");
   if (!Number.isInteger(size) || size <= 0 || size > MAX_SIZE) throw new HttpError(400, "size_bytes must be between 1 byte and 6 GiB");
+  const showId = (await checkShowId(env, b.show_id)) ?? (await defaultShowId(env));
   const kind = b.source === undefined ? "video" : b.source;
   if (kind !== "audio" && kind !== "video") throw new HttpError(400, "source must be audio or video");
   if (kind === "audio" && size > MAX_AUDIO_SIZE) throw new HttpError(400, "size_bytes must be at most 2 GiB for audio");
@@ -175,9 +177,9 @@ route("POST", "/api/episodes", async (req, env) => {
   });
   const t = now();
   await env.DB.prepare(
-    `INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at,want_full,source_kind,asset_json,setup_json,setup_status,setup_source)
-     VALUES (?,?,?,?,?,'uploading',?,?,?,?,?,?,?,?)`,
-  ).bind(id, title, b.file_name, size, mp.uploadId, t, t, b.full === true ? 1 : 0, kind, assetJson, setupJson, setupJson ? "proposed" : "none", setupJson ? "auto" : null).run();
+    `INSERT INTO episodes (id,title,file_name,size_bytes,upload_id,status,created_at,updated_at,want_full,source_kind,asset_json,setup_json,setup_status,setup_source,show_id)
+     VALUES (?,?,?,?,?,'uploading',?,?,?,?,?,?,?,?,?)`,
+  ).bind(id, title, b.file_name, size, mp.uploadId, t, t, b.full === true ? 1 : 0, kind, assetJson, setupJson, setupJson ? "proposed" : "none", setupJson ? "auto" : null, showId).run();
   return json({ id, part_size: ps, part_count: Math.ceil(size / ps) }, 201);
 });
 
@@ -224,7 +226,7 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
 
 route("GET", "/api/episodes", async (_req, env) => {
   const r = await env.DB.prepare(
-    `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at,
+    `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at, e.show_id,
             e.setup_status, e.edit_status, e.script_status, e.source_kind,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
@@ -264,10 +266,16 @@ route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
 
 route("PATCH", "/api/episodes/:id", async (req, env, [id]) => {
   const b = await body(req);
-  const title = typeof b.title === "string" ? b.title.trim() : "";
-  if (title.length < 1 || title.length > 120) throw new HttpError(400, "Title must be 1 to 120 characters");
+  const showId = await checkShowId(env, b.show_id);
+  let title: string | undefined;
+  if (b.title !== undefined || showId === undefined) {
+    const t = typeof b.title === "string" ? b.title.trim() : "";
+    if (t.length < 1 || t.length > 120) throw new HttpError(400, "Title must be 1 to 120 characters");
+    title = t;
+  }
   await getEpisode(env, id);
-  await env.DB.prepare("UPDATE episodes SET title=?, updated_at=? WHERE id=?").bind(title, now(), id).run();
+  await env.DB.prepare("UPDATE episodes SET title=COALESCE(?, title), show_id=COALESCE(?, show_id), updated_at=? WHERE id=?")
+    .bind(title ?? null, showId ?? null, now(), id).run();
   return json({ episode: publicEpisode(await getEpisode(env, id)) });
 });
 
@@ -303,20 +311,280 @@ route("DELETE", "/api/episodes/:id", async (_req, env, [id]) => {
   return json({ ok: true });
 });
 
-// ---------- settings ----------
+// ---------- shows ----------
+// A show is one podcast: its hosts, look (brand), AI editor guidance and clip defaults.
+// The D1 row stores hosts/brand/ai/clips as JSON text; brand/ai/clips hold only what was set,
+// and readShow merges them over SHOW_DEFAULTS. Every worker claim payload carries the full
+// `show` of its episode (episode job: episode.show; clip job: clip.show and clip.episode.show;
+// edit job: edit.show; setup_preview job: setup_preview.show).
 
-const DEFAULT_HOSTS = { left: "Wes", right: "Tiff" };
+type Seat = "left" | "right" | null;
+interface ShowHost { name: string; seat: Seat }
+interface Show {
+  id: string;
+  name: string;
+  hosts: ShowHost[];
+  brand: Record<string, string | boolean>;
+  ai: { about: string; tone: string; categories: string[]; hashtags: string[]; keep: string; cut: string };
+  clips: { count: number; min_len: number; max_len: number; layout: string };
+  created_at: string;
+  updated_at: string;
+}
+interface ShowRow {
+  id: string; name: string; hosts_json: string; brand_json: string; ai_json: string; clips_json: string;
+  created_at: string; updated_at: string;
+}
+
+const DEFAULT_SHOW_HOSTS: ShowHost[] = [{ name: "Host 1", seat: "left" }, { name: "Host 2", seat: "right" }];
+const DEFAULT_BRAND: Record<string, string | boolean> = {
+  caption_font: "Anton", caption_color: "FFFFFF", caption_highlight: "FFD60A", caption_uppercase: true,
+  hook_title: true, hook_font: "Anton", hook_color: "FFFFFF", hook_box: "1C1C1E", end_text: "",
+};
+const DEFAULT_AI = { about: "", tone: "", categories: ["advice", "opinion", "story", "funny", "other"], hashtags: [] as string[], keep: "", cut: "" };
+const DEFAULT_CLIPS = { count: 5, min_len: 20, max_len: 60, layout: "active_speaker" };
+const SHOW_LAYOUTS = ["active_speaker", "split", "wide"];
+
+const isPlain = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+
+function parseObj(text: string | null | undefined): Record<string, any> {
+  try {
+    const v = JSON.parse(text ?? "{}");
+    return isPlain(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+function showFromRow(r: ShowRow): Show {
+  let hosts: ShowHost[] = [];
+  try {
+    const v = JSON.parse(r.hosts_json);
+    if (Array.isArray(v)) hosts = v.filter((h) => h && typeof h.name === "string").map((h) => ({ name: h.name, seat: h.seat === "left" || h.seat === "right" ? h.seat : null }));
+  } catch {
+    // use defaults below
+  }
+  if (!hosts.length) hosts = DEFAULT_SHOW_HOSTS.map((h) => ({ ...h }));
+  return {
+    id: r.id,
+    name: r.name,
+    hosts,
+    brand: { ...DEFAULT_BRAND, ...parseObj(r.brand_json) },
+    ai: { ...DEFAULT_AI, ...parseObj(r.ai_json) },
+    clips: { ...DEFAULT_CLIPS, ...parseObj(r.clips_json) },
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
+async function readShowRow(env: Env, id: string): Promise<ShowRow | null> {
+  return env.DB.prepare("SELECT * FROM shows WHERE id=?").bind(id).first<ShowRow>();
+}
+
+async function readShow(env: Env, id: string): Promise<Show> {
+  const r = await readShowRow(env, id);
+  if (!r) throw new HttpError(404, "Show not found");
+  return showFromRow(r);
+}
+
+/** The show for an episode; a neutral default if the row is somehow missing, so claims never fail. */
+async function showForEpisode(env: Env, id: string): Promise<Show> {
+  const r = await readShowRow(env, id);
+  if (r) return showFromRow(r);
+  const t = now();
+  return showFromRow({ id, name: "My podcast", hosts_json: "[]", brand_json: "{}", ai_json: "{}", clips_json: "{}", created_at: t, updated_at: t });
+}
+
+async function defaultShowId(env: Env): Promise<string> {
+  const s = await env.DB.prepare("SELECT value FROM settings WHERE key='default_show'").first<{ value: string }>();
+  if (s && (await readShowRow(env, s.value))) return s.value;
+  const first = await env.DB.prepare("SELECT id FROM shows ORDER BY created_at, id LIMIT 1").first<{ id: string }>();
+  return first?.id ?? "default";
+}
+
+function vText(v: unknown, label: string, max: number, min = 0): string {
+  if (typeof v !== "string") throw new HttpError(400, `${label} must be text`);
+  const t = v.trim();
+  if (t.length < min || t.length > max) {
+    throw new HttpError(400, min > 0 ? `${label} must be ${min} to ${max} characters` : `${label} must be at most ${max} characters`);
+  }
+  return t;
+}
+function vBool(v: unknown, label: string): boolean {
+  if (typeof v !== "boolean") throw new HttpError(400, `${label} must be true or false`);
+  return v;
+}
+function vColor(v: unknown, label: string): string {
+  if (typeof v !== "string" || !/^[0-9a-fA-F]{6}$/.test(v.trim())) throw new HttpError(400, `${label} must be a 6-digit hex colour like FFD60A (no #)`);
+  return v.trim().toUpperCase();
+}
+function vInt(v: unknown, label: string, min: number, max: number): number {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new HttpError(400, `${label} must be a whole number from ${min} to ${max}`);
+  return v;
+}
+
+function vHosts(v: unknown): ShowHost[] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 6) throw new HttpError(400, "A show needs 1 to 6 hosts");
+  const seats = new Set<string>();
+  return v.map((h) => {
+    if (!isPlain(h)) throw new HttpError(400, "Each host needs a name and a seat");
+    const name = vText(h.name, "Host name", 40, 1);
+    const seat = h.seat ?? null;
+    if (seat !== null && seat !== "left" && seat !== "right") throw new HttpError(400, "Host seat must be left, right or null (off camera)");
+    if (seat) {
+      if (seats.has(seat)) throw new HttpError(400, `Only one host can sit ${seat}`);
+      seats.add(seat);
+    }
+    return { name, seat: seat as Seat };
+  });
+}
+
+const BRAND_VALIDATORS: Record<string, (v: unknown) => string | boolean> = {
+  caption_font: (v) => vText(v, "caption_font", 60, 1),
+  caption_color: (v) => vColor(v, "caption_color"),
+  caption_highlight: (v) => vColor(v, "caption_highlight"),
+  caption_uppercase: (v) => vBool(v, "caption_uppercase"),
+  hook_title: (v) => vBool(v, "hook_title"),
+  hook_font: (v) => vText(v, "hook_font", 60, 1),
+  hook_color: (v) => vColor(v, "hook_color"),
+  hook_box: (v) => vColor(v, "hook_box"),
+  end_text: (v) => vText(v, "end_text", 80),
+};
+
+function vBrand(v: unknown): Record<string, string | boolean> {
+  if (!isPlain(v)) throw new HttpError(400, "brand must be an object");
+  const out: Record<string, string | boolean> = {};
+  for (const [k, val] of Object.entries(v)) {
+    const f = BRAND_VALIDATORS[k];
+    if (!f) throw new HttpError(400, `Unknown brand setting: ${k}`);
+    out[k] = f(val);
+  }
+  return out;
+}
+
+function vAi(v: unknown): Record<string, any> {
+  if (!isPlain(v)) throw new HttpError(400, "ai must be an object");
+  const out: Record<string, any> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (k === "about" || k === "tone" || k === "keep" || k === "cut") out[k] = vText(val, k, 500);
+    else if (k === "categories") {
+      if (!Array.isArray(val)) throw new HttpError(400, "categories must be a list");
+      const cats: string[] = [];
+      for (const c of val) {
+        const t = typeof c === "string" ? c.trim() : "";
+        if (!/^[a-z][a-z0-9_-]{0,19}$/.test(t)) throw new HttpError(400, "Categories must be lowercase words of up to 20 characters");
+        if (!cats.includes(t)) cats.push(t);
+      }
+      if (!cats.includes("other")) cats.push("other");
+      if (cats.length < 2 || cats.length > 8) throw new HttpError(400, "A show needs 2 to 8 categories (including other)");
+      out[k] = cats;
+    } else if (k === "hashtags") {
+      if (!Array.isArray(val) || val.length > 10) throw new HttpError(400, "hashtags must be a list of at most 10");
+      const tags: string[] = [];
+      for (const h of val) {
+        const t = typeof h === "string" ? h.trim().replace(/^#+/, "") : "";
+        if (!/^[A-Za-z0-9_]{1,30}$/.test(t)) throw new HttpError(400, "Hashtags must be letters, numbers or underscores, up to 30 characters");
+        if (!tags.includes(t)) tags.push(t);
+      }
+      out[k] = tags;
+    } else throw new HttpError(400, `Unknown AI setting: ${k}`);
+  }
+  return out;
+}
+
+function vClips(v: unknown): Record<string, any> {
+  if (!isPlain(v)) throw new HttpError(400, "clips must be an object");
+  const out: Record<string, any> = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (k === "count") out[k] = vInt(val, "Clip count", 1, 15);
+    else if (k === "min_len") out[k] = vInt(val, "Minimum clip length", 10, 90);
+    else if (k === "max_len") out[k] = vInt(val, "Maximum clip length", 11, 120);
+    else if (k === "layout") {
+      if (typeof val !== "string" || !SHOW_LAYOUTS.includes(val)) throw new HttpError(400, "layout must be active_speaker, split or wide");
+      out[k] = val;
+    } else throw new HttpError(400, `Unknown clips setting: ${k}`);
+  }
+  return out;
+}
+
+/** Applies a partial show body over the stored raw sections; returns the new raw values (validated). */
+function applyShowPatch(b: Record<string, any>, cur: { name: string; hosts: ShowHost[]; brand: Record<string, any>; ai: Record<string, any>; clips: Record<string, any> }) {
+  const name = b.name !== undefined ? vText(b.name, "Show name", 80, 1) : cur.name;
+  const hosts = b.hosts !== undefined ? vHosts(b.hosts) : cur.hosts;
+  const brand = b.brand !== undefined ? { ...cur.brand, ...vBrand(b.brand) } : cur.brand;
+  const ai = b.ai !== undefined ? { ...cur.ai, ...vAi(b.ai) } : cur.ai;
+  const clips = b.clips !== undefined ? { ...cur.clips, ...vClips(b.clips) } : cur.clips;
+  const eff = { ...DEFAULT_CLIPS, ...clips };
+  if (eff.max_len <= eff.min_len) throw new HttpError(400, "Maximum clip length must be longer than the minimum");
+  return { name, hosts, brand, ai, clips };
+}
+
+route("GET", "/api/shows", async (_req, env) => {
+  const r = await env.DB.prepare("SELECT * FROM shows ORDER BY created_at, id").all<ShowRow>();
+  return json({ shows: r.results.map(showFromRow), default_id: await defaultShowId(env) });
+});
+
+route("POST", "/api/shows", async (req, env) => {
+  const b = await body(req);
+  if (b.name === undefined) throw new HttpError(400, "Show name required");
+  const v = applyShowPatch(b, { name: "", hosts: DEFAULT_SHOW_HOSTS.map((h) => ({ ...h })), brand: {}, ai: {}, clips: {} });
+  const id = crypto.randomUUID();
+  const t = now();
+  await env.DB.prepare("INSERT INTO shows (id,name,hosts_json,brand_json,ai_json,clips_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(id, v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), t, t).run();
+  return json(await readShow(env, id), 201);
+});
+
+route("GET", "/api/shows/:id", async (_req, env, [id]) => json(await readShow(env, id)));
+
+route("PATCH", "/api/shows/:id", async (req, env, [id]) => {
+  const b = await body(req);
+  const row = await readShowRow(env, id);
+  if (!row) throw new HttpError(404, "Show not found");
+  const cur = showFromRow(row);
+  const v = applyShowPatch(b, {
+    name: cur.name, hosts: cur.hosts,
+    brand: parseObj(row.brand_json), ai: parseObj(row.ai_json), clips: parseObj(row.clips_json),
+  });
+  await env.DB.prepare("UPDATE shows SET name=?, hosts_json=?, brand_json=?, ai_json=?, clips_json=?, updated_at=? WHERE id=?")
+    .bind(v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), now(), id).run();
+  return json(await readShow(env, id));
+});
+
+route("DELETE", "/api/shows/:id", async (_req, env, [id]) => {
+  if (!(await readShowRow(env, id))) throw new HttpError(404, "Show not found");
+  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM shows").first<{ n: number }>();
+  if ((n?.n ?? 0) <= 1) throw new HttpError(409, "You can't delete your only show");
+  const used = await env.DB.prepare("SELECT COUNT(*) AS n FROM episodes WHERE show_id=?").bind(id).first<{ n: number }>();
+  if ((used?.n ?? 0) > 0) throw new HttpError(409, "This show has episodes. Move or delete them first.");
+  const wasDefault = (await defaultShowId(env)) === id;
+  await env.DB.prepare("DELETE FROM shows WHERE id=?").bind(id).run();
+  if (wasDefault) {
+    const next = await env.DB.prepare("SELECT id FROM shows ORDER BY created_at, id LIMIT 1").first<{ id: string }>();
+    if (next) await env.DB.prepare("INSERT INTO settings (key,value) VALUES ('default_show',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(next.id).run();
+  }
+  return json({ ok: true });
+});
+
+route("PUT", "/api/settings/default_show", async (req, env) => {
+  const b = await body(req);
+  if (typeof b.id !== "string" || !(await readShowRow(env, b.id))) throw new HttpError(400, "Unknown show");
+  await env.DB.prepare("INSERT INTO settings (key,value) VALUES ('default_show',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(b.id).run();
+  return json({ default_id: b.id });
+});
+
+/** Validates a show_id from a request body; undefined when absent. */
+async function checkShowId(env: Env, v: unknown): Promise<string | undefined> {
+  if (v === undefined) return undefined;
+  if (typeof v !== "string" || !(await readShowRow(env, v))) throw new HttpError(400, "Unknown show");
+  return v;
+}
+
+// ---------- settings (back-compat view of the default show's left/right hosts) ----------
 
 async function readHosts(env: Env): Promise<{ left: string; right: string }> {
-  try {
-    const r = await env.DB.prepare("SELECT value FROM settings WHERE key='hosts'").first<{ value: string }>();
-    const v = r ? JSON.parse(r.value) : null;
-    const ok = (x: unknown) => typeof x === "string" && x.trim().length >= 1 && x.trim().length <= 30;
-    if (v && ok(v.left) && ok(v.right)) return { left: v.left.trim(), right: v.right.trim() };
-  } catch {
-    // fall through to defaults
-  }
-  return { ...DEFAULT_HOSTS };
+  const show = await showForEpisode(env, await defaultShowId(env));
+  const seat = (s: "left" | "right", fallback: string) => show.hosts.find((h) => h.seat === s)?.name ?? fallback;
+  return { left: seat("left", "Host 1"), right: seat("right", "Host 2") };
 }
 
 route("GET", "/api/settings", async (_req, env) => json({ hosts: await readHosts(env) }));
@@ -327,8 +595,15 @@ route("PUT", "/api/settings", async (req, env) => {
   const left = typeof h.left === "string" ? h.left.trim() : "";
   const right = typeof h.right === "string" ? h.right.trim() : "";
   for (const n of [left, right]) if (n.length < 1 || n.length > 30) throw new HttpError(400, "Host names must be 1 to 30 characters");
-  await env.DB.prepare("INSERT INTO settings (key,value) VALUES ('hosts',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-    .bind(JSON.stringify({ left, right })).run();
+  const id = await defaultShowId(env);
+  const show = await readShow(env, id);
+  const hosts = show.hosts.map((x) => ({ ...x }));
+  for (const [seat, name] of [["left", left], ["right", right]] as const) {
+    const i = hosts.findIndex((x) => x.seat === seat);
+    if (i >= 0) hosts[i].name = name;
+    else hosts.push({ name, seat });
+  }
+  await env.DB.prepare("UPDATE shows SET hosts_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(hosts.slice(0, 6)), now(), id).run();
   return json({ hosts: { left, right } });
 });
 
@@ -780,7 +1055,7 @@ route("POST", "/api/episodes/:id/setup", async (req, env, [id]) => {
     if (ep.setup_status === "none") throw new HttpError(409, "Setup is not ready yet");
     const requeue = ep.status === "waiting_setup";
     await env.DB.prepare(
-      `UPDATE episodes SET setup_status='confirmed', setup_source=CASE WHEN setup_status='confirmed' THEN setup_source ELSE 'tiff' END,
+      `UPDATE episodes SET setup_status='confirmed', setup_source=CASE WHEN setup_status='confirmed' THEN setup_source ELSE 'user' END,
          status=CASE WHEN status='waiting_setup' THEN 'queued' ELSE status END,
          stage=CASE WHEN status='waiting_setup' THEN NULL ELSE stage END,
          claimed_at=CASE WHEN status='waiting_setup' THEN NULL ELSE claimed_at END, updated_at=? WHERE id=?`,
@@ -818,7 +1093,7 @@ route("POST", "/api/episodes/:id/setup", async (req, env, [id]) => {
       setup.hosts[s] = { ...(setup.hosts[s] ?? {}), box };
     }
     await env.DB.prepare(
-      "UPDATE episodes SET setup_json=?, setup_source='tiff', setup_status='proposed', setup_preview_pending=1, updated_at=? WHERE id=?",
+      "UPDATE episodes SET setup_json=?, setup_source='user', setup_status='proposed', setup_preview_pending=1, updated_at=? WHERE id=?",
     ).bind(JSON.stringify(setup), t, id).run();
     return json({ setup_status: "proposed", setup });
   }
@@ -885,7 +1160,7 @@ route("POST", "/api/push/test", async (req, env) => {
   if (!pushConfigured(env)) throw new HttpError(503, "Push is not configured");
   let status: number;
   try {
-    ({ status } = await sendPush(sub, { title: "Notifications are on", body: "You'll hear from Tank Clips when clips are ready.", url: "/" }, env));
+    ({ status } = await sendPush(sub, { title: "Notifications are on", body: "You'll hear from us when clips are ready.", url: "/" }, env));
   } catch (e) {
     console.error("push test failed", e);
     return json({ error: "Push service unreachable" }, 502);
@@ -1047,7 +1322,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
      WHERE id = (SELECT id FROM episodes
                  WHERE status='ready' AND source_kind='video' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
                  ORDER BY edit_updated_at, created_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
+     RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
   ).bind(t, stale).first<any>();
   if (!e) return new Response(null, { status: 204 });
   const restored = parseJson(e.edit_restored);
@@ -1057,6 +1332,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
       title: e.title,
       size_bytes: e.size_bytes,
       swap_speakers: e.swap_speakers,
+      show: await showForEpisode(env, e.show_id),
       profile: e.edit_profile,
       restored: Array.isArray(restored) ? restored : [],
       generation: e.edit_generation,
@@ -1072,19 +1348,19 @@ route("POST", "/api/worker/claim", async (_req, env) => {
   const sp = await env.DB.prepare(
     `UPDATE episodes SET setup_preview_pending=0
      WHERE id = (SELECT id FROM episodes WHERE setup_preview_pending=1 AND status != 'uploading' AND source_kind='video' ORDER BY updated_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, setup_json`,
-  ).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; setup_json: string | null }>();
+     RETURNING id, title, size_bytes, swap_speakers, setup_json, show_id`,
+  ).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; setup_json: string | null; show_id: string }>();
   if (sp) {
-    const { setup_json, ...rest } = sp;
-    return json({ setup_preview: { ...rest, setup: parseSetup(setup_json) } });
+    const { setup_json, show_id, ...rest } = sp;
+    return json({ setup_preview: { ...rest, setup: parseSetup(setup_json), show: await showForEpisode(env, show_id) } });
   }
   const row = await env.DB.prepare(
     `UPDATE episodes SET status='processing', claimed_at=?1, stage=NULL, error=NULL, updated_at=?1
      WHERE id = (SELECT id FROM episodes
                  WHERE status='queued' OR (status='processing' AND claimed_at < ?2)
                  ORDER BY created_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, reprocess`,
-  ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; reprocess: string | null }>();
+     RETURNING id, title, size_bytes, swap_speakers, reprocess, show_id`,
+  ).bind(t, stale).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; reprocess: string | null; show_id: string }>();
   if (row) {
     const full = await env.DB.prepare("SELECT setup_status, setup_json, script_status, script_json, script_feedback, source_kind, asset_json FROM episodes WHERE id=?").bind(row.id).first<{
       setup_status: string; setup_json: string | null; script_status: string; script_json: string | null; script_feedback: string | null;
@@ -1093,9 +1369,11 @@ route("POST", "/api/worker/claim", async (_req, env) => {
     const last = await env.DB.prepare(
       "SELECT setup_json FROM episodes WHERE id != ? AND setup_status='confirmed' AND setup_json IS NOT NULL ORDER BY updated_at DESC LIMIT 1",
     ).bind(row.id).first<{ setup_json: string }>();
+    const { show_id, ...rowRest } = row;
     return json({
       episode: {
-        ...row,
+        ...rowRest,
+        show: await showForEpisode(env, show_id),
         source_kind: full?.source_kind ?? "video",
         asset: parseJson(full?.asset_json ?? null),
         setup_status: full?.setup_status ?? "none",
@@ -1103,7 +1381,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
         last_setup: parseSetup(last?.setup_json ?? null),
         script: full?.script_status === "approved" ? parseJson(full.script_json) : null,
         script_feedback: full?.script_feedback ?? null,
-        // The previous proposal with Tiff's decisions, for a revision.
+        // The previous proposal with the user's decisions, for a revision.
         script_draft: full?.script_status === "writing" ? parseJson(full.script_json) : null,
       },
     });
@@ -1118,7 +1396,8 @@ route("POST", "/api/worker/claim", async (_req, env) => {
      RETURNING id, episode_id, key, start_s, end_s, layout, hook, subtitle_overrides`,
   ).bind(t, clipStale).first<Record<string, any>>();
   if (!c) return claimEdit(env, t);
-  const ep = await env.DB.prepare("SELECT id, title, size_bytes, swap_speakers FROM episodes WHERE id=?").bind(c.episode_id).first();
+  const ep = await env.DB.prepare("SELECT id, title, size_bytes, swap_speakers, show_id FROM episodes WHERE id=?").bind(c.episode_id).first<Record<string, any>>();
+  const show = await showForEpisode(env, ep?.show_id ?? "default");
   return json({
     clip: {
       id: c.id,
@@ -1129,7 +1408,8 @@ route("POST", "/api/worker/claim", async (_req, env) => {
       layout: c.layout,
       hook: c.hook,
       subtitle_overrides: parseOverrides(c.subtitle_overrides),
-      episode: ep,
+      show,
+      episode: ep ? { id: ep.id, title: ep.title, size_bytes: ep.size_bytes, swap_speakers: ep.swap_speakers, show } : ep,
     },
   });
 }, true);
@@ -1226,22 +1506,22 @@ route("PUT", "/api/worker/episodes/:id/setup", async (req, env, [id], ctx) => {
   const b = await body(req);
   const ep = await getEpisode(env, id);
   if (!b.setup || typeof b.setup !== "object" || Array.isArray(b.setup)) throw new HttpError(400, "setup object required");
-  if (typeof b.status !== "string" || !SETUP_STATUSES.includes(b.status)) throw new HttpError(400, "status must be proposed, needs_tiff or confirmed");
+  if (typeof b.status !== "string" || !SETUP_STATUSES.includes(b.status)) throw new HttpError(400, "status must be proposed, needs_review or confirmed");
   if (b.source !== "auto" && b.source !== "previous") throw new HttpError(400, "source must be auto or previous");
   const setup: Record<string, any> = b.setup;
   const old = parseSetup(ep.setup_json);
   let source: string = b.source;
-  if (ep.setup_source === "tiff") {
-    source = "tiff";
+  if (ep.setup_source === "user") {
+    source = "user";
     if (old?.hosts) setup.hosts = old.hosts;
   }
-  let status: string = b.status;
+  let status: string = b.status === "needs_tiff" ? "needs_review" : b.status;
   if (ep.setup_status === "confirmed" && status === "proposed") status = "confirmed";
   const text = JSON.stringify(setup);
   if (text.length > MAX_SETUP_JSON_BYTES) throw new HttpError(413, "Setup too large");
   await env.DB.prepare("UPDATE episodes SET setup_json=?, setup_status=?, setup_source=?, updated_at=? WHERE id=?")
     .bind(text, status, source, now(), id).run();
-  if ((status === "proposed" || status === "needs_tiff") && ep.setup_status !== status) {
+  if ((status === "proposed" || status === "needs_review") && ep.setup_status !== status) {
     notify(ctx, env, msgSetup(id, ep.title), false);
   }
   return json({ status, source });
@@ -1278,7 +1558,7 @@ route("PUT", "/api/worker/episodes/:id/script", async (req, env, [id], ctx) => {
 
 route("POST", "/api/worker/episodes/:id/wait_setup", async (_req, env, [id]) => {
   await getEpisode(env, id);
-  // If Tiff confirmed in the meantime, don't park the episode: nobody would wake it.
+  // If the user confirmed in the meantime, don't park the episode: nobody would wake it.
   await env.DB.prepare(
     `UPDATE episodes SET status=CASE WHEN setup_status='confirmed' THEN 'queued' ELSE 'waiting_setup' END,
        stage=CASE WHEN setup_status='confirmed' THEN NULL ELSE 'waiting_setup' END, claimed_at=NULL, updated_at=? WHERE id=?`,

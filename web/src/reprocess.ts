@@ -6,7 +6,7 @@ export const REPROCESS_MODES: { mode: ReprocessMode; label: string; note: string
   {
     mode: 'full',
     label: 'Start over',
-    note: 'Transcribes again and finds the hosts again (20–40 minutes). Tiff may need to check the framing again. Replaces these clips.',
+    note: 'Transcribes again and finds the hosts again (20–40 minutes). You may need to check the framing again. Replaces these clips.',
   },
 ];
 

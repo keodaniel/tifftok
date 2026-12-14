@@ -1,45 +1,6 @@
-import { useEffect, useState } from 'react';
-import { getSettings, type Hosts } from './api';
+import type { Show } from './api';
+import { offCameraNames, seatNames } from './showModel';
 import { effectiveVoices } from './setup';
-
-export const DEFAULT_HOSTS: Hosts = { left: 'Wes', right: 'Tiff' };
-
-let cache: Hosts = DEFAULT_HOSTS;
-let fetched = false;
-const listeners = new Set<(h: Hosts) => void>();
-
-/** Replace the cached names (SettingsPage calls this after saving). */
-export function setHostsCache(h: Hosts) {
-  cache = h;
-  fetched = true;
-  listeners.forEach((l) => l(h));
-}
-
-/** Test helper. */
-export function resetHostsCache() {
-  cache = DEFAULT_HOSTS;
-  fetched = false;
-  listeners.clear();
-}
-
-/** Host names, fetched once per page load. Shows the defaults until (or if) the fetch fails. */
-export function useHosts(): Hosts {
-  const [h, setH] = useState<Hosts>(cache);
-  useEffect(() => {
-    listeners.add(setH);
-    setH(cache);
-    if (!fetched) {
-      fetched = true;
-      getSettings()
-        .then((s) => {
-          if (s?.hosts?.left && s?.hosts?.right) setHostsCache(s.hosts);
-        })
-        .catch(() => { fetched = false; });
-    }
-    return () => { listeners.delete(setH); };
-  }, []);
-  return h;
-}
 
 /** "Speaker 2" for a diarization label: by position among the known voices, else by its number. */
 function fallbackName(label: string, voices: Record<string, string> | undefined): string {
@@ -50,14 +11,25 @@ function fallbackName(label: string, voices: Record<string, string> | undefined)
   return m ? `Speaker ${Number(m[1]) + 1}` : label;
 }
 
-/** Diarization label (SPEAKER_00) to the host's name, with Tiff's swap applied. */
+/**
+ * Display name for a diarization label (SPEAKER_00) under a show.
+ * Voices on a seat get that seat's host; the other voices, in label order, get the off-camera hosts in order;
+ * anyone left over is "Speaker N".
+ */
 export function hostNameFor(
   label: string | null,
   voices: Record<string, string> | undefined,
   swap: boolean | number,
-  hosts: Hosts,
+  show: Pick<Show, 'hosts'> | null | undefined,
+  extraLabels: Iterable<string> = [],
 ): string {
   if (!label) return '';
-  const side = effectiveVoices(voices, swap)[label];
-  return side ? hosts[side] : fallbackName(label, voices);
+  const eff = effectiveVoices(voices, swap);
+  const side = eff[label];
+  if (side) return seatNames(show)[side];
+  const unseated = Array.from(new Set([...Object.keys(voices ?? {}), ...extraLabels, label]))
+    .filter((l) => !eff[l])
+    .sort();
+  const off = offCameraNames(show)[unseated.indexOf(label)];
+  return off ?? fallbackName(label, voices);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getPushKey } from '../api';
+import { APP_NAME } from '../brand';
 import { cardState, currentState, currentSupport, sendTest, subscribe, unsubscribe, type PushState } from '../push';
 
 function dismissed(): boolean {
@@ -49,7 +50,7 @@ export default function NotifyCard() {
   return (
     <aside className="notify-card" aria-label="Notifications">
       {card === 'needs-home-screen' && <p>Add to Home Screen to get a notification when clips are ready.</p>}
-      {card === 'blocked' && <p>Notifications are blocked. Allow them in Settings → Notifications → Tank Clips.</p>}
+      {card === 'blocked' && <p>Notifications are blocked. Allow them in Settings → Notifications → {APP_NAME}.</p>}
       {card === 'off' && (
         <>
           <p>Get a notification when clips are ready</p>

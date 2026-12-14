@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getSetup, postSetup, type SetupInfo } from '../api';
-import { useHosts } from '../hosts';
+import { getEpisode, getSetup, postSetup, type SetupInfo } from '../api';
+import { needsReview } from '../setup';
+import { seatNames } from '../showModel';
+import { useShow } from '../shows';
 import {
   LANDSCAPE_STILLS, VERTICAL_STILLS, askWhoIsThis, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl,
   hostFractions, stillLabel, voiceName, voiceStatus, type FBox, type FBoxes, type Handle, type Side,
@@ -51,7 +53,8 @@ function HostBox({ side, name, box, editable, onDrag, getSize }: {
 }
 
 export default function SetupPage({ id }: { id: string }) {
-  const hosts = useHosts();
+  const [showId, setShowId] = useState<string | undefined>();
+  const hosts = seatNames(useShow(showId));
   const [info, setInfo] = useState<SetupInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +78,8 @@ export default function SetupPage({ id }: { id: string }) {
 
   useEffect(() => {
     load();
-  }, [load]);
+    getEpisode(id).then((d) => setShowId(d.episode.show_id)).catch(() => {});
+  }, [load, id]);
 
   // Poll while the setup isn't ready, and for a while after an adjust (new stills render later).
   useEffect(() => {
@@ -131,7 +135,7 @@ export default function SetupPage({ id }: { id: string }) {
     try {
       const r = await postSetup(id, { action: 'adjust', hosts: { left: boxes.left, right: boxes.right } });
       // Draw the moved boxes right away; the new stills arrive when the clip computer is free.
-      if (r.setup) setInfo((i) => (i ? { ...i, setup: r.setup!, status: 'proposed', source: 'tiff' } : i));
+      if (r.setup) setInfo((i) => (i ? { ...i, setup: r.setup!, status: 'proposed', source: 'user' } : i));
       setEditing(false);
       setRefreshUntil(Date.now() + REFRESH_FOR_MS);
       setErr(null);
@@ -169,7 +173,7 @@ export default function SetupPage({ id }: { id: string }) {
 
       {info && info.status !== 'none' && (
         <>
-          {info.status === 'needs_tiff' && (
+          {needsReview(info.status) && info.status !== 'proposed' && (
             <div className="card notice" role="status">
               <p>We could not tell the hosts apart for sure. Please check the boxes and who is who.</p>
             </div>

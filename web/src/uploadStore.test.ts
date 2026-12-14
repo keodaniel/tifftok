@@ -64,4 +64,24 @@ describe('uploadStore', () => {
     await p;
     expect(getUploadState()).toMatchObject({ kind: 'done', id: 'ep2' });
   });
+
+  it('sends the chosen show with the new episode', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'e9', part_size: 5, part_count: 1 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await startUpload(file, {
+        showId: 'show-b',
+        upload: async (f, o) => {
+          const r = await o.deps!.createEpisode!({ file_name: f.name, size_bytes: f.size });
+          return r.id;
+        },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const init = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init[0]).toBe('/api/episodes');
+    expect(JSON.parse(init[1].body as string)).toMatchObject({ show_id: 'show-b' });
+    expect(getUploadState()).toMatchObject({ kind: 'done', id: 'e9' });
+  });
 });

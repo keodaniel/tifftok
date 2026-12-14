@@ -20,7 +20,9 @@ export const STILL_NAMES: Record<string, string> = {
   land_wide: 'Whole frame',
 };
 
-export const needsTiff = (s: SetupStatus | undefined | null) => s === 'proposed' || s === 'needs_tiff';
+/** The framing waits for the user. Any other "needs_*" status (an old API's name for it) counts too. */
+export const needsReview = (s: SetupStatus | string | undefined | null) =>
+  s === 'proposed' || (typeof s === 'string' && s.startsWith('needs_'));
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -61,7 +63,7 @@ export const sameBoxes = (a: FBoxes, b: FBoxes) =>
 
 const other = (s: Side): Side => (s === 'left' ? 'right' : 'left');
 
-/** Voice to host mapping with Tiff's swap applied. */
+/** Voice to host mapping with the swap applied. */
 export function effectiveVoices(voices: Record<string, string> | undefined, swap: boolean | number): Record<string, Side> {
   const out: Record<string, Side> = {};
   for (const [k, v] of Object.entries(voices ?? {})) {
@@ -82,7 +84,7 @@ export function voiceName(voices: Record<string, string> | undefined, label: str
   return i < 0 ? label : `Voice ${i + 1}`;
 }
 
-/** Low confidence: ask Tiff which voice is which. Null (voices not matched yet) is not a question. */
+/** Low confidence: ask which voice is which. Null (voices not matched yet) is not a question. */
 export const askWhoIsThis = (conf: number | null | undefined, voices: Record<string, string> | undefined) =>
   typeof conf === 'number' && conf < VOICE_CONFIDENCE_MIN && Object.keys(voices ?? {}).length > 0;
 
@@ -98,14 +100,14 @@ export function fileUrl(files: Record<string, string> | undefined, path: string 
   return files?.[name] ?? null;
 }
 
-/** Caption for a still: "Wes (left)" for the host stills, the fixed name otherwise. */
+/** Caption for a still: "Sam (left)" for the host stills, the fixed name otherwise. */
 export function stillLabel(name: string, hosts: Hosts): string {
   if (name === 'active_left') return `${hosts.left} (left)`;
   if (name === 'active_right') return `${hosts.right} (right)`;
   return STILL_NAMES[name] ?? name;
 }
 
-/** "Wes: Voice 1 · Tiff: Voice 2" under the current mapping. */
+/** "Sam: Voice 1 · Jo: Voice 2" under the current mapping. */
 export function voiceStatus(
   eff: Record<string, Side>,
   voices: Record<string, string> | undefined,

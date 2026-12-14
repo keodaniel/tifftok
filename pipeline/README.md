@@ -122,7 +122,7 @@ All optional. The hook title and end text go in `plans/<id>.brand.ass`, burned i
 | `hook_title` / `hook_seconds` | true / 2.5 | Show the clip's `hook` over the first seconds, uppercase, at most 2 lines (longer is cut with …). |
 | `hook_font` / `hook_bold` / `hook_italic` | Anton / false / false | Font of the hook and end text. Italic is synthetic for Anton and libass sizes the box on the upright glyphs, so slanted text pokes out of the box on the right. Anton (SIL OFL) is bundled in `podclip/fonts` and passed to libass with `fontsdir`; any installed font also works. |
 | `hook_size` / `hook_color` / `hook_box` / `hook_margin_v` | 96 / FFFFFF / 7A12D4 / 300 | Look and distance from the top. The box is one box around all lines (ASS BorderStyle 4, libass 0.15+). `hook_box: ""` = outline only. With a logo in a top corner, the hook starts below the logo whatever `hook_margin_v` says. |
-| `end_text` / `end_seconds` | "" / 2.0 | Optional closing line, e.g. "Follow @tanktiff for more". Skipped if the clip is too short to show it after the hook. |
+| `end_text` / `end_seconds` | "" / 2.0 | Optional closing line, e.g. "Follow us for more". Skipped if the clip is too short to show it after the hook. |
 
 ## Camera setups
 
@@ -169,7 +169,7 @@ pip install pytest && pytest -q
 
 `podclip script session.yaml` makes one LLM pass over the whole transcript and writes `work/script.json`:
 off-topic "tangents" to cut, Reel suggestions, title, summary, chapters and tags (times are source seconds on
-sentence boundaries; ids are stable so Tiff's decisions survive a revision). `--feedback "text"` revises the
+sentence boundaries; ids are stable so the reviewer's decisions survive a revision). `--feedback "text"` revises the
 existing script with her notes and decisions. After she approves it (`"status": "approved"`),
 `podclip script session.yaml --clips` writes `work/clips.json` from the Reels marked `make`; `podclip tighten`
 cuts the tangents marked `cut` (kind `tangent`); `podclip summarize` builds `out/episode.json` from it with no

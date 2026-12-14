@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SetupData } from './api';
 import {
-  askWhoIsThis, boxToFraction, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl, hostFractions, needsTiff, sameBoxes,
+  askWhoIsThis, boxToFraction, choiceNeedsSwap, dragBox, effectiveVoices, fileUrl, hostFractions, needsReview, sameBoxes,
   stillLabel, voiceFor, voiceName, voiceStatus,
 } from './setup';
 
@@ -86,25 +86,26 @@ describe('files and status', () => {
     expect(fileUrl(files, 'previews/wide.jpg')).toBeNull();
     expect(fileUrl(files, undefined)).toBeNull();
   });
-  it('flags setups that need Tiff', () => {
-    expect(needsTiff('proposed')).toBe(true);
-    expect(needsTiff('needs_tiff')).toBe(true);
-    expect(needsTiff('confirmed')).toBe(false);
-    expect(needsTiff('none')).toBe(false);
+  it('flags setups that need a look', () => {
+    expect(needsReview('proposed')).toBe(true);
+    expect(needsReview('needs_review')).toBe(true);
+    expect(needsReview('needs_old_name')).toBe(true); // an older API's name for it
+    expect(needsReview('confirmed')).toBe(false);
+    expect(needsReview('none')).toBe(false);
   });
 });
 
 describe('host names', () => {
-  const H = { left: 'Wes', right: 'Tiff' };
+  const H = { left: 'Sam', right: 'Jo' };
   it('labels stills', () => {
-    expect(stillLabel('active_left', H)).toBe('Wes (left)');
-    expect(stillLabel('active_right', H)).toBe('Tiff (right)');
+    expect(stillLabel('active_left', H)).toBe('Sam (left)');
+    expect(stillLabel('active_right', H)).toBe('Jo (right)');
     expect(stillLabel('split', H)).toBe('Split screen');
   });
   it('writes the voice status line', () => {
     const eff = effectiveVoices(SETUP.voices, 0);
-    expect(voiceStatus(eff, SETUP.voices, H)).toBe('Wes: Voice 2 · Tiff: Voice 1');
-    expect(voiceStatus(effectiveVoices(SETUP.voices, 1), SETUP.voices, H)).toBe('Wes: Voice 1 · Tiff: Voice 2');
-    expect(voiceStatus({}, undefined, H)).toBe('Wes: unknown · Tiff: unknown');
+    expect(voiceStatus(eff, SETUP.voices, H)).toBe('Sam: Voice 2 · Jo: Voice 1');
+    expect(voiceStatus(effectiveVoices(SETUP.voices, 1), SETUP.voices, H)).toBe('Sam: Voice 1 · Jo: Voice 2');
+    expect(voiceStatus({}, undefined, H)).toBe('Sam: unknown · Jo: unknown');
   });
 });

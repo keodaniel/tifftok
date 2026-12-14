@@ -1,6 +1,6 @@
 """OptiPlex worker: claim an episode from the API, process it with podclip, upload the clips.
 
-  python -m tankclip.worker [--once]
+  python -m clipworker.worker [--once]
 
 Stdlib HTTP only. Configuration comes from environment variables (see .env.example).
 """
@@ -30,7 +30,7 @@ from podclip.shots import turns as shots_turns
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
 
 CHUNK = 1 << 20
-UA = "tankclip-worker/0.1"
+UA = "clipworker/0.2"
 EDIT_PART_SIZE = 50 << 20
 STOP = threading.Event()
 
@@ -52,10 +52,28 @@ def parse_box(text: str, frame_w: int, frame_h: int) -> list[int]:
     return [x, y, max(2, min(w, frame_w - x)), max(2, min(h, frame_h - y))]
 
 
+def _num(show_clips: dict, key: str, fallback, cast):
+    """The show's clip setting, else the env fallback."""
+    v = show_clips.get(key)
+    return cast(v if v is not None else fallback)
+
+
+def with_show(job: dict, ep: dict | None = None) -> dict:
+    """`ep` (default: the job) carrying the show of the job, else of its episode; unchanged without a show."""
+    ep = job if ep is None else ep
+    for src in (job, ep, job.get("episode")):
+        if isinstance(src, dict) and isinstance(src.get("show"), dict):
+            return {**ep, "show": src["show"]}
+    return ep
+
+
 def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
     left = parse_box(env.get("BOX_LEFT", "0.05,0.1,0.4,0.8"), frame_w, frame_h)
     right = parse_box(env.get("BOX_RIGHT", "0.55,0.1,0.4,0.8"), frame_w, frame_h)
     a, b = ("right", "left") if ep.get("swap_speakers") else ("left", "right")
+    show = ep.get("show") if isinstance(ep.get("show"), dict) else None
+    clips = (show or {}).get("clips") or {}
+    hosts = [h for h in (show or {}).get("hosts") or [] if isinstance(h, dict)]
     cfg = {
         "sources": {"wide": "source.mp4"},
         "speakers": {"left": {"source": "wide", "box": left}, "right": {"source": "wide", "box": right}},
@@ -63,12 +81,31 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
         "speaker_map": {"SPEAKER_00": a, "SPEAKER_01": b},
         "work_dir": "work",
         "out_dir": "out",
-        "selection": {"count": int(env.get("CLIP_COUNT", 3)), "min_len": float(env.get("CLIP_MIN", 20)),
-                      "max_len": float(env.get("CLIP_MAX", 60))},
-        "transcription": {"model": env.get("WHISPER_MODEL", "medium"), "min_speakers": 1, "max_speakers": 2,
+        "selection": {"count": _num(clips, "count", env.get("CLIP_COUNT", 3), int),
+                      "min_len": _num(clips, "min_len", env.get("CLIP_MIN", 20), float),
+                      "max_len": _num(clips, "max_len", env.get("CLIP_MAX", 60), float)},
+        "transcription": {"model": env.get("WHISPER_MODEL", "medium"), "min_speakers": 1,
+                          "max_speakers": max(2, len(hosts)) if show else 2,
                           **({"initial_prompt": env["WHISPER_PROMPT"]} if "WHISPER_PROMPT" in env else {})},
     }
     brand = brand_config(env)
+    if show:
+        sb = show.get("brand") or {}
+        captions = {k: sb[f"caption_{k}"] for k in ("font", "color", "highlight", "uppercase")
+                    if sb.get(f"caption_{k}") is not None}
+        if captions:
+            cfg["captions"] = captions
+        for k in ("hook_title", "hook_font", "hook_color", "hook_box"):
+            if sb.get(k) is not None:
+                brand[k] = sb[k]
+        if sb.get("end_text"):  # an empty end text leaves BRAND_END_TEXT in charge
+            brand["end_text"] = sb["end_text"]
+        ai = show.get("ai") or {}
+        cfg["show"] = {"name": show.get("name") or "", "about": ai.get("about") or "", "tone": ai.get("tone") or "",
+                       **({"categories": ai["categories"]} if ai.get("categories") else {}),
+                       "hashtags": list(ai.get("hashtags") or []), "keep": ai.get("keep") or "",
+                       "cut": ai.get("cut") or "",
+                       "hosts": [{"name": h.get("name") or "", "seat": h.get("seat")} for h in hosts]}
     if brand:
         cfg["brand"] = brand
     return cfg
@@ -77,7 +114,7 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
 def brand_config(env) -> dict:
     """BRAND_* env -> session.yaml `brand:` (only keys that are set; hook_title defaults to true).
 
-    No logo unless BRAND_LOGO names one (DK, 2026-12-13: clips go out without a logo)."""
+    No logo unless BRAND_LOGO names one."""
     brand: dict = {}
     logo = str(env.get("BRAND_LOGO") or "").strip()
     if logo and logo.lower() not in ("none", "off", "0", "false"):
@@ -107,7 +144,7 @@ def fake_transcript(duration: float, turn: float = 6.0) -> list[transcript.Word]
 
 
 FAKE_LAYOUTS = ("active_speaker", "split", "wide")
-FAKE_CATEGORIES = ("coaching", "opinion", "funny")
+FAKE_CATEGORIES = ("advice", "opinion", "funny")
 
 
 def fake_clips(duration: float, count: int, length: float = 20.0) -> list[dict]:
@@ -357,21 +394,27 @@ def send_poster(api, eid, key, video: Path):
         print(f"[{eid}] warning: poster for {key} failed: {e}", flush=True)
 
 
+def _status(v) -> str:
+    """A setup status the API may hold; any older 'needs_*' value reads as 'needs_review'."""
+    v = "needs_review" if isinstance(v, str) and v.startswith("needs_") else v
+    return v if v in ("proposed", "needs_review", "confirmed") else "proposed"
+
+
 def decide_setup_status(setup: dict, last_setup: dict | None) -> tuple[str, str]:
-    """(status, source) for a freshly found setup: hosts not found -> Tiff; same as the last confirmed
+    """(status, source) for a freshly found setup: hosts not found -> the user; same as the last confirmed
     episode -> confirmed by itself; else proposed."""
     if not setup.get("found", True):
-        return "needs_tiff", "auto"
+        return "needs_review", "auto"
     if last_setup and faces.same_setup(setup, last_setup):
         return "confirmed", "previous"
     return "proposed", "auto"
 
 
 def voices_status(confidence, current: str, voice_min: float) -> str:
-    """Status after voices are matched: low (or missing) confidence asks Tiff, else keep what the API has."""
+    """Status after voices are matched: low (or missing) confidence asks the user, else keep what the API has."""
     if confidence is None or confidence < voice_min:
-        return "needs_tiff"
-    return current if current in ("proposed", "needs_tiff", "confirmed") else "proposed"
+        return "needs_review"
+    return _status(current)
 
 
 def swap_voices(voices: dict | None) -> dict:
@@ -480,7 +523,7 @@ def phase_setup(api: Api, ep: dict, env, session: Path, work: Path, info: dict, 
 
 
 def phase_voices(api: Api, ep: dict, env, session: Path, work: Path, fake: bool):
-    """After transcription: match voices to hosts, upload samples, ask Tiff when unsure."""
+    """After transcription: match voices to hosts, upload samples, ask the user when unsure."""
     eid = ep["id"]
     setup = read_setup(work) or {}
     if not setup.get("voices"):
@@ -532,7 +575,7 @@ def reset_work(work: Path, mode: str):
 
 def phase_script(api: Api, ep: dict, env, session: Path, work: Path, info: dict, fake: bool, count: int) -> bool:
     """The AI step (task 11). True: an approved script produced work/clips.json, carry on to rendering.
-    False: a proposed script was uploaded and the episode waits for Tiff's review."""
+    False: a proposed script was uploaded and the episode waits for review."""
     eid = ep["id"]
     api.stage(eid, "scripting")
     script_path, clips_path = work / "script.json", work / "clips.json"
@@ -546,9 +589,9 @@ def phase_script(api: Api, ep: dict, env, session: Path, work: Path, info: dict,
             else:
                 podclip_run("script", session, "--clips")
         return True
-    draft = ep.get("script_draft") or given  # the API sends the saved draft (with Tiff's decisions) while revising
+    draft = ep.get("script_draft") or given  # the API sends the saved draft (with the reviewer's decisions) while revising
     if isinstance(draft, dict) and draft.get("status") == "proposed":
-        write_script_if_changed(work, draft)  # Tiff's saved decisions go into the revision
+        write_script_if_changed(work, draft)  # the reviewer's saved decisions go into the revision
     feedback = (ep.get("script_feedback") or "").strip()
     current = None
     if script_path.exists():
@@ -605,9 +648,10 @@ def process(api: Api, ep: dict, env):
     if bad:
         raise JobError(" ".join(bad))
     fw, fh = frame_size(info)
-    session.write_text(yaml.safe_dump(session_config(ep, fw, fh, env), sort_keys=False))
+    cfg = session_config(with_show(ep), fw, fh, env)
+    session.write_text(yaml.safe_dump(cfg, sort_keys=False))
     fake = env.get("FAKE_PIPELINE", "0") == "1"
-    count = int(env.get("CLIP_COUNT", 3))
+    count = cfg["selection"]["count"]
 
     # Phase 1: everything that does not need the confirmed framing.
     phase_setup(api, ep, env, session, work, info, fake)
@@ -814,7 +858,7 @@ def _audio_phase_voices(api: Api, ep: dict, env, src: Path, work: Path, setup: d
                 print(f"[{eid}] voice sample for {label} failed: {e}", flush=True)
     status = voices_status(conf, cur.get("status") or "proposed", float(env.get("VOICE_MIN", 0.6)))
     if not voices:
-        status = "needs_tiff"
+        status = "needs_review"
     # the planner reads work/setup.json only when confirmed; the API keeps the real status
     write_setup(work, {**setup, "status": "confirmed"})
     upload_setup_files(api, eid, work, setup)
@@ -953,7 +997,7 @@ def process_setup_preview(api: Api, job: dict, env):
     ensure_source(api, eid, src, job["size_bytes"])
     info = probe(src)
     fw, fh = frame_size(info)
-    session.write_text(yaml.safe_dump(session_config(job, fw, fh, env), sort_keys=False))
+    session.write_text(yaml.safe_dump(session_config(with_show(job), fw, fh, env), sort_keys=False))
     setup = json.loads(json.dumps(job.get("setup") or {}))
     if not setup.get("hosts"):
         raise JobError("Setup has no hosts to preview")
@@ -962,7 +1006,7 @@ def process_setup_preview(api: Api, job: dict, env):
     podclip_run("preview", session)
     setup = read_setup(work)
     cur = api.get_setup(eid)
-    status = cur.get("status") if cur.get("status") in ("proposed", "needs_tiff", "confirmed") else "proposed"
+    status = _status(cur.get("status"))
     upload_setup_files(api, eid, work, setup)
     setup["status"] = status
     api.put_setup(eid, setup, status, "auto")
@@ -989,7 +1033,7 @@ def process_clip(api: Api, clip: dict, env):
 
     info = probe(src)
     fw, fh = frame_size(info)
-    session.write_text(yaml.safe_dump(session_config(ep, fw, fh, env), sort_keys=False))
+    session.write_text(yaml.safe_dump(session_config(with_show(clip, ep), fw, fh, env), sort_keys=False))
     write_confirmed(api, eid, work)  # re-renders use the confirmed boxes and voices
 
     clips = json.loads(clips_path.read_text())
@@ -1104,7 +1148,7 @@ def process_edit(api: Api, job: dict, env):
     ensure_source(api, eid, src, job["size_bytes"])
     info = probe(src)
     fw, fh = frame_size(info)
-    cfg = session_config(job, fw, fh, env)
+    cfg = session_config(with_show(job), fw, fh, env)
     cfg["edit"] = {"profile": profile}
     session.write_text(yaml.safe_dump(cfg, sort_keys=False))
 
@@ -1218,7 +1262,7 @@ def run_once(env=None) -> bool:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="tankclip.worker")
+    ap = argparse.ArgumentParser(prog="clipworker.worker")
     ap.add_argument("--once", action="store_true", help="process at most one job, then exit")
     a = ap.parse_args(argv)
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
