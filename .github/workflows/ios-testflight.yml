@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   testflight:
-    runs-on: macos-15   # macos-26 runners were often unavailable (2026-12-14); the next step picks Xcode 26
+    runs-on: macos-15-intel   # arm64 Mac runners kept dropping the job (2026-12-14); the next step picks Xcode 26
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
