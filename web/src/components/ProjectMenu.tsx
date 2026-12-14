@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { deleteEpisode, type ReprocessMode } from '../api';
 import { confirmText, modesFor, needsConfirm, REPROCESS_MODES } from '../reprocess';
+import { SOURCE_GONE_SHORT } from '../sourceMissing';
 import '../styles/project.css';
 
-export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, audio = false, shows, showId, onMove, onRename, onSwap, onRun, onClose }: {
+export default function ProjectMenu({ id, title, clipCount, busy, actions, scriptApproved, audio = false, sourceMissing = false, shows, showId, onMove, onRename, onSwap, onRun, onClose }: {
   id: string;
   title: string;
   /** Check framing, swap, re-render and the like (only when the episode is ready or failed). */
@@ -11,6 +12,8 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
   /** Show "Open the script" (task 11) once the episode's script is approved. */
   scriptApproved?: boolean;
   audio?: boolean;
+  /** Original recording deleted: actions that need it are disabled. */
+  sourceMissing?: boolean;
   onRename: () => void;
   /** Other shows this episode could belong to (empty when there is only one). */
   shows: { id: string; name: string }[];
@@ -118,17 +121,17 @@ export default function ProjectMenu({ id, title, clipCount, busy, actions, scrip
                   </a>
                 </li>
               )}
-              {actions && <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>}
+              {actions && !sourceMissing && <li><a className="pj-row" href={`#/e/${id}/setup`} onClick={onClose}>Check framing</a></li>}
               {actions && <li>
-                <button className="pj-row" disabled={disabled} onClick={() => run(onSwap)}>
-                  Swap speakers<span className="muted">Wrong person on screen. Clips re-render.</span>
+                <button className="pj-row" disabled={disabled || sourceMissing} onClick={() => run(onSwap)}>
+                  Swap speakers<span className="muted">{sourceMissing ? SOURCE_GONE_SHORT : 'Wrong person on screen. Clips re-render.'}</span>
                 </button>
               </li>}
               {actions && modesFor(audio).map((m) => (
                 <li key={m.mode}>
-                  <button className="pj-row" disabled={disabled} onClick={() => pickMode(m.mode)}>
+                  <button className="pj-row" disabled={disabled || sourceMissing} onClick={() => pickMode(m.mode)}>
                     {m.mode === 'render' ? 'Re-render clips' : m.label}
-                    <span className="muted">{m.note}</span>
+                    <span className="muted">{sourceMissing ? SOURCE_GONE_SHORT : m.note}</span>
                   </button>
                 </li>
               ))}

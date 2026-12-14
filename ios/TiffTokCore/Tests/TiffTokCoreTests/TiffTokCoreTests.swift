@@ -44,6 +44,19 @@ final class BundleDecodingTests: XCTestCase {
         let r = try JSONDecoder().decode(R.self, from: Data(json.utf8))
         XCTAssertEqual(r.episodes[0].clipCount, 7)
         XCTAssertNil(r.episodes[0].stage)
+        XCTAssertFalse(r.episodes[0].sourceMissing)
+    }
+
+    func testSourceMissingDecodesWithAndWithout() throws {
+        let base = #""id":"e","title":"A","status":"ready""#
+        let old = try JSONDecoder().decode(Episode.self, from: Data("{\(base)}".utf8))
+        XCTAssertFalse(old.sourceMissing)
+        let gone = try JSONDecoder().decode(Episode.self, from: Data("{\(base),\"source_missing\":true}".utf8))
+        XCTAssertTrue(gone.sourceMissing)
+        let row = try JSONDecoder().decode(EpisodeSummary.self, from: Data("{\(base),\"source_missing\":true}".utf8))
+        XCTAssertTrue(row.sourceMissing)
+        let rowOld = try JSONDecoder().decode(EpisodeSummary.self, from: Data("{\(base)}".utf8))
+        XCTAssertFalse(rowOld.sourceMissing)
     }
 }
 
