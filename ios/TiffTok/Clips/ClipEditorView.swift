@@ -24,6 +24,7 @@ struct ClipEditorView: View {
     @State private var trimNote: String?
     @State private var editingIndex: Int?
     @State private var editingText = ""
+    @AppStorage(ReelsOverlaySetting.key) private var showOverlay = false
 
     init(model: ClipFeedModel, clipId: String) {
         _model = ObservedObject(wrappedValue: model)
@@ -110,6 +111,12 @@ struct ClipEditorView: View {
                 ClipPlayerView(built: built, isPlaying: true, isMuted: muted)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .onTapGesture { muted.toggle() }
+                if showOverlay {
+                    ReelsOverlay().clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                ReelsOverlayToggle(isOn: $showOverlay)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             } else {
                 ProgressView()
             }

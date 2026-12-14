@@ -62,6 +62,8 @@ public struct Clip: Codable, Equatable, Identifiable, Sendable {
     public var version: Int?
     public var subtitleOverrides: [String: String]?
     public var shots: [Shot]?
+    /// When the Reel was marked as posted (ISO 8601), nil when it wasn't.
+    public var postedAt: String?
 
     public var duration: Double { max(0, end - start) }
 
@@ -72,6 +74,7 @@ public struct Clip: Codable, Equatable, Identifiable, Sendable {
         case renderStatus = "render_status"
         case renderError = "render_error"
         case subtitleOverrides = "subtitle_overrides"
+        case postedAt = "posted_at"
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,6 +105,7 @@ public struct Clip: Codable, Equatable, Identifiable, Sendable {
         version = try c.decodeIfPresent(Int.self, forKey: .version)
         subtitleOverrides = try c.decodeIfPresent([String: String].self, forKey: .subtitleOverrides)
         shots = try c.decodeIfPresent([Shot].self, forKey: .shots)
+        postedAt = try c.decodeIfPresent(String.self, forKey: .postedAt)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -123,6 +127,7 @@ public struct Clip: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(version, forKey: .version)
         try c.encodeIfPresent(subtitleOverrides, forKey: .subtitleOverrides)
         try c.encodeIfPresent(shots, forKey: .shots)
+        try c.encodeIfPresent(postedAt, forKey: .postedAt)
     }
 }
 

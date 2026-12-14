@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 import TiffTokCore
 import UIKit
@@ -13,8 +14,25 @@ struct ClipState: Identifiable, Equatable {
     var settings: ClipSettings
     var caption: String
     var decision: String?
+    /// When the Reel was marked as posted (the server's date, else this phone's).
+    var postedAt: Date?
 
     var duration: Double { max(0, settings.end - settings.start) }
+    var isKept: Bool { decision == "approved" }
+}
+
+/// Reads the server's ISO 8601 dates, with or without fractional seconds.
+enum ISODate {
+    static func parse(_ text: String?) -> Date? {
+        guard let text, !text.isEmpty else { return nil }
+        let plain = ISO8601DateFormatter()
+        if let d = plain.date(from: text) { return d }
+        let frac = ISO8601DateFormatter()
+        frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return frac.date(from: text)
+    }
+
+    static func string(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
 }
 
 enum VideoState {
@@ -36,8 +54,6 @@ final class ClipFeedModel: ObservableObject {
     @Published private(set) var posters: [String: UIImage] = [:]
     /// Clips whose preview could not be built (the card offers Try again).
     @Published private(set) var failedPreviews: Set<String> = []
-    @Published var exportingId: String?
-    @Published var exportProgress: Double = 0
     @Published var share: ShareItem?
     @Published var message: String?
 
@@ -47,14 +63,23 @@ final class ClipFeedModel: ObservableObject {
     private var asset: AVAsset?
     private var info: VideoInfo?
     let style: CaptionStyle
+    /// Saves kept Reels to Photos (task 23).
+    private(set) var queue: ReelExportQueue!
+    private var queueChanges: AnyCancellable?
 
     init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip],
-         style: CaptionStyle = .standard) {
+         style: CaptionStyle = .standard, showName: String = "") {
         self.style = style
         self.episodeId = episodeId
         self.assetId = assetId
         self.bundle = bundle
         self.clips = Self.merge(bundle: bundle, serverClips: serverClips)
+        self.queue = ReelExportQueue(episodeId: episodeId, albumName: showName) { [weak self] settings in
+            guard let self else { throw MediaError.assetMissing }
+            return try await self.build(settings)
+        }
+        // The cards and the header redraw as the queue moves.
+        queueChanges = queue.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     static func merge(bundle: EditBundle, serverClips: [Clip]) -> [ClipState] {
@@ -69,7 +94,8 @@ final class ClipFeedModel: ObservableObject {
                 title: api.title.isEmpty ? (b?.title ?? "") : api.title,
                 score: api.score ?? b?.score, reason: api.reason ?? b?.reason,
                 settings: settings, caption: api.caption ?? b?.caption ?? "",
-                decision: api.decision)
+                decision: api.decision,
+                postedAt: ISODate.parse(api.postedAt) ?? ReelStore.shared.postedAt(api.id))
         }
         if serverClips.isEmpty {
             return bundle.clips.map { state($0, $0) }
@@ -221,26 +247,66 @@ final class ClipFeedModel: ObservableObject {
         return nil
     }
 
-    // MARK: Export
+    // MARK: Saving and posting Reels (task 23)
 
-    func export(_ id: String) async {
-        guard exportingId == nil, let state = clip(id) else { return }
-        exportingId = id
-        exportProgress = 0
-        EditTimer.shared.screenAppeared(episodeId: episodeId, screen: .export)
-        defer {
-            exportingId = nil
-            EditTimer.shared.screenDisappeared(episodeId: episodeId, screen: .export)
+    var keptCount: Int { clips.filter(\.isKept).count }
+
+    func fingerprint(_ state: ClipState) -> String {
+        ReelExportPlan.fingerprint(
+            start: state.settings.start, end: state.settings.end, layout: state.settings.layout,
+            hook: state.settings.hook, overrides: state.settings.overrides, caption: state.caption,
+            style: String(describing: style))
+    }
+
+    func job(_ id: String) -> ReelJob? {
+        guard let state = clip(id) else { return nil }
+        return ReelJob(clipId: id, title: state.title, settings: state.settings,
+                       caption: state.caption, fingerprint: fingerprint(state))
+    }
+
+    private var candidates: [ReelCandidate] {
+        clips.map { ReelCandidate(id: $0.id, decision: $0.decision, fingerprint: fingerprint($0)) }
+    }
+
+    /// Kept Reels not saved yet, or edited since they were.
+    var pendingIds: [String] {
+        ReelExportPlan.pending(candidates, saved: ReelStore.shared.fingerprints(episodeId: episodeId))
+    }
+
+    /// True when the kept Reel's latest version is in Photos.
+    func isSaved(_ id: String) -> Bool {
+        guard let state = clip(id), let saved = ReelStore.shared.reel(id) else { return false }
+        return saved.fingerprint == fingerprint(state)
+    }
+
+    /// "Save all to Photos": every kept Reel that isn't saved in its latest version.
+    func saveAllKept() {
+        guard case .ready = video else {
+            message = "The original video isn't open yet. Try again in a moment."
+            return
         }
+        let jobs = pendingIds.compactMap { job($0) }
+        if jobs.isEmpty { return }
+        queue.start(jobs)
+    }
+
+    /// Marks a Reel as posted (or not). Saved on this phone at once; the server learns it too.
+    func setPosted(_ id: String, posted: Bool, auth: AuthStore) async {
+        if auth.blockedByReadOnly() { return }
+        guard let idx = clips.firstIndex(where: { $0.id == id }) else { return }
+        let date: Date? = posted ? Date() : nil
+        clips[idx].postedAt = date
+        ReelStore.shared.setPosted(id, at: date)
         do {
-            let built = try await build(state.settings)
-            let url = try await ClipExporter.export(built, name: state.title) { [weak self] p in
-                self?.exportProgress = p
-            }
-            if !state.caption.isEmpty { UIPasteboard.general.string = state.caption }
-            share = ShareItem(url: url, caption: state.caption)
+            try await auth.makeClient().markPosted(clipId: id, postedAt: date.map(ISODate.string))
+        } catch let error as APIError {
+            // Until the server has the posted endpoint (404) the phone's record is the record.
+            if case .server(let status, _) = error, status == 404 { return }
+            auth.handle(error)
+            if error == .signedOut { return }
+            message = "Saved on this phone. It will show on other devices once you're back online."
         } catch {
-            message = friendlyMessage(for: error)
+            // Offline: the phone keeps it.
         }
     }
 }
