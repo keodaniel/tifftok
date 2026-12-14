@@ -145,7 +145,7 @@ struct ClipCardView: View {
             if built != nil {
                 ReelsOverlayToggle(isOn: $showOverlay)
                     .padding(10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             HStack(spacing: 8) {
                 if let score = clip.score {

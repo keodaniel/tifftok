@@ -23,8 +23,8 @@ final class ReelsOutTests: DemoUITestCase {
         element("reelsOverlayToggle").tap()
 
         element("reelsSaveAll").tap()
-        // The simulator exports at about 0.05x real time, so a 30 s Reel takes minutes here.
-        XCTAssertTrue(waitUntil(1200) {
+        // Demo mode saves 2 s of each Reel (the simulator renders at about 0.02x real time).
+        XCTAssertTrue(waitUntil(600) {
             let status = self.element("reelsSaveStatus")
             return status.exists && status.label.contains("saved to Photos")
         }, "the batch save never finished")
