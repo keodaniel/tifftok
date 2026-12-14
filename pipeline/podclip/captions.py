@@ -61,8 +61,11 @@ def apply_overrides(words: list[Word], overrides: dict | None) -> list[Word]:
 
 
 def build(words: list[Word], cs: float, ce: float, c: Captions, width: int, height: int,
-          overrides: dict | None = None) -> str:
-    ws = [w for w in apply_overrides(words, overrides) if w.end > cs and w.start < ce]
+          overrides: dict | None = None, pieces: list[list[float]] | None = None) -> str:
+    """ASS captions. `pieces` (source ranges in playback order, task 19) places each piece's words at
+    output time; None or [[cs, ce]] is the plain clip."""
+    all_words = apply_overrides(words, overrides)
+    multi = bool(pieces) and [[float(a), float(b)] for a, b in pieces] != [[cs, ce]]
     hi = _ass_color(c.highlight)
     hi_tag = "&H" + hi[4:] + "&"  # override tags use &HBBGGRR&
     head = f"""[Script Info]
@@ -80,21 +83,32 @@ Style: Default,{c.font},{c.size},{_ass_color(c.color)},{hi},&H00000000,&H8000000
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     events = []
-    groups = lines(ws, c)
-    for gi, g in enumerate(groups):
-        line_end = g[-1].end + 0.25
-        if gi + 1 < len(groups):
-            line_end = min(line_end, groups[gi + 1][0].start)
-        line_end = min(line_end, ce)
-        for k, w in enumerate(g):
-            s = max(w.start, cs) if k else max(g[0].start, cs)
-            e = g[k + 1].start if k + 1 < len(g) else line_end
-            if e <= s:
-                continue
-            text = " ".join(
-                (f"{{\\c{hi_tag}}}{_clean(x.text, c.uppercase)}{{\\r}}" if j == k else _clean(x.text, c.uppercase))
-                for j, x in enumerate(g))
-            events.append(f"Dialogue: 0,{_ts(s - cs)},{_ts(e - cs)},Default,,0,0,0,,{text}")
+
+    def emit(ws: list[Word], a: float, b: float, offset: float) -> None:
+        groups = lines(ws, c)
+        for gi, g in enumerate(groups):
+            line_end = g[-1].end + 0.25
+            if gi + 1 < len(groups):
+                line_end = min(line_end, groups[gi + 1][0].start)
+            line_end = min(line_end, b)
+            for k, w in enumerate(g):
+                s = max(w.start, a) if k else max(g[0].start, a)
+                e = g[k + 1].start if k + 1 < len(g) else line_end
+                if e <= s:
+                    continue
+                text = " ".join(
+                    (f"{{\\c{hi_tag}}}{_clean(x.text, c.uppercase)}{{\\r}}" if j == k else _clean(x.text, c.uppercase))
+                    for j, x in enumerate(g))
+                events.append(f"Dialogue: 0,{_ts(s - a + offset)},{_ts(e - a + offset)},Default,,0,0,0,,{text}")
+
+    if not multi:
+        emit([w for w in all_words if w.end > cs and w.start < ce], cs, ce, 0.0)
+    else:
+        offset = 0.0
+        for a, b in pieces:
+            a, b = float(a), float(b)
+            emit([w for w in all_words if a <= (w.start + w.end) / 2 < b], a, b, offset)
+            offset += b - a
     return head + "\n".join(events) + "\n"
 
 

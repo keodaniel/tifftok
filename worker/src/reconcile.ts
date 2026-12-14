@@ -1,5 +1,5 @@
 // Keep D1 in step with R2 when files are deleted outside the app (for example in the
-// Cloudflare dashboard). docs/tasks/19-r2-reconcile.md has the rules; planReconcile is pure.
+// Cloudflare dashboard). docs/tasks/21-r2-reconcile.md has the rules; planReconcile is pure.
 
 export interface RecEpisode {
   id: string;

@@ -1,4 +1,4 @@
-# Task 19: keep the app in step with R2 when files are deleted outside it
+# Task 21: keep the app in step with R2 when files are deleted outside it
 
 DK deleted R2 objects by hand in the Cloudflare dashboard (2026-12-14) and expects the app to catch up on its own: no broken players, thumbnails or jobs that can never run.
 

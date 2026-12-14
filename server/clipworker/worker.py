@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 from podclip import edit as editlib
-from podclip import faces, render, transcript
+from podclip import faces, reel, render, transcript
 from podclip.config import Rules
 from podclip.shots import turns as shots_turns
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
@@ -159,6 +159,9 @@ def fake_clips(duration: float, count: int, length: float = 20.0) -> list[dict]:
                       "category": FAKE_CATEGORIES[i % len(FAKE_CATEGORIES)], "score": max(0, 90 - 7 * i),
                       "layout": FAKE_LAYOUTS[i % len(FAKE_LAYOUTS)],
                       "caption": f"Test caption {i + 1}. #test", "reason": f"Fake clip {i + 1} for a dry run"})
+    if length >= 16:  # exercise the skip path on the first clip (3 s cut from its middle)
+        mid = clips[0]["start"] + length / 2
+        clips[0]["skip"] = [[round(mid - 1.5, 3), round(mid + 1.5, 3)]]
     return clips
 
 
@@ -210,6 +213,19 @@ def fake_script(duration: float, count: int, previous: dict | None = None, feedb
             "tangents": tangents, "reels": reels, "feedback": fb}
 
 
+V2_KEYS = ("skip", "cold_open", "payoff", "scores")  # reels v2 clip fields (task 19), kept when present
+
+
+def clip_result(c: dict) -> dict:
+    """One clip as sent to the API (done / upload)."""
+    return {"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
+            "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
+            "category": c.get("category") or "other", "score": c.get("score", 50),
+            "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
+            "subtitle_overrides": c.get("subtitle_overrides") or {},
+            "skip": c.get("skip") or [], "cold_open": c.get("cold_open") or None}
+
+
 def clips_from_script(script: dict) -> list[dict]:
     """Clip entries (clips.json shape) for the Reels marked `make`, in time order; id = the Reel id."""
     out = []
@@ -218,6 +234,7 @@ def clips_from_script(script: dict) -> list[dict]:
                     "hook": r.get("hook", ""), "category": r.get("category") or "other",
                     "score": r.get("score", 50), "layout": r.get("layout") or "active_speaker",
                     "caption": r.get("caption") or r.get("hook", ""), "reason": r.get("reason") or ""})
+        out[-1].update({k: r[k] for k in V2_KEYS if r.get(k) is not None})
     return out
 
 
@@ -707,11 +724,7 @@ def process(api: Api, ep: dict, env):
             raise JobError(f"Clip {c['id']} was not rendered")
         api.upload_clip(eid, c["id"], f)
         send_poster(api, eid, c["id"], f)
-        result.append({"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
-                       "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
-                       "category": c.get("category") or "other", "score": c.get("score", 50),
-                       "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
-                       "subtitle_overrides": c.get("subtitle_overrides") or {}})
+        result.append(clip_result(c))
     replace = marker.exists()
     api.done(eid, result, replace=replace)
     marker.unlink(missing_ok=True)
@@ -722,7 +735,8 @@ def process(api: Api, ep: dict, env):
 
 BUNDLE_VERSION = 1
 TURN_GAP = Rules().turn_gap
-CLIP_KEYS = ("id", "start", "end", "title", "hook", "category", "score", "layout", "caption", "reason")
+CLIP_KEYS = ("id", "start", "end", "title", "hook", "category", "score", "layout", "caption", "reason",
+            "skip", "cold_open", "scores")
 
 
 def audio_boxes(ep: dict, env) -> tuple[list[int], dict]:
@@ -803,6 +817,8 @@ def build_bundle(ep: dict, words, setup: dict, clips: list[dict], edit: dict, me
         d["title"], d["hook"], d["reason"] = d["title"] or "", d["hook"] or "", d["reason"] or ""
         d["caption"] = d["caption"] or d["hook"]
         d["score"] = 50 if d["score"] is None else d["score"]
+        d["skip"], d["cold_open"], d["scores"] = c.get("skip") or [], c.get("cold_open"), c.get("scores")
+        d["pieces"] = reel.pieces(c)
         d["shots"] = c.get("shots") or []
         out_clips.append(d)
     return {"version": BUNDLE_VERSION,
@@ -971,17 +987,14 @@ def process_audio(api: Api, ep: dict, env):
         p = work / "plans" / f"{c['id']}.json"
         if not p.exists():
             raise JobError(f"Clip {c['id']} has no shot list")
-        plans.append(json.loads(p.read_text()))
+        plan = json.loads(p.read_text())
+        plans.append({**{k: c[k] for k in V2_KEYS if k in c}, **plan})
     words = transcript.load(work / "transcript.json")
     meta = json.loads((out / "episode.json").read_text())
     bundle = build_bundle(ep, words, setup or base, plans, editlib.load(work / "edit.json"), meta, loud)
     api.put_bundle(eid, bundle)
     api.put_transcript(eid, bundle["transcript"])
-    result = [{"key": c["id"], "start": c["start"], "end": c["end"], "title": c.get("title", ""),
-               "hook": c.get("hook", ""), "caption": c.get("caption") or c.get("hook", ""),
-               "category": c.get("category") or "other", "score": c.get("score", 50),
-               "layout": c.get("layout") or "active_speaker", "reason": c.get("reason") or "",
-               "subtitle_overrides": c.get("subtitle_overrides") or {}} for c in clips]
+    result = [clip_result(c) for c in clips]
     api.done(eid, result, replace=marker.exists())
     marker.unlink(missing_ok=True)
     print(f"[{eid}] audio done: {len(result)} clips", flush=True)
@@ -1046,11 +1059,12 @@ def process_clip(api: Api, clip: dict, env):
         reel = next((r for r in (script or {}).get("reels", []) if r.get("id") == key), None) \
             if isinstance(script, dict) else None
         if reel:
-            entry.update({k: reel[k] for k in ("title", "hook", "caption", "category", "score", "reason")
+            entry.update({k: reel[k] for k in ("title", "hook", "caption", "category", "score", "reason", *V2_KEYS)
                           if reel.get(k) is not None})
         clips.append(entry)
     entry.update({"start": clip["start"], "end": clip["end"], "layout": clip["layout"],
-                  "hook": clip.get("hook") or "", "subtitle_overrides": clip.get("subtitle_overrides") or {}})
+                  "hook": clip.get("hook") or "", "subtitle_overrides": clip.get("subtitle_overrides") or {},
+                  "skip": clip.get("skip") or [], "cold_open": clip.get("cold_open") or None})
     clips_path.write_text(json.dumps(clips, indent=2))
 
     f = out / f"{key}.mp4"

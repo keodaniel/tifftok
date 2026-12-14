@@ -12,7 +12,7 @@
     }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "tifftok" }],
-  // Every 15 min: bring D1 in step with files deleted from R2 outside the app (task 19).
+  // Every 15 min: bring D1 in step with files deleted from R2 outside the app (task 21).
   "triggers": { "crons": ["*/15 * * * *"] },
   "assets": {
     "directory": "../web/dist",

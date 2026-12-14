@@ -4,7 +4,7 @@ LLM calls live in llm.py.
 """
 from __future__ import annotations
 
-from . import llm
+from . import llm, reel
 from .brief import brief, categories, display_name, people
 from .config import DEFAULT_CATEGORIES, Config
 from .llm import _post, ask  # noqa: F401  (re-exported; tests and callers patch select.ask)
@@ -19,14 +19,22 @@ Choose the {count} best moments for Instagram Reels. Each clip must:
 - make sense to someone who hasn't heard the rest of the episode;
 - open with a hook in the first sentence (a bold claim, a question, a surprising fact, a story beat);
 - end on a complete thought, not mid-argument.
-Clips must not overlap. {instructions}
+Clips must not overlap. Picking rules:
+- if the moment is an answer, start on the question that prompted it (unless the question rambles on past about 8 seconds);
+- never open on a word that points back before the cut (so, and, but, that, it, they, yeah, exactly, which is why);
+- spread the picks over the whole episode rather than clustering them.
+{instructions}
 
 Reply with only a JSON array, no prose. Every clip object has all of these fields:
 [{{"start": <seconds>, "end": <seconds>, "title": "<short internal name>", "hook": "<on-screen opening title>",
   "category": "<{categories}>", "score": <0-100>, "layout": "<active_speaker|split|wide>",
-  "caption": "<Instagram caption>", "reason": "<one sentence: why this clip works>"}}]
+  "caption": "<Instagram caption>", "reason": "<one sentence: why this clip works>",
+  "payoff": "<what the viewer walks away with>",
+  "scores": {{"standalone": <1-5>, "hook": <1-5>, "relevance": <1-5>, "quotability": <1-5>}}}}]
 
 Field rules:
+- payoff: one sentence, second person: what the viewer walks away with. Write it first; the hook and title come from it.
+- scores: integers 1-5 for standalone (makes sense alone), hook (opening grabs), relevance (fits the show), quotability.
 - hook: shown on screen over the first seconds; at most 8 words, punchy, not a copy of the first sentence.
 - title: a short internal name for the clip.
 - category: one of {categories}; "other" when none fits.
@@ -66,6 +74,23 @@ def _text(v) -> str:
     return "" if v is None else str(v).strip()
 
 
+def _scores(v) -> dict:
+    """Sub-scores 1-5; unknown or unreadable keys are dropped."""
+    out = {}
+    for k in ("standalone", "hook", "relevance", "quotability"):
+        try:
+            out[k] = max(1, min(5, int(round(float((v or {})[k])))))
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+            continue
+    return out
+
+
+def opens_badly_text(text: str) -> bool:
+    """True when the first word of a sentence points back (reel.BAD_OPENERS)."""
+    first = text.split()[0] if text.split() else ""
+    return reel._norm(first) in reel.BAD_OPENERS
+
+
 def snap(raw: list[dict], sents: list[Sentence], min_len: float, max_len: float,
          cats: tuple[str, ...] = CATEGORIES) -> list[dict]:
     """Move each clip's ends to the nearest sentence boundaries; drop bad or overlapping clips."""
@@ -75,13 +100,17 @@ def snap(raw: list[dict], sents: list[Sentence], min_len: float, max_len: float,
             a, b = float(c["start"]), float(c["end"])
         except (KeyError, TypeError, ValueError):
             continue
-        start = min(sents, key=lambda s: abs(s.start - a)).start
+        si = min(range(len(sents)), key=lambda k: abs(sents[k].start - a))
+        start = sents[si].start
         end = min((s for s in sents if s.end > start), key=lambda s: abs(s.end - b), default=None)
         if end is None:
             continue
         end = end.end
         if not (min_len * 0.8 <= end - start <= max_len * 1.25):
             continue
+        if (si > 0 and opens_badly_text(sents[si].text) and end - sents[si - 1].start <= max_len * 1.25
+                and not any(sents[si - 1].start < k["end"] - 0.35 and end > k["start"] + 0.15 for k in clips)):
+            start = sents[si - 1].start
         if any(start < k["end"] and end > k["start"] for k in clips):
             continue
         hook = _text(c.get("hook"))
@@ -93,6 +122,10 @@ def snap(raw: list[dict], sents: list[Sentence], min_len: float, max_len: float,
                       "layout": layout if layout in LAYOUTS else "active_speaker",
                       "caption": _text(c.get("caption")) or hook,
                       "reason": _text(c.get("reason"))})
+        if _text(c.get("payoff")):
+            clips[-1]["payoff"] = _text(c.get("payoff"))
+        if _scores(c.get("scores")):
+            clips[-1]["scores"] = _scores(c.get("scores"))
     clips.sort(key=lambda k: k["start"])
     for i, k in enumerate(clips, 1):
         k["id"] = f"clip{i:02d}"

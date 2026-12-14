@@ -71,11 +71,12 @@ struct ClipEditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(saving)
+                    Button("Cancel") { dismiss() }.disabled(saving).accessibilityIdentifier("clipEditorCancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Saving" : "Save") { Task { await save() } }
                         .disabled(!changed || saving)
+                        .accessibilityIdentifier("clipEditorSave")
                 }
             }
             .alert("Subtitle text", isPresented: Binding(
@@ -123,6 +124,7 @@ struct ClipEditorView: View {
                 ForEach(Self.layouts) { choice in Text(choice.label).tag(choice.value) }
             }
             .pickerStyle(.segmented)
+            .accessibilityIdentifier("clipLayoutPicker")
         }
     }
 
