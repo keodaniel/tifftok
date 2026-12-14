@@ -5,7 +5,7 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// Counts the time spent actively editing each episode, per screen: only while the app is in the
 /// foreground and the user touched the screen in the last 60 s. The seconds go to the Worker when a
-/// screen goes away, when the app goes to the background and every 60 s (task 19, section 2).
+/// screen goes away, when the app goes to the background and every 60 s (task 20, section 2).
 @MainActor
 final class EditTimer: ObservableObject {
     static let shared = EditTimer()

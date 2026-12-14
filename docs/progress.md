@@ -56,7 +56,7 @@ Last updated: 2026-12-13.
 | [08](tasks/08-reprocess.md) | Reprocess an uploaded episode: re-render, pick new clips, or start over | Built (2026-12-13); not deployed. Needs migration 0006 on remote D1 before the Worker deploy |
 | [09](tasks/09-pro-ui.md) | Pro UI phase 1: upload sheet, project page with Clips / Full episode tabs, clip grid, full-screen clip viewer, text-based full-episode review | Built (2026-12-13), not deployed; front end only, no migration |
 | [10](tasks/10-pro-ui-2.md) | Pro UI phase 2: clip posters, rename and delete, host names (settings), trim by tapping words | Built (2026-12-13), not deployed. Needs migration 0008 on remote D1 before the Worker deploy, and the OptiPlex image rebuilt for posters |
-| [19](tasks/19-ios-chunk-a.md) | iPhone chunk A: read-only review login (Worker + app), edit-time measurement (migration 0013), Export for podcast apps (m4a with chapters) | Worker done and tested; app side written (2026-12-14), compiled only by iOS CI, not yet run |
+| [20](tasks/20-ios-chunk-a.md) | iPhone chunk A: read-only review login (Worker + app), edit-time measurement (migration 0013), Export for podcast apps (m4a with chapters) | Worker done and tested; app side written (2026-12-14), compiled only by iOS CI, not yet run |
 
 ## Small items (no task spec)
 - ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.

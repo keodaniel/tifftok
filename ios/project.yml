@@ -54,7 +54,7 @@ targets:
         NSPhotoLibraryAddUsageDescription: TiffTok saves the clips you export to your photo library when you choose Save Video.
         NSPhotoLibraryUsageDescription: TiffTok reads the episode video you pick so it can extract the audio and, later, render your clips on this phone.
         ITSAppUsesNonExemptEncryption: false
-        MeasureEditTime: true   # task 19: counts active edit time per screen; a public build sets it false until a privacy label exists
+        MeasureEditTime: true   # task 20: counts active edit time per screen; a public build sets it false until a privacy label exists
   TiffTokTests:
     type: bundle.unit-test
     platform: iOS

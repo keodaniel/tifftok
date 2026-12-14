@@ -1,4 +1,4 @@
-# Task 19: chunk A, get the app onto Tiff's phone (backlog items 1b, 2, 3)
+# Task 20: chunk A, get the app onto Tiff's phone (backlog items 1b, 2, 3)
 
 DK (2026-12-14) picked chunk A from `docs/ios-backlog.md`. Item 1 (TestFlight, real episode) is ops. This task builds items 1b, 2 and 3. Migration **0013** (0011 = shows, 0012 = APNs).
 

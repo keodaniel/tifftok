@@ -171,7 +171,7 @@ private final class PodcastWriteJob: @unchecked Sendable {
 }
 
 /// Audio-only export of the edited episode for podcast apps: AAC in an .m4a with the loudness gain
-/// applied, title and artist, and a chapter track (task 19, section 3).
+/// applied, title and artist, and a chapter track (task 20, section 3).
 enum PodcastExporter {
     static let sampleRate: Double = 44100
     static let bitRate: Int = 128_000

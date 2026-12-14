@@ -86,7 +86,7 @@ Routes: `GET|POST /api/shows`, `GET|PATCH|DELETE /api/shows/:id`, `PUT /api/sett
 
 ## App Review account
 
-Apple's reviewers need to sign in without Tiff's Google/email login. They use an Access **service token**, and the Worker treats that token as a read-only reviewer who can only see one sample episode (task 19, item 1b).
+Apple's reviewers need to sign in without Tiff's Google/email login. They use an Access **service token**, and the Worker treats that token as a read-only reviewer who can only see one sample episode (task 20, item 1b).
 
 1. Zero Trust dashboard, Access, Service Auth, Create Service Token. Copy the **Client ID** and **Client Secret** (the secret is shown once). These are the "Code ID" and "Code" the app asks for under "Sign in with a review code".
 2. Open the Access application for `clips.tanktiff.com`, Policies, Add a policy: action **Service Auth**, include the token you just made. (A Service Auth policy is separate from the Allow policy for people.)
