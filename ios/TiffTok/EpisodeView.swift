@@ -64,8 +64,10 @@ struct EpisodeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
+    /// The original recording is gone: only actions that re-read it are blocked.
+    private var sourceMissing: Bool { model.detail?.episode.sourceMissing ?? summary.sourceMissing }
     private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
-    private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
+    private var needsSpeakerCheck: Bool { !sourceMissing && SetupStatus.needsCheck(setupStatus) }
 
     private var showId: String? { model.detail?.episode.showId ?? summary.showId }
     private var hostNames: HostNames { auth.hostNames(forShow: showId) }
@@ -112,6 +114,22 @@ struct EpisodeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("scriptBanner")
+        }
+    }
+
+    @ViewBuilder private var sourceNotice: some View {
+        if sourceMissing {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "externaldrive.badge.xmark").font(.title3).foregroundStyle(Theme.highlight)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Original recording deleted").font(.headline)
+                    Text("Your finished clips are kept. Making new clips or the full episode needs the original recording.")
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
         }
     }
 
@@ -164,7 +182,9 @@ struct EpisodeView: View {
                     renameText = model.detail?.episode.title ?? summary.title
                     showRename = true
                 }
-                Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
+                if !sourceMissing {
+                    Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
+                }
                 Menu("Run again", systemImage: "arrow.clockwise") {
                     Button("Pick new clips") { askReprocess("clips") }
                     Button("Start over") { askReprocess("full") }
@@ -172,6 +192,7 @@ struct EpisodeView: View {
                         Button("Re-render clips") { askReprocess("render") }
                     }
                 }
+                .disabled(sourceMissing)
                 Button("Delete", systemImage: "trash", role: .destructive) {
                     if !auth.blockedByReadOnly() { confirmDelete = true }
                 }
@@ -221,6 +242,7 @@ struct EpisodeView: View {
                     if let message = model.errorMessage {
                         ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
                     }
+                    sourceNotice
                     scriptBanner
                     speakerCheck
                     ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
@@ -344,7 +366,8 @@ struct EpisodeView: View {
         } else if model.detail == nil, let message = model.errorMessage {
             ErrorState(title: "Couldn't load this episode", message: message,
                        retry: { reload() }, messageIdentifier: "episodeError", retryIdentifier: "episodeRetry")
-        } else if isFailed {
+        } else if isFailed && !sourceMissing {
+            // With the original deleted, "Try again" can't work: show the kept clips and the notice instead.
             failedState
         } else {
             tabbedContent
@@ -356,6 +379,7 @@ struct EpisodeView: View {
         if let message = model.errorMessage {
             ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
         }
+        sourceNotice
         scriptBanner
         speakerCheck
         if !model.loaded {
