@@ -12,3 +12,5 @@ node scripts/import-show.mjs ../shows/p2p.json --id default --print    # only pr
 ```
 
 Format: the show JSON from the spec, without `id`, `created_at` and `updated_at`. Fields left out get the app's defaults.
+
+The name glossary (`glossary`, task 22) is edited in the app (Settings → Names & spellings, or "Always write it this way" in the clip editor) and is not part of the profile import; re-importing a profile keeps it.

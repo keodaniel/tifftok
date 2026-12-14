@@ -4,12 +4,17 @@ Rules (docs/tasks/07-full-episode.md): standalone fillers are cut at a clause ed
 row, else hidden (kept in sound, dropped from subtitles); pauses are shortened per profile unless
 loud (laugh/reaction); pieces get 0.10 s head and 0.22 s tail padding and never run into a
 neighbouring word; no piece shorter than 1.2 s.
+
+Task 18 adds retake cuts (`retakes.py`), a voice-activity safety net (pause and filler cuts are shrunk off speech
+the transcript missed) and a `tier` (`auto` | `review`) plus `why` on every cut. Rules: docs/tasks/18-cut-review.md.
 """
 from __future__ import annotations
 
 import re
 
 from . import edit as E
+from . import retakes as R
+from . import vad as V
 
 FILLERS = {"um", "uh", "er", "erm", "ah", "hmm", "mm"}
 HEAD, TAIL = 0.10, 0.22
@@ -18,6 +23,14 @@ CLAUSE_GAP = 0.15
 LOUD_DB = 10.0        # gap >= floor + this is kept whole
 MIN_SNR_DB = 8.0      # speech - floor below this: level test unreliable, keep all pauses
 LONG_SHORT_WORD = 1.0  # a word of <= 4 letters lasting longer than this is flagged
+VAD_PAD = 0.10        # speech segments padded this much each side before a cut may touch them
+MIN_FREE = 0.10       # a pause/filler cut with less than this left after trimming is dropped
+FILLER_ALLOW = 0.05   # speech within this of the filler's own words is allowed inside its cut
+QUIET_DB = 6.0        # pause gap RMS must be below floor + this to be auto
+LONG_GAP = 5.0        # longer original gaps are reviewed
+TIGHT_GAP = 0.08      # filler neighbours closer than this are reviewed
+NEAR_LOUD = 2.0       # cuts this close to a kept-loud gap are reviewed
+REACTION_FILLERS = {"hmm", "mm", "ah"}
 PROFILES = ("light", "balanced", "tight")
 
 
@@ -49,7 +62,9 @@ def _gap_rms(levels: dict, a: float, b: float) -> float | None:
     return best
 
 
-def tighten(words: list, levels: dict, profile: str = "balanced", restored=frozenset(), tangents=None) -> dict:
+def tighten(words: list, levels: dict, profile: str = "balanced", restored=frozenset(), tangents=None,
+            vad=None, auto_apply: bool = True, retakes: bool = True) -> dict:
+    """`vad`: speech segments `[[s, e], ...]` in source seconds, or None when the voice check did not run."""
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; use one of {', '.join(PROFILES)}")
     restored = set(restored)
@@ -90,7 +105,9 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
                 b = ws[j].end
             if b - a > 1e-3:
                 regions.append({"start": a, "end": b, "kind": "filler",
-                                "text": " ".join(_norm(w.text) for w in ws[i:j + 1])})
+                                "text": " ".join(_norm(w.text) for w in ws[i:j + 1]),
+                                "allow": (ws[i].start - FILLER_ALLOW, ws[j].end + FILLER_ALLOW),
+                                "gb": gb if prev else None, "ga": ga if nxt else None})
             skip_gap.update(range(max(i - 1, 0), j + 1))
         else:
             for w in ws[i:j + 1]:
@@ -114,7 +131,57 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
             extra = (remain - HEAD - TAIL) / 2
             a, b = a_w.end + TAIL + extra, b_w.start - HEAD - extra
             if b - a > 1e-3:
-                regions.append({"start": a, "end": b, "kind": "pause", "text": ""})
+                regions.append({"start": a, "end": b, "kind": "pause", "text": "", "gap": gap, "rms": rms})
+
+    # --- voice check: shrink pause/filler cuts off speech the transcript missed (task 18)
+    padded = V.pad(vad, VAD_PAD) if vad is not None else None
+    trimmed = dropped = 0
+    if padded is not None:
+        kept_regions = []
+        for r in regions:
+            segs = padded
+            if r.get("allow"):  # speech wholly inside the filler's own words is the filler itself
+                a0, a1 = r["allow"]
+                segs = V.pad([s for s in vad if not (s[0] >= a0 and s[1] <= a1)], VAD_PAD)
+            free = V.free_ranges(r["start"], r["end"], segs)
+            best = max(free, key=lambda f: f[1] - f[0], default=None)
+            if best is None or best[1] - best[0] < MIN_FREE:
+                dropped += 1
+                continue
+            if abs(best[0] - r["start"]) > 1e-3 or abs(best[1] - r["end"]) > 1e-3:
+                trimmed += 1
+                r["trimmed"] = True
+                r["start"], r["end"] = best
+            kept_regions.append(r)
+        regions = kept_regions
+
+    # --- retakes: restarted sentences replace the fillers and pauses they overlap
+    rcuts: list[dict] = []
+    if retakes:
+        by_start: dict[float, int] = {}
+        for n, w in enumerate(ws):
+            by_start.setdefault(w.start, n)
+        for rt in R.find(ws):
+            i0, j0 = by_start.get(rt["start"]), by_start.get(rt["end"])
+            if i0 is None:
+                continue
+            prev = ws[i0 - 1] if i0 > 0 else None
+            a = rt["start"]
+            if prev:
+                a = min(prev.end + min(TAIL, rt["start"] - prev.end), rt["start"])
+            if j0 is not None:
+                b = ws[j0].start - min(HEAD, max(0.0, ws[j0].start - ws[j0 - 1].end))
+                b = max(b, ws[j0 - 1].end)
+            else:
+                b = max(w.end for w in ws[i0:]) if rt["end"] <= rt["start"] else rt["end"]
+            if b - a <= 1e-3 or (rcuts and a < rcuts[-1]["end"]):
+                continue
+            rcuts.append({"start": a, "end": b, "kind": "retake", "text": rt["text"], "why": rt["why"],
+                          "id": E.cut_id("retake", rt["start"])})
+        for rc in rcuts:
+            regions = [r for r in regions if r["end"] <= rc["start"] or r["start"] >= rc["end"]]
+            hidden = [h for h in hidden if not (h["start"] < rc["end"] and h["end"] > rc["start"])]
+        regions += rcuts
 
     # --- approved tangents (task 11): whole stretches, edges snapped to word boundaries
     tcuts: list[dict] = []
@@ -135,6 +202,40 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
                       "id": E.cut_id("tangent", t["start"])})
     regions += tcuts
 
+    # --- tiers: which cuts are safe to apply without listening (task 18)
+    loud = [(g["start"], g["end"]) for g in levels.get("gaps", []) if g["rms_db"] >= floor + LOUD_DB]
+
+    def near_loud(a: float, b: float) -> bool:
+        return any(min(max(0.0, g0 - t, t - g1) for t in (a, b)) <= NEAR_LOUD for g0, g1 in loud)
+
+    def tier(r: dict) -> tuple[str, str]:
+        kind = r["kind"]
+        edge_in_speech = vad is not None and (V.inside(vad, r["start"]) or V.inside(vad, r["end"]))
+        if kind == "pause":
+            if r["gap"] > LONG_GAP:
+                return "review", "Long silence, maybe on purpose"
+            if r["rms"] is None or r["rms"] >= floor + QUIET_DB:
+                return "review", "Something quiet in the gap, maybe a laugh or a breath"
+            if vad is None:
+                return "review", "Voice check couldn't run"
+            if r.get("trimmed"):
+                return "review", "Trimmed to stay clear of speech"
+            return "auto", ""
+        if kind == "filler":
+            react = next((w for w in r["text"].split() if w in REACTION_FILLERS), None)
+            if react:
+                return "review", f'"{react}" can be a reaction'
+            if any(g is not None and g < TIGHT_GAP for g in (r["gb"], r["ga"])):
+                return "review", "Tight against the next word"
+            if vad is None:
+                return "review", "Voice check couldn't run"
+            return "auto", ""
+        if edge_in_speech:
+            return "review", "The join may clip a word"
+        if kind == "retake":
+            return "review", r["why"]
+        return "auto", "Approved in the script review"
+
     # --- flags
     for w, f in zip(ws, is_f):
         letters = len(_norm(w.text))
@@ -148,8 +249,14 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
         if b - a <= 1e-3:
             continue
         cid = r.get("id") or E.cut_id(r["kind"], a)
+        r["start"], r["end"] = a, b
+        t_, why = tier(r)
+        if t_ == "auto" and near_loud(a, b):
+            t_, why = "review", "Close to a laugh or reaction"
+        if not auto_apply:
+            t_ = "review"
         cuts.append({"id": cid, "start": round(a, 3), "end": round(b, 3), "kind": r["kind"],
-                     "text": r["text"], "restored": cid in restored})
+                     "text": r["text"], "restored": cid in restored, "tier": t_, "why": why})
     # cuts must not overlap each other
     clean: list[dict] = []
     for c in cuts:
@@ -186,4 +293,5 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
     return {"profile": profile, "source_duration": round(src_dur, 3),
             "duration": round(E.duration(keep), 3),
             "keep": [[round(s, 3), round(e, 3)] for s, e in keep],
+            "vad": {"used": vad is not None, "trimmed": trimmed, "dropped": dropped},
             "cuts": cuts, "hidden": hidden, "flags": sorted(flags, key=lambda f: f["at"])}

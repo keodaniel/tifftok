@@ -21,10 +21,10 @@ A general podcast editor: turns a podcast recording (one iPhone, landscape, two 
 
 ## Commands
 ```bash
-cd pipeline && pip install -e '.[dev]' && pytest -q   # 137 tests (2 skipped)
-cd server && pip install -e . && pytest -q            # 53 tests (needs pipeline installed)
-cd web && npm install && npm test && npm run build    # 136 tests; builds web/dist
-cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 70 tests
+cd pipeline && pip install -e '.[dev]' && pytest -q   # 208 tests (3 skipped)
+cd server && pip install -e . && pytest -q            # 65 tests (needs pipeline installed)
+cd web && npm install && npm test && npm run build    # 187 tests; builds web/dist
+cd worker && npm install --legacy-peer-deps && npm test && npm run typecheck   # 87 tests
 podclip run session.yaml                              # see pipeline/README.md
 podclip episode session.yaml                          # full episode in landscape (task 07)
 ```

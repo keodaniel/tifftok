@@ -167,7 +167,7 @@ describe('transcript helpers', () => {
   });
   it('totals live cuts', () => {
     const cs = [cut('a', 0, 2), cut('b', 5, 5.5, 'filler'), cut('c', 9, 10)];
-    expect(cutTotals(cs, new Set(['c']))).toEqual({ fillers: 1, pauses: 1, tangents: 0, saved: 2.5 });
+    expect(cutTotals(cs, new Set(['c']))).toEqual({ fillers: 1, pauses: 1, retakes: 0, tangents: 0, saved: 2.5 });
   });
 });
 
@@ -194,5 +194,24 @@ describe('transcriptWithCuts: off-topic stretches', () => {
     expect((toks[1] as TangentToken).cut).toBe(false);
     expect(cutTotals(cuts, new Set()).tangents).toBe(1);
     expect(cutTotals(cuts, new Set(['t1'])).tangents).toBe(0);
+  });
+});
+
+describe('retakes', () => {
+  const words: Word[] = [
+    [0, 0.4, 'we', 'A'], [0.4, 0.8, 'went', 'A'], [0.8, 1.2, 'we', 'A'], [1.2, 1.6, 'went', 'A'], [1.6, 2, 'home', 'A'],
+  ];
+  const rc: EditCut = { id: 'r1', start: 0, end: 0.8, kind: 'retake', text: 'we went', restored: false };
+  it('strikes retake words and counts them', () => {
+    const toks = transcriptWithCuts(words, [rc], new Set());
+    const w = toks.filter((t) => t.type === 'word') as { cut: boolean; cutKind?: string }[];
+    expect(w.map((t) => t.cut)).toEqual([true, true, false, false, false]);
+    expect(w[0].cutKind).toBe('retake');
+    expect(cutTotals([rc], new Set()).retakes).toBe(1);
+    expect(cutTotals([rc], new Set(['r1'])).retakes).toBe(0);
+  });
+  it('labels and groups them', () => {
+    expect(cutLabel(rc)).toBe('Retake: “we went”');
+    expect(groupCuts([rc]).map((g) => g.title)).toEqual(['Retakes']);
   });
 });

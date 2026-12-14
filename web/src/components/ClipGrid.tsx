@@ -40,6 +40,7 @@ export default function ClipGrid({ clips, episodeId, audio = false }: { clips: C
                 {c.score != null && <span className="pj-score">{c.score}</span>}
                 {c.decision === 'approved' && <span className="pj-mark kept">Kept ✓</span>}
                 {c.decision === 'rejected' && <span className="pj-mark skipped">Skipped</span>}
+                {c.posted_at && <span className="pj-posted">Posted</span>}
                 <span className="pj-len">{mmss(c.end_s - c.start_s)}</span>
                 {rendering && <div className="pj-over">Re-rendering…</div>}
               </div>

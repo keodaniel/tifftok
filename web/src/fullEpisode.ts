@@ -73,7 +73,7 @@ export function toEdited(cuts: EditCut[], t: number): number {
 /** Where the player should start for a cut: 3 s before the join. */
 export const seekTarget = (editedAt: number) => Math.max(0, editedAt - 3);
 
-export type CutKind = 'pause' | 'filler' | 'tangent';
+export type CutKind = 'pause' | 'filler' | 'retake' | 'tangent';
 
 export interface CutGroup {
   kind: CutKind;
@@ -86,6 +86,7 @@ export interface CutGroup {
 const GROUPS: { kind: CutKind; title: string }[] = [
   { kind: 'pause', title: 'Pauses' },
   { kind: 'filler', title: 'Fillers' },
+  { kind: 'retake', title: 'Retakes' },
   { kind: 'tangent', title: 'Off-topic stretches' },
 ];
 
@@ -107,6 +108,7 @@ export function groupCuts(cuts: EditCut[], restored?: ReadonlySet<string>): CutG
 export function cutLabel(c: EditCut): string {
   const len = c.end - c.start;
   if (c.kind === 'pause') return `${len.toFixed(1)} s pause`;
+  if (c.kind === 'retake') return c.text ? `Retake: “${c.text}”` : `${len.toFixed(1)} s retake`;
   if (c.kind === 'tangent') return `${Math.round(len)} s off-topic${c.text ? `: ${c.text}` : ''}`;
   return c.text ? `“${c.text}”` : `${len.toFixed(1)} s filler`;
 }
@@ -115,11 +117,13 @@ export function summaryLine(sourceDuration: number, duration: number, cuts: Edit
   const active = cuts.filter((c) => !c.restored);
   const pauses = active.filter((c) => c.kind === 'pause').length;
   const fillers = active.filter((c) => c.kind === 'filler').length;
+  const retakes = active.filter((c) => c.kind === 'retake').length;
   const diff = Math.max(0, sourceDuration - duration);
   const shorter = diff < 60 ? `${Math.round(diff)} s` : `${Math.round(diff / 60)} min`;
   const parts: string[] = [];
   if (pauses) parts.push(`${pauses} ${pauses === 1 ? 'pause' : 'pauses'}`);
   if (fillers) parts.push(`${fillers} ${fillers === 1 ? 'filler' : 'fillers'}`);
+  if (retakes) parts.push(`${retakes} ${retakes === 1 ? 'retake' : 'retakes'}`);
   const what = parts.length ? `: ${parts.join(', ')} cut` : '';
   return `${clock(sourceDuration)} → ${clock(duration)}, ${shorter} shorter${what}`;
 }
@@ -231,6 +235,8 @@ export interface WordToken {
   end: number;
   speaker: string | null;
   cutId?: string;
+  /** Kind of the cut this word belongs to ('filler' or 'retake'). */
+  cutKind?: 'filler' | 'retake';
   cut: boolean;
 }
 
@@ -273,7 +279,7 @@ export function transcriptWithCuts(
   cuts: readonly EditCut[],
   restored: ReadonlySet<string>,
 ): TranscriptToken[] {
-  const fillers = cuts.filter((c) => c.kind === 'filler').sort((a, b) => a.start - b.start);
+  const fillers = cuts.filter((c) => c.kind === 'filler' || c.kind === 'retake').sort((a, b) => a.start - b.start);
   const pauses = cuts.filter((c) => c.kind === 'pause').sort((a, b) => a.start - b.start);
   const tangents = cuts.filter((c) => c.kind === 'tangent').sort((a, b) => a.start - b.start);
   const out: TranscriptToken[] = [];
@@ -293,6 +299,7 @@ export function transcriptWithCuts(
     const t: WordToken = { type: 'word', i, text, start, end, speaker, cut: false };
     if (hit) {
       t.cutId = hit.id;
+      t.cutKind = hit.kind === 'retake' ? 'retake' : 'filler';
       t.cut = !restored.has(hit.id);
     }
     if (tg) {
@@ -361,6 +368,7 @@ export function savedText(sec: number): string {
 /** Live counts and seconds saved for cuts in effect (not restored). */
 export function cutTotals(cuts: readonly EditCut[], restored: ReadonlySet<string>) {
   let fillers = 0;
+  let retakes = 0;
   let pauses = 0;
   let tangents = 0;
   let saved = 0;
@@ -368,8 +376,9 @@ export function cutTotals(cuts: readonly EditCut[], restored: ReadonlySet<string
     if (restored.has(c.id)) continue;
     if (c.kind === 'filler') fillers++;
     else if (c.kind === 'pause') pauses++;
+    else if (c.kind === 'retake') retakes++;
     else tangents++;
     saved += Math.max(0, c.end - c.start);
   }
-  return { fillers, pauses, tangents, saved };
+  return { fillers, pauses, retakes, tangents, saved };
 }
