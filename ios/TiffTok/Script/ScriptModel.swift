@@ -143,8 +143,8 @@ final class ScriptModel: ObservableObject {
         let n = document.words(in: r).count
         let words = n == 1 ? "1 word" : "\(n) words"
         let inside = (script?.tangents ?? []).contains { $0.start < span.end && $0.end > span.start }
-        return inside ? "\(words) · \(clockText(span.end - span.start))"
-                      : "\(words) · \(clockText(span.end - span.start)) · cut words after approving"
+        return inside ? "\(words) · \(spanText(span.end - span.start))"
+                      : "\(words) · \(spanText(span.end - span.start)) · cut single words after approving"
     }
 
     /// Sets several tangent decisions at once (one save), recorded for undo unless it is an undo.

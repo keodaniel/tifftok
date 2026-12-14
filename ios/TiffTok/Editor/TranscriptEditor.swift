@@ -179,8 +179,13 @@ struct TranscriptEditor: View {
         let n = document.words(in: r).count
         let words = n == 1 ? "1 word" : "\(n) words"
         guard let span = document.timeRange(r) else { return words }
-        return "\(words) · \(clockText(span.end - span.start))"
+        return "\(words) · \(spanText(span.end - span.start))"
     }
+}
+
+/// A selection's length: "0.4 s" under a minute, "1:05" above.
+func spanText(_ seconds: Double) -> String {
+    seconds < 60 ? String(format: "%.1f s", max(0, seconds)) : clockText(seconds)
 }
 
 /// The actions for the selected words, above the transport bar.

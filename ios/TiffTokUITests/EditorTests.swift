@@ -41,22 +41,20 @@ final class EditorTests: DemoUITestCase {
         pause(1)
         shot("22-editor-selection")
 
-        let before = totals.label
+        // A single word is often under a second, which the m:ss total can't show, so check undo instead.
+        let undo = element("editorUndo")
+        XCTAssertFalse(undo.isEnabled, "nothing to undo before the first change")
         let cut = element("editorAction-cut")
-        if cut.exists {
-            cut.tap()
-            XCTAssertTrue(waitUntil(10) { totals.label != before }, "cutting a word didn't change the total")
-            pause(1)
-            shot("23-editor-after-cut")
-            element("editorUndo").tap()
-            XCTAssertTrue(waitUntil(10) { totals.label == before }, "undo didn't bring the total back")
-        } else {
-            // The word was already cut: put it back instead.
-            XCTAssertTrue(element("editorAction-restore").exists, "neither Cut nor Put back offered")
-            element("editorAction-restore").tap()
-            XCTAssertTrue(waitUntil(10) { totals.label != before }, "putting a word back didn't change the total")
-            shot("23-editor-after-cut")
-        }
+        let change = cut.exists ? cut : element("editorAction-restore")
+        XCTAssertTrue(change.exists, "neither Cut nor Put back offered")
+        change.tap()
+        XCTAssertTrue(waitUntil(10) { undo.isEnabled }, "the change can't be undone")
+        XCTAssertFalse(element("selectionNote").exists, "the selection bar stayed after the change")
+        pause(1)
+        shot("23-editor-after-cut")
+        undo.tap()
+        XCTAssertTrue(waitUntil(10) { !undo.isEnabled }, "undo didn't go back to the start")
+        XCTAssertTrue(element("editorRedo").isEnabled, "nothing to redo after undo")
         element("editorDone").tap()
     }
 
