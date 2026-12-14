@@ -1,6 +1,7 @@
 import { accessEmail, checkAccess, timingSafeEqual } from "./access";
 import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgScript, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
+import { reconcile, SOURCE_GONE } from "./reconcile";
 
 export interface Env {
   DB: D1Database;
@@ -225,13 +226,14 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
 });
 
 route("GET", "/api/episodes", async (_req, env) => {
+  const rec = await reconcileSafe(env);
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at, e.show_id,
             e.setup_status, e.edit_status, e.script_status, e.source_kind,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
-  ).all();
-  return json({ episodes: r.results });
+  ).all<Record<string, unknown>>();
+  return json({ episodes: r.results.map((e) => ({ ...e, source_missing: !!rec?.sourceMissing.has(e.id as string) })) });
 });
 
 const CLIP_COLS =
@@ -257,11 +259,12 @@ function publicEpisode(episode: EpisodeRow) {
 }
 
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
+  const rec = await reconcileSafe(env, id);
   const episode = await getEpisode(env, id);
   const r = await env.DB.prepare(
     `SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s`,
   ).bind(id).all<Record<string, unknown>>();
-  return json({ episode: publicEpisode(episode), clips: r.results.map(outClip) });
+  return json({ episode: { ...publicEpisode(episode), source_missing: !!rec?.sourceMissing.has(id) }, clips: r.results.map(outClip) });
 });
 
 route("PATCH", "/api/episodes/:id", async (req, env, [id]) => {
@@ -278,6 +281,29 @@ route("PATCH", "/api/episodes/:id", async (req, env, [id]) => {
     .bind(title ?? null, showId ?? null, now(), id).run();
   return json({ episode: publicEpisode(await getEpisode(env, id)) });
 });
+
+/** Bring D1 in step with R2 (files deleted in the dashboard). Never fails the request it rides on. */
+// Polling pages (every 5 to 10 s while busy) reuse a recent result instead of listing R2 again.
+const recentRec = new Map<string, { at: number; res: Awaited<ReturnType<typeof reconcile>> }>();
+async function reconcileSafe(env: Env, id?: string, fresh = false) {
+  const k = id ?? "*";
+  const hit = recentRec.get(k);
+  if (!fresh && hit && Date.now() - hit.at < (id ? 10_000 : 30_000)) return hit.res;
+  try {
+    const res = await reconcile(env, id, { maxPages: id ? 5 : 10 });
+    if (recentRec.size > 200) recentRec.clear();
+    recentRec.set(k, { at: Date.now(), res });
+    return res;
+  } catch (e) {
+    console.error("reconcile failed", e);
+    return null;
+  }
+}
+
+/** For actions that need the original recording again. */
+async function requireSource(env: Env, ep: EpisodeRow) {
+  if (!(await env.BUCKET.head(sourceKey(ep.id, ep.source_kind)))) throw new HttpError(409, SOURCE_GONE);
+}
 
 const BUSY_MSG = "Episode is being processed. Try again when it's done.";
 
@@ -730,7 +756,9 @@ const RENDERED_ON_IPHONE = "Rendered on iPhone";
 
 route("POST", "/api/clips/:id/render", async (_req, env, [id]) => {
   const clip = await editableClip(env, id);
-  if ((await getEpisode(env, clip.episode_id)).source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
+  const cep = await getEpisode(env, clip.episode_id);
+  if (cep.source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
+  await requireSource(env, cep);
   await env.DB.prepare("UPDATE clips SET render_status='queued', render_error=NULL, render_claimed_at=NULL WHERE id=?").bind(id).run();
   return json({ render_status: "queued" });
 });
@@ -780,17 +808,30 @@ async function serveObject(req: Request, env: Env, key: string, contentType: str
   return new Response(obj.body, { status: 200, headers: { ...base, "Content-Length": String(size) } });
 }
 
-route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key FROM clips WHERE id=?").bind(id).first<{ video_key: string }>();
+/** A file that should be there is not: tidy that episode up in the background. */
+async function onMissing<T>(ctx: ExecutionContext, env: Env, episodeId: string, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) ctx.waitUntil(reconcileSafe(env, episodeId, true));
+    throw e;
+  }
+}
+
+route("GET", "/api/clips/:id/video", async (req, env, [id], ctx) => {
+  const clip = await env.DB.prepare("SELECT video_key, episode_id FROM clips WHERE id=?").bind(id).first<{ video_key: string; episode_id: string }>();
   if (!clip || !clip.video_key) throw new HttpError(404, clip ? "Video not found" : "Clip not found");
-  return serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video");
+  return onMissing(ctx, env, clip.episode_id, () => serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video"));
 });
 
-route("GET", "/api/clips/:id/poster", async (_req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key, has_poster FROM clips WHERE id=?").bind(id).first<{ video_key: string; has_poster: number }>();
+route("GET", "/api/clips/:id/poster", async (_req, env, [id], ctx) => {
+  const clip = await env.DB.prepare("SELECT video_key, has_poster, episode_id FROM clips WHERE id=?").bind(id).first<{ video_key: string; has_poster: number; episode_id: string }>();
   if (!clip || !clip.has_poster) throw new HttpError(404, "Poster not found");
   const obj = await env.BUCKET.get(posterKeyFor(clip.video_key));
-  if (!obj) throw new HttpError(404, "Poster not found");
+  if (!obj) {
+    ctx.waitUntil(reconcileSafe(env, clip.episode_id, true));
+    throw new HttpError(404, "Poster not found");
+  }
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000, immutable" } });
 });
 
@@ -806,6 +847,7 @@ route("POST", "/api/clips/:id/decision", async (req, env, [id]) => {
 route("POST", "/api/episodes/:id/swap", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   if (ep.status === "uploading" || ep.status === "processing") throw new HttpError(409, `Episode is ${ep.status}`);
+  await requireSource(env, ep);
   if (ep.status === "waiting_setup") {
     await env.DB.prepare("UPDATE episodes SET swap_speakers = 1 - swap_speakers, updated_at=? WHERE id=?").bind(now(), id).run();
     return json({ status: "waiting_setup" });
@@ -828,6 +870,7 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
   if (ep.status === "uploading" || ep.status === "queued") throw new HttpError(409, `Episode is ${ep.status}`);
   if (ep.status === "processing" && ep.claimed_at && ep.claimed_at >= new Date(Date.now() - STALE_MS).toISOString())
     throw new HttpError(409, "Episode is processing");
+  await requireSource(env, ep);
   const t = now();
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
@@ -907,6 +950,7 @@ route("POST", "/api/episodes/:id/edit", async (req, env, [id]) => {
   if (ep.status === "uploading") throw new HttpError(409, "Episode is uploading");
   if (ep.edit_status === "processing" && ep.edit_claimed_at && ep.edit_claimed_at >= new Date(Date.now() - EDIT_STALE_MS).toISOString())
     throw new HttpError(409, "Full episode is being made");
+  await requireSource(env, ep);
   const t = now();
   await env.DB.prepare(
     `UPDATE episodes SET edit_status='queued', edit_stage=NULL, edit_error=NULL, edit_claimed_at=NULL,
@@ -971,9 +1015,9 @@ function safeName(title: string, ext: string): string {
   return `${base}.${ext}`;
 }
 
-route("GET", "/api/episodes/:id/edit/video", async (req, env, [id]) => {
+route("GET", "/api/episodes/:id/edit/video", async (req, env, [id], ctx) => {
   const ep = await getEpisode(env, id);
-  const res = await serveObject(req, env, editKey(id, ep.edit_generation, "episode.mp4"), "video/mp4", "private, no-cache", "Video");
+  const res = await onMissing(ctx, env, id, () => serveObject(req, env, editKey(id, ep.edit_generation, "episode.mp4"), "video/mp4", "private, no-cache", "Video"));
   if (new URL(req.url).searchParams.get("download") === "1") {
     res.headers.set("Content-Disposition", `attachment; filename="${safeName(ep.title, "mp4")}"`);
   }
@@ -1343,6 +1387,28 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
 }
 
 route("POST", "/api/worker/claim", async (_req, env) => {
+  // A job whose source file was deleted (outside the app) fails here with a clear message
+  // instead of reaching the OptiPlex, and the next job is handed out.
+  for (let i = 0; i < 10; i++) {
+    const res = await claimOnce(env);
+    if (res.status !== 200) return res;
+    const job = (await res.clone().json()) as Record<string, any>;
+    const kind = Object.keys(job)[0];
+    const epId: string = kind === "clip" ? job.clip.episode_id : job[kind].id;
+    const ep = await env.DB.prepare("SELECT source_kind FROM episodes WHERE id=?").bind(epId).first<{ source_kind: string }>();
+    if (!ep || (await env.BUCKET.head(sourceKey(epId, ep.source_kind)))) return res;
+    const t = now();
+    if (kind === "episode")
+      await env.DB.prepare("UPDATE episodes SET status='failed', stage=NULL, error=?, claimed_at=NULL, updated_at=? WHERE id=?").bind(SOURCE_GONE, t, epId).run();
+    else if (kind === "clip")
+      await env.DB.prepare("UPDATE clips SET render_status='failed', render_error=?, render_claimed_at=NULL WHERE id=?").bind(SOURCE_GONE, job.clip.id).run();
+    else if (kind === "edit")
+      await env.DB.prepare("UPDATE episodes SET edit_status='failed', edit_stage=NULL, edit_error=?, edit_claimed_at=NULL, edit_updated_at=? WHERE id=?").bind(SOURCE_GONE, t, epId).run();
+  }
+  return new Response(null, { status: 204 });
+}, true);
+
+async function claimOnce(env: Env): Promise<Response> {
   const stale = new Date(Date.now() - STALE_MS).toISOString();
   const t = now();
   const sp = await env.DB.prepare(
@@ -1412,7 +1478,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
       episode: ep ? { id: ep.id, title: ep.title, size_bytes: ep.size_bytes, swap_speakers: ep.swap_speakers, show } : ep,
     },
   });
-}, true);
+}
 
 route("POST", "/api/worker/episodes/:id/reprocessed", async (_req, env, [id]) => {
   await getEpisode(env, id);
@@ -1830,5 +1896,9 @@ export default {
       console.error(e);
       return json({ error: "Internal error" }, 500);
     }
+  },
+  async scheduled(_ev: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const r = await reconcile(env, undefined, { maxPages: 500 });
+    if (!r) console.error("reconcile: bucket listing too large to finish");
   },
 } satisfies ExportedHandler<Env>;
