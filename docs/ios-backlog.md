@@ -105,6 +105,8 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 **Saves** about 20 min on top of item 4. Depends on 4. Spec target "≥ 90% of cuts kept" is what makes silent cuts acceptable; measure it first.
 
+**Scoped in** `docs/backlog.md` P9 (Silero VAD) and P4 (where the laughs are).
+
 ### 6. Batch export of kept Reels, in the background (saves ~15 min, M)
 
 **Why.** Today each Reel exports on its own, and the full episode says "Keep the app open while it renders". With 5-10 Reels, she waits and taps per clip.
@@ -132,6 +134,8 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 **Saves** about 1 min per Reel plus transcript fixes: about 8 min. Medium confidence.
 
+**Scoped in** `docs/backlog.md` P7 (OptiPlex side and glossary format).
+
 ### 9. Make a Reel from any transcript selection (saves ~15 min, M)
 
 **Why.** When the AI misses the moment she wants, the only way to get it today is to go back to CapCut and scrub. That one miss can cost more than the app saves.
@@ -151,6 +155,8 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 - Direct publishing via the Instagram Graph API (server side) stays out of scope until Tiff asks; the spec says never publish without her approval.
 
 **Saves** about 1-2 min per Reel: about 10 min. Medium confidence.
+
+**Scoped in** `docs/backlog.md` P6 (posted list feeding clip selection).
 
 ### 11. Even out the two hosts' levels (saves ~15 min, low confidence, M)
 
@@ -181,6 +187,8 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 **What.** OptiPlex: multi-range Reels (keep ranges inside one clip), cold-open hook (replay the best line first), the picking rules and four sub-scores in the selection prompt. App: the clip composition already supports keep ranges; show the joins in the clip editor and allow removing one. Ideas only from podcli (AGPL), no code.
 
 **Saves** fewer trims and rejections: about 15 min. Medium confidence. Tune from the approve/reject log.
+
+**Scoped in** `docs/backlog.md` P1 (multi-range), P2 (picking rules), P3 (cold open), P8 (overlaps).
 
 ### 15. Swappable backend (blocker for public, M)
 
@@ -228,7 +236,15 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-(Empty.)
+From the podcli review (2026-12-14). Waiting for DK.
+
+### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
+
+**Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show.
+
+### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app)
+
+**Why.** Captions or the hook title under Instagram's buttons are only noticed after posting, then the Reel is fixed and posted again. **What.** A toggle on the clip player that draws the Reels UI wireframe (safe zones from the ffmpeg skill) over the video. Scoped as `docs/backlog.md` P11. **Saves** about 2 min per episode, only when a layout is off; low confidence. **Public:** yes.
 
 ## Rejected
 
