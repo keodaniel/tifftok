@@ -42,7 +42,12 @@ jobs:
 
       - name: Install XcodeGen
         if: steps.gate.outputs.run == 'true'
-        run: brew install xcodegen
+        run: |
+          # prebuilt release (brew builds from source on Intel runners and its git clone can fail)
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+            && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" \
+            && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH" \
+            || brew install xcodegen
 
       - name: Write the App Store Connect API key
         if: steps.gate.outputs.run == 'true'
