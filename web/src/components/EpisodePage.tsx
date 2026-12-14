@@ -8,6 +8,7 @@ import FullEpisodeTab from './FullEpisodeTab';
 import ProjectMenu from './ProjectMenu';
 import ProjectTabs from './ProjectTabs';
 import { useShows } from '../shows';
+import { showFailureCard, sourceGone, SOURCE_GONE_BODY, SOURCE_GONE_TITLE } from '../sourceMissing';
 import '../styles/project.css';
 
 export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: 'clips' | 'full' }) {
@@ -180,6 +181,13 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
         </div>
       )}
 
+      {ep && sourceGone(ep) && (
+        <div className="card info-card" role="note">
+          <strong>{SOURCE_GONE_TITLE}</strong>
+          <p>{SOURCE_GONE_BODY}</p>
+        </div>
+      )}
+
       {ep && needsReview(ep.setup_status) && (
         <a className="card setup-banner pj-cta" href={`#/e/${id}/setup`}>
           <strong>{waitingSetup ? 'Check who’s where' : 'Check the framing'}</strong>
@@ -204,13 +212,13 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
 
       {ep && tab === 'full' && (ep.source_kind === 'audio'
         ? <p className="muted">This episode was uploaded from the iPhone app. Its full episode is edited and exported there.</p>
-        : <FullEpisodeTab id={id} episodeStatus={ep.status} showId={ep.show_id} />)}
+        : <FullEpisodeTab id={id} episodeStatus={ep.status} showId={ep.show_id} sourceMissing={sourceGone(ep)} />)}
 
       {ep && tab === 'clips' && (
         <>
           {ep.status === 'queued' && <p className="muted">Waiting for the clip computer to pick this up.</p>}
 
-          {ep.status === 'failed' && (
+          {showFailureCard(ep) && (
             <div className="card error-card" role="alert">
               <h2>Something went wrong</h2>
               <p>{ep.error || 'Processing failed.'}</p>
@@ -228,7 +236,7 @@ export default function EpisodePage({ id, tab = 'clips' }: { id: string; tab?: '
       )}
 
       {menu && ep && (
-        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} audio={ep.source_kind === 'audio'} shows={shows} showId={ep.show_id} onMove={move} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
+        <ProjectMenu id={id} title={ep.title} actions={canActions} scriptApproved={ep.script_status === 'approved'} audio={ep.source_kind === 'audio'} sourceMissing={sourceGone(ep)} shows={shows} showId={ep.show_id} onMove={move} onRename={startRename} clipCount={clips.length} busy={false} onSwap={swap} onRun={run} onClose={() => setMenu(false)} />
       )}
     </>
   );

@@ -145,9 +145,12 @@ public struct EpisodeSummary: Codable, Hashable, Identifiable, Sendable {
     public var sourceKind: String?
     public var showId: String?
     public var scriptStatus: String?
+    /// The original recording was deleted from storage; finished clips are kept. Older servers omit it.
+    public var sourceMissing: Bool = false
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error
+        case sourceMissing = "source_missing"
         case scriptStatus = "script_status"
         case showId = "show_id"
         case createdAt = "created_at"
@@ -155,6 +158,23 @@ public struct EpisodeSummary: Codable, Hashable, Identifiable, Sendable {
         case editStatus = "edit_status"
         case clipCount = "clip_count"
         case sourceKind = "source_kind"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        status = try c.decode(String.self, forKey: .status)
+        stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        setupStatus = try c.decodeIfPresent(String.self, forKey: .setupStatus)
+        editStatus = try c.decodeIfPresent(String.self, forKey: .editStatus)
+        clipCount = try c.decodeIfPresent(Int.self, forKey: .clipCount)
+        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
+        showId = try c.decodeIfPresent(String.self, forKey: .showId)
+        scriptStatus = try c.decodeIfPresent(String.self, forKey: .scriptStatus)
+        sourceMissing = try c.decodeIfPresent(Bool.self, forKey: .sourceMissing) ?? false
     }
 }
 
@@ -175,6 +195,8 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
     public var generation: Int?
     public var showId: String?
     public var scriptStatus: String?
+    /// The original recording was deleted from storage; finished clips are kept. Older servers omit it.
+    public var sourceMissing: Bool = false
     /// Seconds spent per screen (`script`, `clips`, ...), nil until the server has any.
     public var editSeconds: [String: Double]?
     /// How many minutes the same episode took before, as the user said; nil until asked.
@@ -188,6 +210,7 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error, generation
+        case sourceMissing = "source_missing"
         case editSeconds = "edit_seconds"
         case capcutMinutes = "capcut_minutes"
         case scriptStatus = "script_status"
@@ -199,6 +222,28 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
         case setupStatus = "setup_status"
         case editStatus = "edit_status"
         case sourceKind = "source_kind"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        sizeBytes = try c.decodeIfPresent(Int.self, forKey: .sizeBytes)
+        status = try c.decode(String.self, forKey: .status)
+        stage = try c.decodeIfPresent(String.self, forKey: .stage)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        setupStatus = try c.decodeIfPresent(String.self, forKey: .setupStatus)
+        editStatus = try c.decodeIfPresent(String.self, forKey: .editStatus)
+        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
+        generation = try c.decodeIfPresent(Int.self, forKey: .generation)
+        showId = try c.decodeIfPresent(String.self, forKey: .showId)
+        scriptStatus = try c.decodeIfPresent(String.self, forKey: .scriptStatus)
+        sourceMissing = try c.decodeIfPresent(Bool.self, forKey: .sourceMissing) ?? false
+        editSeconds = try c.decodeIfPresent([String: Double].self, forKey: .editSeconds)
+        capcutMinutes = try c.decodeIfPresent(Int.self, forKey: .capcutMinutes)
     }
 }
 

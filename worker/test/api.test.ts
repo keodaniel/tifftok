@@ -191,6 +191,7 @@ describe("tifftok API", () => {
   it("reels v2: skip and cold_open on PATCH, upload upsert and claim", async () => {
     const r0 = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10 });
     const { id } = (await r0.json()) as any;
+    await E.BUCKET.put(`episodes/${id}/source.mp4`, "src"); // as if the upload finished
     await call(`/api/worker/episodes/${id}/clips/a`, { method: "PUT", headers: auth, body: bytes(20, 1) });
     const done = (clips: unknown[]) => jpost(`/api/worker/episodes/${id}/done`, { clips }, auth);
     const get = async () => ((await (await call(`/api/episodes/${id}`)).json()) as any).clips.find((c: any) => c.key === "a");
@@ -244,6 +245,7 @@ describe("tifftok API", () => {
   it("clip editor: PATCH, render queue, transcript, rendered/fail, done upsert", async () => {
     let r = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10 });
     const { id } = (await r.json()) as any;
+    await E.BUCKET.put(`episodes/${id}/source.mp4`, "src"); // as if the upload finished
     for (const k of ["a", "b"]) await call(`/api/worker/episodes/${id}/clips/${k}`, { method: "PUT", headers: auth, body: bytes(20, 1) });
     const done = (clips: unknown[]) => jpost(`/api/worker/episodes/${id}/done`, { clips }, auth);
     // episode not ready yet: nothing to patch; mark ready via done
@@ -387,6 +389,7 @@ describe("speaker setup", () => {
   const mk = async (title = "Ep") => {
     const r = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10, title });
     const id = ((await r.json()) as any).id as string;
+    await E.BUCKET.put(`episodes/${id}/source.mp4`, "src"); // as if the upload finished
     await E.DB.prepare("UPDATE episodes SET status='processing', claimed_at=? WHERE id=?").bind(new Date().toISOString(), id).run();
     return id;
   };

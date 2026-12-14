@@ -53,7 +53,10 @@ beforeAll(async () => {
   for (const id of [SAMPLE, OTHER]) {
     await base.DB.prepare("INSERT INTO episodes (id, title, file_name, size_bytes, status, created_at, updated_at) VALUES (?, ?, 'f.mp4', 1, 'ready', ?, ?)")
       .bind(id, id, new Date().toISOString(), new Date().toISOString()).run();
-    await base.DB.prepare("INSERT INTO clips (id, episode_id, key, start_s, end_s, title, video_key, created_at) VALUES (?, ?, 'a', 0, 10, 't', 'k', ?)").bind("clip-" + id, id, new Date().toISOString()).run();
+    await base.DB.prepare("INSERT INTO clips (id, episode_id, key, start_s, end_s, title, video_key, created_at) VALUES (?, ?, 'a', 0, 10, 't', ?, ?)").bind("clip-" + id, id, `episodes/${id}/clips/a.mp4`, new Date().toISOString()).run();
+    // Their files, so the R2 reconcile (task 21) sees finished episodes, not deleted ones.
+    await base.BUCKET.put(`episodes/${id}/source.mp4`, "src");
+    await base.BUCKET.put(`episodes/${id}/clips/a.mp4`, "clip");
   }
 });
 
@@ -71,9 +74,10 @@ describe("reviewer", () => {
     for (const p of [`/api/episodes/${SAMPLE}`, `/api/episodes/${SAMPLE}/edit`, `/api/episodes/${SAMPLE}/script`, `/api/episodes/${SAMPLE}/setup`, "/api/shows", "/api/shows/default", "/api/settings", "/api/me"]) {
       expect((await as("reviewer", p)).status, p).toBe(200);
     }
-    // missing media is a 404 from the route itself, not the gate
+    // the sample's media is served too
     const v = await as("reviewer", `/api/clips/clip-${SAMPLE}/video`);
-    expect((await v.json() as any).error).toBe("Video not found");
+    expect(v.status).toBe(200);
+    expect(await v.text()).toBe("clip");
   });
 
   it("gets 404 for another episode, its clips and anything unlisted", async () => {
