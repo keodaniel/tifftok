@@ -231,11 +231,13 @@ struct ScriptReviewView: View {
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("scriptFeedback")
                 Button { confirmApprove = true } label: {
                     if model.busy { ProgressView() } else { Label("Approve", systemImage: "checkmark.circle.fill") }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.busy)
+                .accessibilityIdentifier("scriptApprove")
             } else {
                 Text("This script is approved.").font(.subheadline).foregroundStyle(Theme.secondaryText)
                     .frame(maxWidth: .infinity)

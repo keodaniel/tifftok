@@ -158,12 +158,14 @@ struct ClipCardView: View {
                     Label("Edit", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityIdentifier("clipEdit")
                 Button(action: onExport) {
                     Label("Export", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.purple)
                 .disabled(exporting)
+                .accessibilityIdentifier("clipExport")
             }
             .font(.footnote.weight(.semibold))
             .controlSize(.regular)
@@ -178,5 +180,6 @@ struct ClipCardView: View {
         }
         .buttonStyle(.bordered)
         .tint(selected ? (value == "approved" ? Color.green : Color.red) : Color.white)
+        .accessibilityIdentifier(value == "approved" ? "clipKeep" : "clipSkip")
     }
 }

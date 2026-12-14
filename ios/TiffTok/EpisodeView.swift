@@ -91,6 +91,7 @@ struct EpisodeView: View {
                 .card()
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("scriptBanner")
         }
     }
 
@@ -150,6 +151,7 @@ struct EpisodeView: View {
                 Image(systemName: "ellipsis.circle")
             }
             .disabled(actionBusy)
+            .accessibilityIdentifier("episodeMenu")
         }
     }
 
@@ -158,6 +160,7 @@ struct EpisodeView: View {
             ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
+        .accessibilityIdentifier("episodeTabs")
     }
 
     @ViewBuilder private var speakerCheck: some View {
@@ -177,6 +180,7 @@ struct EpisodeView: View {
                 .card()
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("speakerCheck")
         }
     }
 
@@ -188,6 +192,7 @@ struct EpisodeView: View {
                     tabPicker
                     if let message = model.errorMessage {
                         Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                            .accessibilityIdentifier("episodeError")
                     }
                     scriptBanner
                     speakerCheck
@@ -205,6 +210,7 @@ struct EpisodeView: View {
                         tabPicker
                         if let message = model.errorMessage {
                             Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                                .accessibilityIdentifier("episodeError")
                         }
                         scriptBanner
                         speakerCheck

@@ -63,6 +63,7 @@ final class OnceFlag: @unchecked Sendable {
 
 enum VideoLoader {
     static func ensureAccess() async throws {
+        if DemoMode.isOn { return }  // no Photos prompt in demo mode
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {
             status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -75,11 +76,20 @@ enum VideoLoader {
     }
 
     static func creationDate(localId: String) -> Date? {
-        phAsset(localId)?.creationDate
+        if localId.hasPrefix("file://") { return nil }
+        return phAsset(localId)?.creationDate
     }
 
     /// The video as an AVAsset. Downloads it from iCloud when needed.
     static func requestAsset(localId: String) async throws -> AVAsset {
+        if localId.hasPrefix("file://") {
+            // Demo mode (and tests): a local file stands in for a Photos asset.
+            if localId == SyntheticVideo.fileURLString { _ = try await SyntheticVideo.shared.ensure() }
+            guard let url = URL(string: localId), FileManager.default.fileExists(atPath: url.path) else {
+                throw MediaError.assetMissing
+            }
+            return AVURLAsset(url: url)
+        }
         guard let asset = phAsset(localId) else { throw MediaError.assetMissing }
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true

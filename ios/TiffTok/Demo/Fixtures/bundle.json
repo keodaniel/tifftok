@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "episode": {"id": "ep1", "title": "Pilot", "source": "audio", "duration": 120.0},
+  "transcript": [[0.0, 0.31, "So", "SPEAKER_00"], [0.31, 0.7, "welcome", "SPEAKER_00"], [1.0, 1.4, "Hi", null]],
+  "setup": {"frame": [3840, 2160],
+            "hosts": {"left": {"box": [100, 200, 900, 900], "face": [300, 300, 200, 200]},
+                      "right": {"box": [2200, 200, 900, 900], "face": [2500, 300, 200, 200]}},
+            "voices": {"SPEAKER_00": "left", "SPEAKER_01": "right"}, "voice_confidence": 0.73},
+  "clips": [{"id": "clip01", "start": 10.0, "end": 55.5, "title": "Why we started", "hook": "Nobody asked us to",
+             "category": "story", "score": 87, "layout": "active_speaker", "caption": "Our origin.",
+             "reason": "Strong open", "shots": [{"start": 10.0, "end": 17.0, "layout": "single", "speakers": ["left"]}]}],
+  "edit": {"profile": "balanced", "source_duration": 120.0, "duration": 100.0,
+           "keep": [[0.0, 20.0], [30.0, 110.0]],
+           "cuts": [{"id": "c1a2b3c4", "start": 20.0, "end": 30.0, "kind": "pause", "text": "", "restored": false}],
+           "hidden": [{"start": 5.0, "end": 5.2, "text": "uh"}],
+           "flags": [{"at": 80.5, "why": "word 'the' lasts 1.6 s"}]},
+  "meta": {"title": "Pilot", "alternatives": ["Episode one"], "summary": "A first episode.",
+           "chapters": [{"at": 0, "title": "Intro"}, {"at": 60.5, "title": "Story"}]},
+  "loudness": {"integrated_lufs": -19.2, "true_peak_db": -3.1}
+}

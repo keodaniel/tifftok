@@ -29,21 +29,47 @@ struct HomeView: View {
     @ObservedObject private var push = PushManager.shared
     @State private var deepLinked: EpisodeSummary?
     @State private var picked: PhotosPickerItem?
+    /// Demo mode writes its synthetic video once; until then Home says so.
+    @State private var demoReady = !DemoMode.isOn
+
+    @ViewBuilder private var newEpisodeButton: some View {
+        if DemoMode.isOn {
+            // Demo mode has no Photos library: the button uploads the synthetic video instead.
+            Button {
+                uploads.start(assetId: SyntheticVideo.fileURLString)
+            } label: {
+                Label("New episode", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(uploads.state.isBusy || !demoReady)
+            .accessibilityIdentifier("newEpisode")
+        } else {
+            PhotosPicker(selection: $picked, matching: .videos, photoLibrary: .shared()) {
+                Label("New episode", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(uploads.state.isBusy)
+            .accessibilityIdentifier("newEpisode")
+        }
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                PhotosPicker(selection: $picked, matching: .videos, photoLibrary: .shared()) {
-                    Label("New episode", systemImage: "plus.circle.fill")
+                newEpisodeButton
+
+                if !demoReady {
+                    Text("Preparing demo…").font(.footnote).foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("demoPreparing")
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(uploads.state.isBusy)
 
                 UploadCard(uploads: uploads)
 
                 if let message = model.errorMessage {
                     Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("homeError")
                 }
 
                 if model.episodes.isEmpty && model.loaded {
@@ -53,11 +79,18 @@ struct HomeView: View {
                 ForEach(model.episodes) { ep in
                     NavigationLink(value: ep) { EpisodeCard(episode: ep) }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("episode.\(ep.id)")
                 }
             }
             .padding(16)
         }
         .refreshable { await model.load(auth: auth) }
+        .task {
+            if DemoMode.isOn {
+                _ = try? await SyntheticVideo.shared.ensure()
+                demoReady = true
+            }
+        }
         .task {
             uploads.attach(auth)
             push.attach(auth)
@@ -94,6 +127,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "person.crop.circle")
             }
+            .accessibilityIdentifier("accountMenu")
         }
         .onChange(of: picked) { _, item in
             guard let item else { return }
@@ -146,6 +180,8 @@ struct UploadCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("uploadDone")
         case .failed(let message):
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
@@ -154,11 +190,15 @@ struct UploadCard: View {
                 }
                 HStack(spacing: 16) {
                     Button("Try again") { uploads.retry() }.font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("uploadRetry")
                     Button("Dismiss") { uploads.dismiss() }.font(.subheadline).foregroundStyle(Theme.secondaryText)
+                        .accessibilityIdentifier("uploadDismiss")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("uploadFailed")
         }
     }
 
@@ -172,6 +212,8 @@ struct UploadCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("uploadProgress")
     }
 }
 

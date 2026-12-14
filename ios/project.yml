@@ -20,7 +20,10 @@ targets:
       - path: TiffTok
         excludes:
           - "Fonts/**"
+          - "Demo/Fixtures/**"
       - path: TiffTok/Fonts
+        buildPhase: resources
+      - path: TiffTok/Demo/Fixtures
         buildPhase: resources
     dependencies:
       - package: TiffTokCore
@@ -51,6 +54,34 @@ targets:
         NSPhotoLibraryAddUsageDescription: TiffTok saves the clips you export to your photo library when you choose Save Video.
         NSPhotoLibraryUsageDescription: TiffTok reads the episode video you pick so it can extract the audio and, later, render your clips on this phone.
         ITSAppUsesNonExemptEncryption: false
+  TiffTokTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TiffTokTests
+    dependencies:
+      - target: TiffTok
+      - package: TiffTokCore
+        product: TiffTokCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tanktiff.tifftok.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # Hosted in the app, so the tests reach TiffTok's code and its demo fixtures.
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/TiffTok.app/TiffTok"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  TiffTokUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: TiffTokUITests
+    dependencies:
+      - target: TiffTok
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tanktiff.tifftok.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TiffTok
 schemes:
   TiffTok:
     build:
@@ -60,3 +91,9 @@ schemes:
       config: Debug
     test:
       config: Debug
+      # The hosted unit tests start the app itself, so they run it in demo mode.
+      environmentVariables:
+        PODCLIP_DEMO: "1"
+      targets:
+        - TiffTokTests
+        - TiffTokUITests
