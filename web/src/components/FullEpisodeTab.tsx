@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/full.css';
+import ReviewQueue from './ReviewQueue';
+import { cardSummary } from '../cutReview';
 import { hostNameFor } from '../hosts';
 import { useShow } from '../shows';
 import {
@@ -367,6 +369,8 @@ function CutsView({
   const cuts = info.cuts!.cuts;
   const flags = info.cuts!.flags ?? [];
   const [restored, setRestored] = useState<Set<string>>(() => initialRestored(cuts, info.restored));
+  const [reviewed, setReviewed] = useState<Set<string>>(() => new Set(info.reviewed ?? []));
+  const [reviewing, setReviewing] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [words, setWords] = useState<Word[] | null | undefined>(undefined);
@@ -405,7 +409,7 @@ function CutsView({
   const rerender = async () => {
     setBusy(true);
     try {
-      await patchEdit(id, { restored: [...restored] });
+      await patchEdit(id, { restored: [...restored], reviewed: [...reviewed] });
       await startEdit(id);
       setErr(null);
       onRerender();
@@ -417,6 +421,7 @@ function CutsView({
   };
 
   const byId = useMemo(() => new Map(cuts.map((c) => [c.id, c])), [cuts]);
+  const summary = cardSummary(cuts, { reviewed, restored });
   const onCutTap = (cid: string) => {
     toggle(cid);
     const c = byId.get(cid);
@@ -425,6 +430,40 @@ function CutsView({
 
   return (
     <section aria-labelledby="cuts-h">
+      {cuts.length > 0 && (
+        <section className="card rv-card" aria-label="Review cuts">
+          {summary.allChecked ? (
+            <>
+              <p className="rv-head"><span className="rv-tick" aria-hidden="true">✓</span> All checked</p>
+              <p className="rv-sub">{cuts.length} cuts · saves {summary.saved}</p>
+              <button className="btn rv-btn" onClick={() => setReviewing(true)}>Look again</button>
+            </>
+          ) : (
+            <>
+              <p className="rv-head"><strong>{summary.toCheck} {summary.toCheck === 1 ? 'cut' : 'cuts'} to check</strong></p>
+              <p className="rv-sub">{summary.auto} applied automatically · saves {summary.saved}</p>
+              <button className="btn btn-primary rv-btn" onClick={() => setReviewing(true)}>Review cuts</button>
+            </>
+          )}
+        </section>
+      )}
+      {reviewing && (
+        <ReviewQueue
+          id={id}
+          info={info}
+          cuts={cuts}
+          words={words}
+          restored={restored}
+          setRestored={setRestored}
+          reviewed={reviewed}
+          setReviewed={setReviewed}
+          changed={changed}
+          rerendering={busy}
+          onRerender={() => { void rerender().then(() => setReviewing(false)); }}
+          onClose={() => setReviewing(false)}
+          setErr={setErr}
+        />
+      )}
       <h2 id="cuts-h">What was cut</h2>
 
       {words === undefined && <p className="muted">Loading the transcript…</p>}
@@ -502,11 +541,11 @@ function Transcript({
   words: Word[];
   cuts: EditCut[];
   restored: ReadonlySet<string>;
-  totals: { fillers: number; pauses: number; tangents: number; saved: number };
+  totals: { fillers: number; pauses: number; retakes?: number; tangents: number; saved: number };
   onTap: (cutId: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
-  const next = useRef({ filler: -1, pause: -1, tangent: -1 });
+  const next = useRef({ filler: -1, pause: -1, retake: -1, tangent: -1 });
   const paras = useMemo(() => paragraphs(transcriptWithCuts(words, cuts, restored)), [words, cuts, restored]);
   const show = useShow(showId);
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
@@ -518,7 +557,7 @@ function Transcript({
     return () => { alive = false; };
   }, [episodeId]);
 
-  const jump = (kind: 'filler' | 'pause' | 'tangent') => {
+  const jump = (kind: 'filler' | 'pause' | 'retake' | 'tangent') => {
     const els = rootRef.current?.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`);
     if (!els || els.length === 0) return;
     // Next cut below the middle of the screen, else wrap to the first.
@@ -540,6 +579,9 @@ function Transcript({
       <div className="tx-chips" role="group" aria-label="Jump to a cut">
         <button className="tx-chip" onClick={() => jump('filler')}>{totals.fillers} {totals.fillers === 1 ? 'filler' : 'fillers'}</button>
         <button className="tx-chip" onClick={() => jump('pause')}>{totals.pauses} {totals.pauses === 1 ? 'pause' : 'pauses'}</button>
+        {(totals.retakes ?? 0) > 0 && (
+          <button className="tx-chip" onClick={() => jump('retake')}>{totals.retakes} {totals.retakes === 1 ? 'retake' : 'retakes'}</button>
+        )}
         {totals.tangents > 0 && (
           <button className="tx-chip" onClick={() => jump('tangent')}>{totals.tangents} off-topic</button>
         )}
@@ -601,7 +643,7 @@ const ParagraphView = memo(
           }
           const cls = t.cutId ? (t.cut ? 'tx-w is-cut' : 'tx-w is-restored') : 'tx-w';
           return t.cutId ? (
-            <span key={i} className={cls} data-cut={t.cutId} data-kind="filler">{t.text} </span>
+            <span key={i} className={cls} data-cut={t.cutId} data-kind={t.cutKind ?? 'filler'}>{t.text} </span>
           ) : (
             <span key={i} className={cls}>{t.text} </span>
           );

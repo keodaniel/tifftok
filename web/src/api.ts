@@ -77,6 +77,8 @@ export interface Clip {
   skip?: [number, number][];
   /** A line played first, from inside the clip (task 19). */
   cold_open?: ColdOpen | null;
+  /** ISO time the Reel was marked as posted (task 22); null or missing = not posted. */
+  posted_at?: string | null;
 }
 
 export interface ColdOpen {
@@ -222,9 +224,13 @@ export interface EditCut {
   start: number;
   end: number;
   /** 'tangent': an off-topic stretch the AI script cut (text = its reason; task 11). */
-  kind: 'filler' | 'pause' | 'tangent';
+  kind: 'filler' | 'pause' | 'retake' | 'tangent';
   text: string;
   restored: boolean;
+  /** 'auto': safe, applied and not queued. 'review': worth an ear. Missing on older edits (treated as review). */
+  tier?: 'auto' | 'review';
+  /** One plain sentence for the review card. */
+  why?: string;
 }
 
 export interface EditMeta {
@@ -251,6 +257,10 @@ export interface EditInfo {
     flags?: { at: number; why: string }[];
   } | null;
   restored: string[];
+  /** Cut ids heard and kept as cuts in the review queue. */
+  reviewed?: string[];
+  /** A preview audio file exists (source timeline). */
+  audio?: boolean;
   video: boolean;
   srt: boolean;
   generation: number;
@@ -262,11 +272,14 @@ export const getEdit = (id: string) => request<EditInfo>(`/api/episodes/${id}/ed
 export const startEdit = (id: string, profile?: EditProfile) =>
   request<{ status: 'queued' }>(`/api/episodes/${id}/edit`, json('POST', profile ? { profile } : {}));
 
-export const patchEdit = (id: string, body: { meta?: Partial<EditMeta>; restored?: string[] }) =>
+export const patchEdit = (id: string, body: { meta?: Partial<EditMeta>; restored?: string[]; reviewed?: string[] }) =>
   request<unknown>(`/api/episodes/${id}/edit`, json('PATCH', body));
 
 export const editVideoUrl = (id: string, generation?: number, download = false) =>
   `/api/episodes/${id}/edit/video?${download ? 'download=1&' : ''}v=${generation ?? 0}`;
+
+/** Preview audio on the source timeline, for the cut review queue. */
+export const editAudioUrl = (id: string, generation?: number) => `/api/episodes/${id}/edit/audio?v=${generation ?? 0}`;
 
 export const editSrtUrl = (id: string) => `/api/episodes/${id}/edit/srt`;
 
@@ -335,6 +348,11 @@ export interface ShowAi {
   hashtags: string[];
   keep: string;
   cut: string;
+  /** Show memory (task 22). Older API responses may lack these. */
+  audience: string;
+  banned_words: string[];
+  title_examples: string[];
+  avoid: string;
 }
 export interface ShowClips { count: number; min_len: number; max_len: number; layout: Layout }
 export interface Show {
@@ -344,16 +362,36 @@ export interface Show {
   brand: ShowBrand;
   ai: ShowAi;
   clips: ShowClips;
+  /** What the transcript hears (lower case) to how it is written. */
+  glossary: Record<string, string>;
   created_at?: string;
   updated_at?: string;
 }
 /** What a save sends: everything the settings page edits. */
-export type ShowDraft = Pick<Show, 'name' | 'hosts' | 'brand' | 'ai' | 'clips'>;
+export type ShowPayload = Pick<Show, 'name' | 'hosts' | 'brand' | 'ai' | 'clips' | 'glossary'>;
+/** The settings page keeps the glossary as editable rows (blank rows allowed); a save sends the map. */
+export interface GlossaryRow { heard: string; written: string }
+export type ShowDraft = Omit<ShowPayload, 'glossary'> & { glossary: GlossaryRow[] };
 
 export const listShows = () => request<{ shows: Show[]; default_id: string }>('/api/shows');
 export const getShow = (id: string) => request<Show>(`/api/shows/${id}`);
-export const createShow = (b: Partial<ShowDraft> & { name: string }) => request<Show>('/api/shows', json('POST', b));
-export const patchShow = (id: string, b: Partial<ShowDraft>) => request<Show>(`/api/shows/${id}`, json('PATCH', b));
+export const createShow = (b: Partial<ShowPayload> & { name: string }) => request<Show>('/api/shows', json('POST', b));
+export const patchShow = (id: string, b: Partial<ShowPayload>) => request<Show>(`/api/shows/${id}`, json('PATCH', b));
 export const deleteShow = (id: string) => request<{ ok: true }>(`/api/shows/${id}`, { method: 'DELETE' });
 export const setDefaultShow = (id: string) =>
   request<{ ok?: true; default_id?: string }>('/api/settings/default_show', json('PUT', { id }));
+
+// Show memory (task 22): names and spellings, posted list.
+export const addGlossaryEntry = (showId: string, heard: string, written: string) =>
+  request<Show>(`/api/shows/${showId}/glossary`, json('POST', { heard, written }));
+
+export const removeGlossaryEntry = (showId: string, heard: string) =>
+  request<Show>(`/api/shows/${showId}/glossary/${encodeURIComponent(heard)}`, { method: 'DELETE' });
+
+const asClip = (r: Clip | { clip: Clip }): Clip => ('clip' in r ? r.clip : r);
+
+export const markPosted = (clipId: string, posted_at?: string) =>
+  request<Clip | { clip: Clip }>(`/api/clips/${clipId}/posted`, json('POST', posted_at ? { posted_at } : {})).then(asClip);
+
+export const unmarkPosted = (clipId: string) =>
+  request<Clip | { clip: Clip }>(`/api/clips/${clipId}/posted`, { method: 'DELETE' }).then(asClip);

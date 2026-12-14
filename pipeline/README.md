@@ -61,11 +61,14 @@ The whole episode as a 1920×1080 video with filler words and long pauses taken 
 ```bash
 podclip episode ep12.yaml                  # all five steps below, skipping any whose output is up to date
 podclip levels ep12.yaml                   # noise floor, speech level, RMS per gap -> work/levels.json
+podclip vad ep12.yaml                      # Silero voice check -> work/vad.json (pip install 'podclip[vad]')
 podclip tighten ep12.yaml --profile tight  # cut list -> work/edit.json (light | balanced | tight)
 podclip episode-plan ep12.yaml             # wide/close shots -> work/episode/shots.json, out/episode.srt
 podclip episode-render ep12.yaml           # audio master + changed ~5 min chunks -> out/episode.mp4
 podclip summarize ep12.yaml                # title, alternatives, summary, chapters -> out/episode.json, episode.txt
 ```
+
+Task 18: `podclip vad` finds speech segments; `tighten` shrinks pause and filler cuts off speech Whisper missed (or drops them) and adds `retake` cuts for restarted sentences. Every cut carries `tier` (`auto` = safe, `review` = queued for Tiff's ear) and `why`; `edit.json` has `vad: {used, trimmed, dropped}`. Without the extra, `vad.json` has `segments: null`, every pause and filler is `review` and `vad.used` is false. Config `edit.auto_apply: false` queues every cut; `edit.retakes: false` turns retake cuts off. Rules: `docs/tasks/18-cut-review.md`.
 
 To put a cut back, list its id from `work/edit.json` in `work/edit_overrides.json` (`{"restored": ["c1a2b3c4"]}`) and run `podclip episode` again: only the chunk holding it is rendered again. Laughs and reactions (a gap at least 10 dB over the recording's noise floor) are never cut; a filler in the middle of a sentence stays in the sound and is only dropped from the subtitles. Rules and numbers: `docs/tasks/07-full-episode.md`.
 
