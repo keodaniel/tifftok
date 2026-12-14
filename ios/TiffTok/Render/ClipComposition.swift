@@ -45,7 +45,7 @@ enum ClipCompositionError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noVideoTrack: return "The original video has no picture to work with."
-        case .insertFailed: return "TiffTok couldn't cut this clip out of the video."
+        case .insertFailed: return "\(AppInfo.name) couldn't cut this clip out of the video."
         }
     }
 }

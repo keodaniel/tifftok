@@ -22,6 +22,7 @@ final class PushManager: ObservableObject {
     /// Called when Home appears. Re-registers when alerts were already allowed (the token can change).
     func attach(_ auth: AuthStore) {
         self.auth = auth
+        if DemoMode.isOn { return }  // no notification permission in demo mode
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
@@ -33,6 +34,7 @@ final class PushManager: ObservableObject {
 
     /// Asks for permission (the system shows its prompt once) and registers for remote notifications.
     func requestAndRegister() {
+        if DemoMode.isOn { alertsOn = true; return }  // no system prompt in demo mode
         Task {
             let center = UNUserNotificationCenter.current()
             let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false

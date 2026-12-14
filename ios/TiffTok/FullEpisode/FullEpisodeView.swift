@@ -105,6 +105,7 @@ struct FullEpisodeView: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.exporting || model.building)
+                .accessibilityIdentifier("exportEpisode")
                 if model.exporting {
                     ProgressView(value: model.exportProgress)
                     Text("Keep the app open while it renders.")

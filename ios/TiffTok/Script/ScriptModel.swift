@@ -39,7 +39,7 @@ final class ScriptModel: ObservableObject {
             return
         } catch {
             auth.handle(error)
-            errorMessage = error.localizedDescription
+            errorMessage = friendlyMessage(for: error)
             return
         }
         if (status == "proposed" || status == "approved") && words == nil {
@@ -118,7 +118,7 @@ final class ScriptModel: ObservableObject {
             var reverted = updated
             reverted.script = updated.script?.setting(itemId, to: before)
             info = reverted
-            flash("Couldn't save that. \(error.localizedDescription)")
+            flash("Couldn't save that. \(friendlyMessage(for: error))")
         }
     }
 
@@ -137,7 +137,7 @@ final class ScriptModel: ObservableObject {
             doc.title = old
             reverted.script = doc
             info = reverted
-            flash("Couldn't save the title. \(error.localizedDescription)")
+            flash("Couldn't save the title. \(friendlyMessage(for: error))")
         }
     }
 
@@ -157,7 +157,7 @@ final class ScriptModel: ObservableObject {
             return true
         } catch {
             auth.handle(error)
-            flash(error.localizedDescription)
+            flash(friendlyMessage(for: error))
             return false
         }
     }
@@ -170,7 +170,7 @@ final class ScriptModel: ObservableObject {
             return true
         } catch {
             auth.handle(error)
-            flash(error.localizedDescription)
+            flash(friendlyMessage(for: error))
             return false
         }
     }

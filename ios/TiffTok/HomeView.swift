@@ -8,6 +8,11 @@ final class EpisodesModel: ObservableObject {
     @Published var loaded = false
     @Published var errorMessage: String?
 
+    /// Any episode the server is still working on (Home refreshes by itself while this is true).
+    var hasActive: Bool {
+        episodes.contains { StatusInfo.isActive(status: $0.status) }
+    }
+
     func load(auth: AuthStore) async {
         do {
             episodes = try await auth.makeClient().listEpisodes()
@@ -16,7 +21,7 @@ final class EpisodesModel: ObservableObject {
             return
         } catch {
             auth.handle(error)
-            errorMessage = error.localizedDescription
+            errorMessage = friendlyMessage(for: error)
         }
         loaded = true
     }
@@ -29,35 +34,81 @@ struct HomeView: View {
     @ObservedObject private var push = PushManager.shared
     @State private var deepLinked: EpisodeSummary?
     @State private var picked: PhotosPickerItem?
+    /// Demo mode writes its synthetic video once; until then Home says so.
+    @State private var demoReady = !DemoMode.isOn
+
+    @ViewBuilder private var newEpisodeButton: some View {
+        if DemoMode.isOn {
+            // Demo mode has no Photos library: the button uploads the synthetic video instead.
+            Button {
+                uploads.start(assetId: SyntheticVideo.fileURLString)
+            } label: {
+                Label("New episode", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(uploads.state.isBusy || !demoReady)
+            .accessibilityIdentifier("newEpisode")
+        } else {
+            PhotosPicker(selection: $picked, matching: .videos, photoLibrary: .shared()) {
+                Label("New episode", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(uploads.state.isBusy)
+            .accessibilityIdentifier("newEpisode")
+        }
+    }
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
-                PhotosPicker(selection: $picked, matching: .videos, photoLibrary: .shared()) {
-                    Label("New episode", systemImage: "plus.circle.fill")
+                newEpisodeButton
+
+                if !demoReady {
+                    Text("Preparing demo…").font(.footnote).foregroundStyle(Theme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("demoPreparing")
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(uploads.state.isBusy)
 
                 UploadCard(uploads: uploads)
 
-                if let message = model.errorMessage {
-                    Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                if model.episodes.isEmpty && model.loaded {
+                if !model.loaded && model.episodes.isEmpty {
+                    SkeletonList()
+                } else if model.episodes.isEmpty, let message = model.errorMessage {
+                    ErrorState(title: "Couldn't load your episodes", message: message,
+                               retry: { Task { await model.load(auth: auth) } },
+                               messageIdentifier: "homeError", retryIdentifier: "homeRetry")
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("homeErrorState")
+                } else if model.episodes.isEmpty && model.loaded {
                     EmptyHome()
+                } else if let message = model.errorMessage {
+                    ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "homeError")
                 }
 
                 ForEach(model.episodes) { ep in
                     NavigationLink(value: ep) { EpisodeCard(episode: ep) }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("episode.\(ep.id)")
                 }
             }
             .padding(16)
         }
         .refreshable { await model.load(auth: auth) }
+        .task {
+            if DemoMode.isOn {
+                _ = try? await SyntheticVideo.shared.ensure()
+                demoReady = true
+            }
+        }
+        .task(id: model.hasActive) {
+            // Refresh by itself while something is processing; cancelled when the screen goes away.
+            guard model.hasActive else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                if Task.isCancelled { break }
+                await model.load(auth: auth)
+            }
+        }
         .task {
             uploads.attach(auth)
             push.attach(auth)
@@ -94,6 +145,7 @@ struct HomeView: View {
             } label: {
                 Image(systemName: "person.crop.circle")
             }
+            .accessibilityIdentifier("accountMenu")
         }
         .onChange(of: picked) { _, item in
             guard let item else { return }
@@ -146,6 +198,8 @@ struct UploadCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("uploadDone")
         case .failed(let message):
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 10) {
@@ -154,11 +208,15 @@ struct UploadCard: View {
                 }
                 HStack(spacing: 16) {
                     Button("Try again") { uploads.retry() }.font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("uploadRetry")
                     Button("Dismiss") { uploads.dismiss() }.font(.subheadline).foregroundStyle(Theme.secondaryText)
+                        .accessibilityIdentifier("uploadDismiss")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("uploadFailed")
         }
     }
 
@@ -172,6 +230,8 @@ struct UploadCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("uploadProgress")
     }
 }
 
@@ -188,44 +248,57 @@ struct EmptyHome: View {
     }
 }
 
-struct StatusInfo {
-    let label: String
-    let color: Color
-
-    init(_ ep: EpisodeSummary) {
-        switch ep.status {
-        case "ready": label = "Ready"; color = .green
-        case "failed": label = "Failed"; color = .red
-        case "uploading": label = "Uploading"; color = .orange
-        case "waiting_setup": label = "Needs you"; color = .yellow
-        case "queued": label = "Queued"; color = Theme.highlight
-        case "processing":
-            label = (ep.stage?.isEmpty == false) ? ep.stage!.capitalized : "Processing"
-            color = Theme.highlight
-        default: label = ep.status.capitalized; color = Theme.purple
+struct SkeletonList: View {
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<3, id: \.self) { _ in
+                EpisodeCardSkeleton()
+            }
         }
+        .pulsing()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading your episodes")
+        .accessibilityIdentifier("homeSkeleton")
+    }
+}
+
+struct EpisodeCardSkeleton: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+                .frame(width: 56, height: 56)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Episode title goes here").font(.headline)
+                Text("Status · 3 clips").font(.caption)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+        .redacted(reason: .placeholder)
     }
 }
 
 struct EpisodeCard: View {
     let episode: EpisodeSummary
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let info = StatusInfo(episode)
         HStack(alignment: .top, spacing: 14) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Theme.gradient)
-                .frame(width: 56, height: 56)
-                .overlay(Image(systemName: "waveform").foregroundStyle(.white))
+            EpisodeThumbnail(episodeId: episode.id)
             VStack(alignment: .leading, spacing: 6) {
                 Text(episode.title).font(.headline).lineLimit(2)
-                HStack(spacing: 8) {
-                    Pill(text: info.label, color: info.color)
-                    if let n = episode.clipCount, n > 0 {
-                        Text("\(n) clips").font(.caption).foregroundStyle(Theme.secondaryText)
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 6) {
+                        StatusBadge(info: info)
+                        meta
                     }
-                    if let d = parseDate(episode.createdAt) {
-                        Text(d, style: .date).font(.caption).foregroundStyle(Theme.secondaryText)
+                } else {
+                    HStack(spacing: 8) {
+                        StatusBadge(info: info)
+                        meta
                     }
                 }
             }
@@ -234,5 +307,14 @@ struct EpisodeCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+
+    @ViewBuilder private var meta: some View {
+        if let n = episode.clipCount, n > 0 {
+            Text(n == 1 ? "1 clip" : "\(n) clips").font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+        }
+        if let d = parseDate(episode.createdAt) {
+            Text(d, style: .date).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+        }
     }
 }

@@ -90,6 +90,7 @@ struct SetupSheet: View {
                         } label: { Label("Looks right", systemImage: "checkmark.circle.fill") }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(model.busy || model.setup == nil)
+                            .accessibilityIdentifier("setupConfirm")
 
                         Button {
                             Task { _ = await model.run("swap", id: episodeId, auth: auth) }
@@ -98,6 +99,7 @@ struct SetupSheet: View {
                                 .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 14)
                         }
                         .disabled(model.busy || model.setup == nil)
+                        .accessibilityIdentifier("setupSwap")
                     }
                     .padding(16)
                 }
@@ -105,7 +107,7 @@ struct SetupSheet: View {
             .navigationTitle("Speakers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("setupClose") }
             }
             .task { await model.load(id: episodeId, showId: showId, auth: auth) }
         }

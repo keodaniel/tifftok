@@ -175,9 +175,17 @@ enum ClipFrameDrawer {
         let bgZoom = CGAffineTransform(scaleX: fillScale, y: fillScale)
         let bgPlace = CGAffineTransform(translationX: out.midX, y: out.midY)
         let bgT = bgMove.concatenating(bgZoom).concatenating(bgPlace)
-        let background = display.clampedToExtent()
-            .transformed(by: bgT)
-            .applyingGaussianBlur(sigma: 40)
+        // Blur a quarter-size copy (sigma 10 there equals sigma 40 here), then scale it back up:
+        // the same soft background for a sixteenth of the pixels.
+        let down: CGFloat = 0.25
+        let smallOut = CGRect(x: 0, y: 0, width: out.width * down, height: out.height * down)
+        let smallT = bgT.concatenating(CGAffineTransform(scaleX: down, y: down))
+        let blurredSmall = display.clampedToExtent()
+            .transformed(by: smallT)
+            .applyingGaussianBlur(sigma: 10)
+            .cropped(to: smallOut)
+        let background = blurredSmall
+            .transformed(by: CGAffineTransform(scaleX: 1 / down, y: 1 / down))
             .cropped(to: out)
         let fitScale: CGFloat = out.width / w
         let fgHeight: CGFloat = h * fitScale
@@ -189,6 +197,16 @@ enum ClipFrameDrawer {
     }
 }
 
+/// Switches the speed tests flip to find where export time goes. Production never changes them.
+enum RenderTuning {
+    /// Render with an explicit Rec. 709 output colour space (false: let Core Image pick).
+    static var outputColorSpace = true
+    /// Skip all drawing and pass the source frame through (scaled into the output).
+    static var sourceOnly = false
+    /// Ask AVFoundation for BGRA source frames (false: the decoder's native 4:2:0).
+    static var bgraSource = true
+}
+
 /// Custom compositor: one source video track in, 1080x1920 frames out.
 final class ClipCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private let queue = DispatchQueue(label: "tifftok.clip.compositor")
@@ -196,7 +214,9 @@ final class ClipCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private let colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.itur_709)
 
     var sourcePixelBufferAttributes: [String: any Sendable]? {
-        [kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA)]
+        let format: OSType = RenderTuning.bgraSource
+            ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        return [kCVPixelBufferPixelFormatTypeKey as String: Int(format)]
     }
 
     var requiredPixelBufferAttributesForRenderContext: [String: any Sendable] {
@@ -222,8 +242,11 @@ final class ClipCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             }
             let t = request.compositionTime.seconds
             let source = CIImage(cvPixelBuffer: sourceBuffer)
-            let frame = ClipFrameDrawer.draw(source: source, spec: instruction.spec, at: t)
-            context.render(frame, to: target, bounds: ClipFrameDrawer.out, colorSpace: colorSpace)
+            let frame: CIImage = RenderTuning.sourceOnly
+                ? source.cropped(to: ClipFrameDrawer.out)
+                : ClipFrameDrawer.draw(source: source, spec: instruction.spec, at: t)
+            let space: CGColorSpace? = RenderTuning.outputColorSpace ? colorSpace : nil
+            context.render(frame, to: target, bounds: ClipFrameDrawer.out, colorSpace: space)
             request.finish(withComposedVideoFrame: target)
         }
     }

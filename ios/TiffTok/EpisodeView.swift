@@ -8,9 +8,12 @@ final class EpisodeModel: ObservableObject {
     @Published var errorMessage: String?
     /// The server answered 404: the OptiPlex has not finished this audio episode yet.
     @Published var bundleNotReady = false
+    /// The first load has finished (successfully or not); until then the screen shows placeholders.
+    @Published var loaded = false
 
     func load(id: String, auth: AuthStore) async {
         let api = auth.makeClient()
+        defer { loaded = true }
         do {
             detail = try await api.episode(id)
             errorMessage = nil
@@ -18,7 +21,7 @@ final class EpisodeModel: ObservableObject {
             return
         } catch {
             auth.handle(error)
-            errorMessage = error.localizedDescription
+            errorMessage = friendlyMessage(for: error)
         }
         // The bundle only exists for audio episodes once the OptiPlex has finished (404 before).
         do {
@@ -53,6 +56,7 @@ struct EpisodeView: View {
     @State private var actionError: String?
     @State private var actionBusy = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
     private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
@@ -71,8 +75,19 @@ struct EpisodeView: View {
     }
 
     private var episodeStatus: String { model.detail?.episode.status ?? summary.status }
+    private var episodeStage: String? { model.detail?.episode.stage ?? summary.stage }
+    private var statusInfo: StatusInfo { StatusInfo(status: episodeStatus, stage: episodeStage) }
+    private var isFailed: Bool { statusInfo.kind == .failed }
+    private var isWorking: Bool { statusInfo.kind == .processing || statusInfo.kind == .queued }
+    /// Refresh by itself while the episode is being worked on, or its clips haven't shown up yet.
+    private var autoRefresh: Bool {
+        if isWorking { return true }
+        return isAudio && model.bundleNotReady && statusInfo.kind == .ready
+    }
     private var scriptStatus: String? { model.detail?.episode.scriptStatus ?? summary.scriptStatus }
-    private var needsScriptReview: Bool { episodeStatus == "waiting_review" || scriptStatus == "proposed" }
+    private var needsScriptReview: Bool {
+        !isFailed && (episodeStatus == "waiting_review" || scriptStatus == "proposed")
+    }
 
     @ViewBuilder private var scriptBanner: some View {
         if needsScriptReview {
@@ -91,6 +106,7 @@ struct EpisodeView: View {
                 .card()
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("scriptBanner")
         }
     }
 
@@ -106,7 +122,7 @@ struct EpisodeView: View {
         switch reprocessMode {
         case "clips": return "The AI picks clips again. Your current clips are replaced, including any edits you made to them."
         case "full": return "Everything is processed again from the start. Your current clips and edits are replaced."
-        default: return "The server renders every clip again. Your clip edits are kept."
+        default: return "Every clip is rendered again. Your clip edits are kept."
         }
     }
 
@@ -121,7 +137,7 @@ struct EpisodeView: View {
             } catch {
                 auth.handle(error)
                 actionBusy = false
-                actionError = error.localizedDescription
+                actionError = friendlyMessage(for: error)
             }
         }
     }
@@ -150,6 +166,7 @@ struct EpisodeView: View {
                 Image(systemName: "ellipsis.circle")
             }
             .disabled(actionBusy)
+            .accessibilityIdentifier("episodeMenu")
         }
     }
 
@@ -158,6 +175,7 @@ struct EpisodeView: View {
             ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
+        .accessibilityIdentifier("episodeTabs")
     }
 
     @ViewBuilder private var speakerCheck: some View {
@@ -177,6 +195,7 @@ struct EpisodeView: View {
                 .card()
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("speakerCheck")
         }
     }
 
@@ -187,7 +206,7 @@ struct EpisodeView: View {
                     header
                     tabPicker
                     if let message = model.errorMessage {
-                        Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                        ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
                     }
                     scriptBanner
                     speakerCheck
@@ -202,16 +221,7 @@ struct EpisodeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         header
-                        tabPicker
-                        if let message = model.errorMessage {
-                            Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
-                        }
-                        scriptBanner
-                        speakerCheck
-                        switch tab {
-                        case .clips: clipsGrid
-                        case .full: fullTab
-                        }
+                        content
                     }
                     .padding(16)
                 }
@@ -219,6 +229,15 @@ struct EpisodeView: View {
             }
         }
         .task { await model.load(id: summary.id, auth: auth) }
+        .task(id: autoRefresh) {
+            // Update by itself while processing; cancelled when the screen goes away.
+            guard autoRefresh else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                if Task.isCancelled { break }
+                await model.load(id: summary.id, auth: auth)
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { menuToolbar }
         .navigationDestination(isPresented: $showScript) {
@@ -252,12 +271,13 @@ struct EpisodeView: View {
                 let id = summary.id
                 runAction({ try await $0.deleteEpisode(id) }) {
                     LocalStore.shared.removeEpisode(id)
+                    ThumbnailStore.forget(episodeId: id)
                     dismiss()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The episode, its transcript and all its clips are removed from the server. This can't be undone.")
+            Text("The episode, its transcript and all its clips are deleted. This can't be undone.")
         }
         .alert("That didn't work", isPresented: Binding(
             get: { actionError != nil },
@@ -279,13 +299,78 @@ struct EpisodeView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(model.detail?.episode.title ?? summary.title).font(.title2.bold())
             HStack(spacing: 8) {
-                let info = StatusInfo(summary)
-                Pill(text: info.label, color: info.color)
+                StatusBadge(info: statusInfo)
                 if let d = model.bundle?.episode.duration ?? model.bundle?.edit?.sourceDuration {
                     Text(formatDuration(d)).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
         }
+    }
+
+    /// Everything under the header: placeholders, a failure, a progress state, or the tabs.
+    @ViewBuilder private var content: some View {
+        if !model.loaded && model.detail == nil {
+            EpisodeSkeleton()
+        } else if model.detail == nil, let message = model.errorMessage {
+            ErrorState(title: "Couldn't load this episode", message: message,
+                       retry: { reload() }, messageIdentifier: "episodeError", retryIdentifier: "episodeRetry")
+        } else if isFailed {
+            failedState
+        } else {
+            tabbedContent
+        }
+    }
+
+    @ViewBuilder private var tabbedContent: some View {
+        tabPicker
+        if let message = model.errorMessage {
+            ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
+        }
+        scriptBanner
+        speakerCheck
+        if !model.loaded {
+            EpisodeSkeleton()
+        } else {
+            switch tab {
+            case .clips: clipsGrid
+            case .full: fullTab
+            }
+        }
+    }
+
+    private var failedState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
+            Text("This episode didn't finish").font(.headline).multilineTextAlignment(.center)
+            Text(StatusInfo.failureMessage(model.detail?.episode.error ?? summary.error))
+                .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
+                .accessibilityIdentifier("failedMessage")
+            Button { reprocessMode = "full" } label: {
+                Label("Try again", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(actionBusy)
+            .padding(.top, 6)
+            .accessibilityIdentifier("failedRetry")
+            Button("Delete", role: .destructive) { confirmDelete = true }
+                .font(.subheadline.weight(.semibold))
+                .disabled(actionBusy)
+                .accessibilityIdentifier("failedDelete")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+
+    private var workingState: some View {
+        VStack(spacing: 12) {
+            ProgressView().controlSize(.large)
+            Text(StatusInfo.stageSentence(episodeStage)).font(.headline).multilineTextAlignment(.center)
+                .accessibilityIdentifier("processingStage")
+            Text("This takes a few minutes. This screen updates on its own, so you can leave and come back.")
+                .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
     }
 
     @ViewBuilder private var fullTab: some View {
@@ -294,11 +379,21 @@ struct EpisodeView: View {
                             names: hostNames)
                 .id(summary.id)
         } else if isAudio && model.bundleNotReady {
-            EmptyState(icon: "waveform", title: "The full episode is on the way",
-                       message: "The transcript and edit show up here when processing finishes. Pull down to refresh in a few minutes.")
+            if needsScriptReview {
+                EmptyState(icon: "text.badge.checkmark", title: "Approve the script first",
+                           message: "Once you approve it, the full episode gets edited and shows up here.")
+            } else {
+                EmptyState(icon: "waveform", title: "The full episode is on the way",
+                           message: "The transcript and edit show up here as soon as they're ready. This updates on its own.")
+            }
         } else {
             FullEpisodeSection(meta: model.bundle?.meta)
         }
+    }
+
+    private var gridColumns: [GridItem] {
+        if typeSize.isAccessibilitySize { return [GridItem(.flexible())] }
+        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
     }
 
     @ViewBuilder private var clipsGrid: some View {
@@ -307,15 +402,20 @@ struct EpisodeView: View {
             EmptyState(icon: "iphone.slash", title: "The original video isn't on this phone",
                        message: "Clips are previewed and exported from the video you picked when you uploaded this episode. Open this episode on the phone that has it.")
         } else if clips.isEmpty {
-            if isAudio && model.bundleNotReady {
-                EmptyState(icon: "waveform", title: "Your clips are on the way",
-                           message: "The server is listening to the episode. Pull down to refresh in a few minutes.")
+            if needsScriptReview {
+                EmptyState(icon: "text.badge.checkmark", title: "Approve the script and your clips get made",
+                           message: "Tap Review the script above to look it over first.")
+            } else if isWorking {
+                workingState
+            } else if isAudio && model.bundleNotReady {
+                EmptyState(icon: "waveform", title: "Your clips are almost ready",
+                           message: "They show up here as soon as they're done. This updates on its own.")
             } else {
                 EmptyState(icon: "scissors", title: "No clips yet",
                            message: "Clips show up here as soon as the episode finishes processing.")
             }
         } else {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: gridColumns, spacing: 12) {
                 ForEach(clips) { ClipCard(clip: $0) }
             }
         }
@@ -395,5 +495,33 @@ struct EmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 40)
+    }
+}
+
+/// Placeholder shapes shown while an episode loads for the first time.
+struct EpisodeSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.white.opacity(0.10)).frame(height: 32)
+            HStack(spacing: 12) {
+                ForEach(0..<2, id: \.self) { _ in
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.white.opacity(0.12))
+                            .aspectRatio(9.0 / 16.0, contentMode: .fit)
+                        Text("Clip title goes here").font(.subheadline.weight(.semibold))
+                        Text("0:30").font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+                    .redacted(reason: .placeholder)
+                }
+            }
+        }
+        .pulsing()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading")
+        .accessibilityIdentifier("episodeSkeleton")
     }
 }
