@@ -193,8 +193,8 @@ final class RenderSpeedTests: XCTestCase {
         }
     }
 
-    /// Baseline: re-encode 10 s of the source with no compositor. If this is about as slow as the
-    /// clip export, the time goes to the (software, in the simulator) encoder, not our drawing.
+    /// Baseline: decode and re-encode 10 s at 1080x1920 with Apple's compositor instead of ours. If this
+    /// is about as slow as the clip export, the time goes to the (software, in the simulator) codecs.
     @MainActor
     func testPlainEncodeBaseline() async throws {
         let (asset, _) = try await source()
@@ -205,6 +205,11 @@ final class RenderSpeedTests: XCTestCase {
         try? FileManager.default.removeItem(at: url)
         session.outputURL = url
         session.outputFileType = .mp4
+        // Apple's own compositor at the same output size forces a full decode and re-encode
+        // (without a video composition the export just copies the samples).
+        let plain = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
+        plain.renderSize = CGSize(width: 1080, height: 1920)
+        session.videoComposition = plain
         let start = CMTime(seconds: 10, preferredTimescale: 600)
         let length = CMTime(seconds: 10, preferredTimescale: 600)
         session.timeRange = CMTimeRange(start: start, duration: length)
@@ -214,7 +219,7 @@ final class RenderSpeedTests: XCTestCase {
         }
         let wall: Double = Date().timeIntervalSince(t0)
         XCTAssertEqual(session.status, .completed, session.error?.localizedDescription ?? "")
-        report("plain_encode_10s_1920x1080", wall)
+        report("plain_encode_10s_1080x1920", wall)
         reportValue("plain_encode_x_realtime", 10 / max(wall, 0.001))
         try? FileManager.default.removeItem(at: url)
     }
