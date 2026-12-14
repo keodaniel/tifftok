@@ -6,6 +6,8 @@ From a review of the web app on 2026-12-13 (`develop` at `6e55760`). The app ran
 
 The user is Tiff, on her iPhone, in the Home Screen app. Her loop: upload an episode, check the framing, wait, review 5–15 clips, fix words or trims, keep the good ones, save them to Photos and post with the copied caption.
 
+Pipeline ideas from the podcli review are at the end, as P-items (P1–P11).
+
 **Priority:** P1 = she hits it on every episode, or it can lose work. P2 = friction or confusion she can work around. P3 = polish.
 **Size:** S = under half a day, M = 1–2 days, L = 3+ days or touches the pipeline.
 
@@ -140,3 +142,107 @@ Task 09 (2026-12-13) addressed items 1, 2, 3, 4, 7 (refetch on return; no pull-t
 **Problem.** Keep and Skip only tint the card. Skipped clips stay full size in the list, and there's no "save all kept" step.
 
 **Fix.** Collapse skipped clips (with an undo). Covered mostly by 4. Later: "Save all kept" as one share sheet, if iOS allows several files.
+
+## Pipeline ideas from the podcli review (P-items)
+
+Added 2026-12-14 from a review of [podcli](https://github.com/nmbrthirteen/podcli) v2.12.0, an open-source desktop podcast clipper. The full comparison, with studio screenshots, is in the project doc "What TiffTok can build on from podcli". podcli is AGPL-3.0, so **we take techniques, never code**: every item is written fresh in our repo. The models named below are MIT or Apache-2.0 and can be used directly.
+
+Every item works for any show. Show-specific settings go in the show profile (`shows/*.json` → D1, task 13), never in code. *Saves* is in minutes of the host's hands-on time per one-hour episode, measured against the assumed 240-minute breakdown in `docs/ios-backlog.md`. *Where*: OptiPlex = `pipeline/` + `server/`; Worker; web; app = iPhone app.
+
+| # | Item | Saves | Conf | Size | Where | iOS backlog |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | Multi-range Reels: skip the ramble inside a clip | 8 | M | M | OptiPlex, web, app | 14 |
+| P2 | Picking rules and sub-scores in the selection prompt | 5 | M | S | OptiPlex | 14 |
+| P3 | Cold-open hook: replay the best line first | 2 + reach | L | M | OptiPlex, web, app | 14 |
+| P4 | Laughter and reaction signal | 5 | M | M | OptiPlex | Proposed A |
+| P5 | Show voice in the AI prompt (extends `ai` in the show profile) | 3 | M | S | OptiPlex, Worker | 17 |
+| P6 | Posted list: never re-suggest a published moment | 3 | M | S | OptiPlex, Worker | 10 |
+| P7 | Name glossary applied to every transcript | 8 | M | S | OptiPlex, Worker | 8 |
+| P8 | Trim overlapping picks instead of dropping them | 2 | M | S | OptiPlex | — |
+| P9 | Silero VAD as a safety net for cuts | 5 | M | S | OptiPlex | 5 |
+| P10 | Inset layout (speaker full frame, co-host in a corner) | 0 + look | L | M | OptiPlex, web, app | — |
+| P11 | Instagram overlay toggle on the clip preview | 2 | L | S | web, app | Proposed B |
+
+P1–P3 are one task spec ("Reels v2"), about 3 days. P5–P7 share the show-profile and prompt plumbing and fit one more task. P10 and P11 only if Tiff asks.
+
+### P1. Multi-range Reels (saves ~8 min, M)
+
+**Problem.** A Reel is one continuous range today (`select.py` `start/end`, the script's `from/to`). When the best 40 s has a 10 s ramble in the middle, the AI either picks a long clip or skips the moment, and the host trims it by hand.
+
+**Build.** The script pass returns `keep: [[from, to], …]` sentence ranges per Reel (1–3 ranges, each on sentence boundaries, total within `min_len`–`max_len`). `render.py` joins the pieces with the same 20 ms audio fades the full episode uses, in its single pass. Captions are retimed onto the joined timeline. The clip editor shows each skipped stretch as struck-through text that can be brought back with one tap. Old plans with one range still load.
+
+**Accept.** Unit tests for range validation and caption retiming; a 2-range clip renders and passes `check.py --platform reels`; the join is checked by ear on one real episode.
+
+### P2. Picking rules and sub-scores (saves ~5 min, S)
+
+**Problem.** The prompt asks for a hook and a self-contained clip, but the picks still open on words like "So", "That" or "Yeah" that point back before the cut, or start on an answer without its question.
+
+**Build.** In `script.py` and `select.py` prompts: start on the question when the clip is an answer (unless the question rambles past ~8 s); never open on a back-pointing word (list in config); write a one-sentence payoff for the viewer before the hook, and the title from it; spread picks across the whole episode; score four 1–5 dimensions (standalone, hook, relevance, quotability) beside the 0–100 score. A post-check widens the start by one sentence when it still opens on a listed word.
+
+**Accept.** Tests for the post-check; an A/B on one real episode (old prompt against new) reviewed by the host.
+
+### P3. Cold-open hook (saves ~2 min plus reach, L)
+
+**Problem.** The strongest line often sits mid-clip; the on-screen hook title is the only thing working in the first 2 s.
+
+**Build.** An optional `cold_open: {from, to, mode: "repeat" | "move"}` on a Reel: 1–15 s of words spoken inside the clip, chosen by the script pass. `repeat` plays it first and again in place; `move` lifts it out. The renderer orders pieces as cold open, then body. The editor gets a "Cold open" chip on the clip with Remove.
+
+**Accept.** Tests for validation (inside the clip, on word boundaries, 1–15 s); one rendered sample looked at with `look.py`.
+
+### P4. Laughter and reaction signal (saves ~5 min, M)
+
+**Problem.** Funny moments are the easiest Reels to miss from text alone, and laughter is the clearest sign of one. The trust tiers in iOS item 5 also need to know where laughter is, to keep cuts away from it.
+
+**Build.** Run YAMNet (Apache-2.0, a waveform-in ONNX export) with `onnxruntime` (no torch) once per episode on the OptiPlex, on the 16 kHz mono audio we already extract. Write `reactions.json` (laughter, applause, cheering per second). Pass laugh times to the script prompt as "reaction anchors"; add a small score boost (at most +3 on the 0–100 score, a tie-breaker only) to clips containing a laugh; for a clip built around a laugh, extend the start back up to 8 s to the sentence that caused it. Normalize per episode, never with fixed thresholds.
+
+**Accept.** Unit tests on synthetic curves; on one real episode, laughs land within 1 s of where a listener hears them (spot-check 10). A one-hour episode adds under a minute of CPU.
+
+### P5. Show voice in the AI prompt (saves ~3 min, S)
+
+**Problem.** Titles and captions come out generic. The show profile has `ai.about` and `ai.tone` but nothing about banned words, title shapes or what the audience wants.
+
+**Build.** Extend the show profile's `ai` block: `audience`, `banned_words`, `title_examples` (3–5 titles the show liked), `avoid` (topics or phrasings). Pass them to every prompt; check titles and captions for banned words after the model answers. Editable in Settings and in new-show onboarding (iOS item 17).
+
+**Accept.** Migration plus tests for the prompt builder and the banned-word check.
+
+### P6. Posted list (saves ~3 min, S)
+
+**Problem.** Re-running clip picking, or picking from a later episode that revisits a topic, can suggest a moment that's already posted.
+
+**Build.** When a Reel is marked posted (iOS item 10, or a web button), store its title, transcript text and source range per show. The prompt lists the last 30 posted titles to avoid; after the model answers, drop any pick whose title is 90% similar (`difflib`) or whose range overlaps a posted range in the same episode.
+
+**Accept.** Tests for the similarity filter; a Worker test for the posted endpoint.
+
+### P7. Name glossary (saves ~8 min, S)
+
+**Problem.** Whisper misspells the same names, brands and in-jokes every episode, and each one is fixed by hand in every caption.
+
+**Build.** `glossary` in the show profile (`{"heard": "written"}`, matched as whole words, case-insensitive, multi-word allowed). Applied right after transcription, before any AI pass, and given to Whisper's initial prompt. In the caption editor, fixing a word offers "Always write it this way", which adds a glossary entry. Same as iOS item 8, which owns the phone side.
+
+**Accept.** Tests for multi-word and punctuation-preserving replacement.
+
+### P8. Trim overlapping picks (saves ~2 min, S)
+
+**Problem.** `script.py` drops the weaker of two overlapping Reels, losing a good moment.
+
+**Build.** Cut the weaker clip back to the last sentence boundary before the overlap (or the first one after), and keep it if it is still at least `min_len`. Pure function with tests.
+
+### P9. Silero VAD safety net (saves ~5 min, S)
+
+**Problem.** Full-episode pauses are judged by gap level and transcript words. When Whisper misses a word, a cut can land on speech; the host finds it by ear.
+
+**Build.** Run Silero VAD (MIT, ONNX, CPU) once per episode; never cut where VAD hears speech, and pad cuts by about 0.1 s. Feeds the confidence used by iOS item 5's trust tiers.
+
+**Accept.** Tests on synthetic audio (tone bursts in silence); on one real episode, no cut lands inside a VAD speech segment.
+
+### P10. Inset layout (look, L)
+
+**Problem.** For a long answer, `active_speaker` hides the listener's reactions, and `split` halves both faces.
+
+**Build.** A fourth `layout`: the speaker full frame with the co-host in a rounded corner picture, placed inside the Reels safe zone. Single-pass render; contact sheet checked with `look.py`.
+
+### P11. Instagram overlay toggle (saves ~2 min, L)
+
+**Problem.** The host can't see whether captions or the hook title sit under Instagram's own buttons and caption until the Reel is posted.
+
+**Build.** A toggle on the clip preview that overlays a wireframe of the Reels UI (safe zones: top 13%, bottom 22%, left 6%, right 17%, per the ffmpeg skill). Front end only.
