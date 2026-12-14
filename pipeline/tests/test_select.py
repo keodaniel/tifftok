@@ -81,3 +81,39 @@ def test_config_loads_show_section(tmp_path):
     cfg = config.load(f)
     assert cfg.show.name == "N" and cfg.show.keep == "k" and cfg.show.hosts == [{"name": "A", "seat": "left"}]
     assert cfg.show.categories[-1] == "other"
+
+
+def test_snap_carries_payoff_and_clamped_scores():
+    raw = [{"start": 0, "end": 30, "payoff": " You stop overtraining ",
+            "scores": {"standalone": 9, "hook": 0, "relevance": "3", "quotability": "x", "extra": 5}},
+           {"start": 40, "end": 70, "payoff": "", "scores": "bad"}]
+    a, b = select.snap(raw, sents(), 20, 60)
+    assert a["payoff"] == "You stop overtraining"
+    assert a["scores"] == {"standalone": 5, "hook": 1, "relevance": 3}
+    assert "payoff" not in b and "scores" not in b
+
+
+def _opener_sents(first):
+    ws = [Word(i * 0.5, i * 0.5 + 0.4, "end." if i % 20 == 19 else f"w{i}", "a") for i in range(200)]
+    ws[40] = Word(ws[40].start, ws[40].end, first, "a")        # first word of the sentence starting at 20 s
+    return sentences(ws)
+
+
+def test_snap_widens_start_when_opening_on_a_back_pointing_word():
+    ss = _opener_sents("So,")
+    plain = select.snap([{"start": 20, "end": 45}], _opener_sents("Stop"), 20, 60)[0]
+    c = select.snap([{"start": 20, "end": 45}], ss, 20, 60)[0]
+    prev = max(s.start for s in ss if s.start < plain["start"])
+    assert abs(c["start"] - (prev - 0.15)) < 1e-6 and c["end"] == plain["end"]   # one sentence earlier (snap pads 0.15)
+    # too long once widened (beyond max_len * 1.25): stays put
+    c = select.snap([{"start": 20, "end": 45}], ss, 20, 25)[0]
+    assert c["start"] == 19.85
+    # a clean opener is untouched
+    assert select.snap([{"start": 20, "end": 45}], _opener_sents("Stop"), 20, 60)[0]["start"] == 19.85
+
+
+def test_prompt_has_picking_rules_payoff_and_scores():
+    p = select.PROMPT.format(count=5, min_len=30, max_len=90, instructions="", transcript="x",
+                             brief="", categories="advice|opinion", people="the hosts")
+    for s in ("payoff", "scores", "points back", "question that prompted", "spread"):
+        assert s in p

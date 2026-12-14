@@ -86,6 +86,9 @@ def fit(box: list[int] | None, aspect: float, fw: int, fh: int) -> tuple[int, in
     return w, h, _even(x) if x > 1 else 0, _even(y) if y > 1 else 0
 
 
+JOIN_FADE = 0.02  # seconds of audio fade at each join of a multi-piece Reel
+
+
 def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: bool = False,
             still: bool = False) -> list[str]:
     """`captions`: ASS files burned in order (captions, then brand); the logo goes on top of them.
@@ -96,7 +99,10 @@ def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: b
     if logo and not logo.is_file():
         raise FileNotFoundError(f"brand.logo not found: {logo}")
     cs, ce = plan["start"], plan["end"]
-    dur = ce - cs
+    dur = ce - cs  # outer span: what each input is seeked and trimmed to
+    pieces = plan.get("pieces")
+    multi = bool(pieces) and [[float(a), float(z)] for a, z in pieces] != [[cs, ce]]
+    out_dur = sum(z - a for a, z in pieces) if multi else dur  # what plays (task 19)
     W, H = (o.width, o.height) if not preview else (_even(o.width / 2), _even(o.height / 2))
 
     # One input per source used, each seeked to the clip start (with that source's sync offset).
@@ -166,13 +172,22 @@ def command(cfg: Config, plan: dict, captions: list[Path], out: Path, preview: b
         args.remove("-stats")
         return args + ["-filter_complex", ";".join(chains), "-map", vout, "-frames:v", "1", "-q:v", "2",
                        str(out.resolve())]
-    chains.append(f"[{idx[cfg.audio]}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
-                  f"loudnorm=I={o.loudness}:TP=-1.5:LRA=11,aresample=48000[aout]")
+    loud = f"loudnorm=I={o.loudness}:TP=-1.5:LRA=11,aresample=48000[aout]"
+    if multi:
+        # one atrim per piece (relative to the clip start), 20 ms fades at every join, then one loudnorm
+        n_p = len(pieces)
+        for k, (a, z) in enumerate(pieces):
+            fades = (f",afade=t=in:d={JOIN_FADE}" if k else "") + \
+                    (f",afade=t=out:st={z - a - JOIN_FADE:.3f}:d={JOIN_FADE}" if k < n_p - 1 else "")
+            chains.append(f"[{idx[cfg.audio]}:a]atrim={a - cs:.3f}:{z - cs:.3f},asetpts=PTS-STARTPTS{fades}[ap{k}]")
+        chains.append("".join(f"[ap{k}]" for k in range(n_p)) + f"concat=n={n_p}:v=0:a=1,{loud}")
+    else:
+        chains.append(f"[{idx[cfg.audio]}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,{loud}")
 
     args += ["-filter_complex", ";".join(chains), "-map", vout, "-map", "[aout]",
              "-c:v", "libx264", "-preset", "ultrafast" if preview else o.preset,
              "-crf", str(28 if preview else o.crf), "-pix_fmt", "yuv420p", "-r", str(o.fps),
-             "-c:a", "aac", "-b:a", "160k", "-t", f"{dur:.3f}", "-movflags", "+faststart",
+             "-c:a", "aac", "-b:a", "160k", "-t", f"{out_dur:.3f}", "-movflags", "+faststart",
              str(out.resolve())]
     return args
 

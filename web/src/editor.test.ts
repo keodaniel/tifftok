@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Word } from './api';
-import { clipWords, contextWords, endAt, startAt, edgeQuote, isRenderDirty, nudgeEnd, nudgeStart, type RenderFields } from './editor';
+import { clipWords, contextWords, endAt, startAt, edgeQuote, isRenderDirty, nudgeEnd, nudgeStart, type RenderFields, inSkip, addSkipForSentence, removeSkip, keptLength, buildPatch, coldOpenQuote } from './editor';
 
 // a word every 0.4 s, 0.3 s long, 0..~200 s
 const W: Word[] = Array.from({ length: 500 }, (_, i) => [i * 0.4, i * 0.4 + 0.3, `w${i}`, i < 250 ? 'SPEAKER_00' : 'SPEAKER_01']);
@@ -96,5 +96,51 @@ describe('startAt / endAt', () => {
     expect(endAt(W[10], 4)).toMatchObject({ ok: false, reason: expect.stringContaining('at least') });
     expect(startAt(W[0], 125)).toMatchObject({ ok: false, reason: expect.stringContaining('at most') });
     expect(endAt(W[300], 0)).toMatchObject({ ok: false, reason: expect.stringContaining('at most') });
+  });
+});
+
+describe('skip helpers', () => {
+  // 5 sentences of 4 words, 2 s each word-pair... words every 1 s
+  const mk = (i: number): Word => [i, i + 0.9, `w${i}${i % 4 === 3 ? '.' : ''}`, null];
+  const words: Word[] = Array.from({ length: 40 }, (_, i) => mk(i));
+  it('inSkip uses the midpoint', () => {
+    expect(inSkip(words[5], [[5, 6]])).toBe(true);
+    expect(inSkip(words[7], [[5, 6]])).toBe(false);
+  });
+  it('skips a middle sentence at gap midpoints', () => {
+    const r = addSkipForSentence(words, 0, 40, [], 5);
+    expect(r).toEqual({ ok: true, skip: [[3.95, 7.95]] });
+  });
+  it('refuses first and last sentence', () => {
+    expect(addSkipForSentence(words, 0, 40, [], 1).ok).toBe(false);
+    expect(addSkipForSentence(words, 0, 40, [], 38).ok).toBe(false);
+  });
+  it('refuses when the kept length falls under 5 s', () => {
+    expect(addSkipForSentence(words, 0, 8.5, [], 5).ok).toBe(false);
+  });
+  it('merges adjacent skips and caps at 4', () => {
+    const a = addSkipForSentence(words, 0, 40, [[3.95, 7.95]], 9);
+    expect(a).toEqual({ ok: true, skip: [[3.95, 11.95]] });
+    const four: [number, number][] = [[4, 5], [8, 9], [12, 13], [16, 17]];
+    expect(addSkipForSentence(words, 0, 40, four, 21).ok).toBe(false);
+  });
+  it('removes by index and measures kept length', () => {
+    expect(removeSkip([[1, 2], [5, 6]], 0)).toEqual([[5, 6]]);
+    expect(keptLength(0, 40, [[4, 8]], null)).toBe(36);
+    expect(keptLength(0, 40, [[4, 8]], { start: 10, end: 14, mode: 'repeat' })).toBe(40);
+    expect(keptLength(0, 40, [[4, 8]], { start: 10, end: 14, mode: 'move' })).toBe(36);
+  });
+  it('dirty and patch include skip and cold_open only when changed', () => {
+    const a: RenderFields = { start_s: 1, end_s: 30, layout: 'wide', hook: 'h', subtitle_overrides: {}, skip: [], cold_open: null };
+    expect(isRenderDirty(a, { ...a })).toBe(false);
+    expect(isRenderDirty(a, { ...a, skip: [[3, 5]] })).toBe(true);
+    expect(isRenderDirty(a, { ...a, cold_open: { start: 4, end: 6, mode: 'move' } })).toBe(true);
+    expect('skip' in buildPatch(a, { ...a, hook: 'x' })).toBe(false);
+    expect(buildPatch(a, { ...a, skip: [[3, 5]] }).skip).toEqual([[3, 5]]);
+    expect(buildPatch({ ...a, cold_open: { start: 4, end: 6, mode: 'move' } }, a).cold_open).toBeNull();
+  });
+  it('quotes a cold open, trimmed', () => {
+    expect(coldOpenQuote(words, { start: 0, end: 3.9, mode: 'repeat' })).toBe('w0 w1 w2 w3.');
+    expect(coldOpenQuote(words, { start: 0, end: 39, mode: 'repeat' }, 20).length).toBeLessThanOrEqual(20);
   });
 });

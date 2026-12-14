@@ -235,7 +235,7 @@ route("GET", "/api/episodes", async (_req, env) => {
 });
 
 const CLIP_COLS =
-  "id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision,subtitle_overrides,render_status,render_error,version,has_poster";
+  "id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision,subtitle_overrides,render_status,render_error,version,has_poster,skip,cold_open";
 
 function parseOverrides(v: unknown): Record<string, string> {
   try {
@@ -245,7 +245,56 @@ function parseOverrides(v: unknown): Record<string, string> {
     return {};
   }
 }
-const outClip = (r: Record<string, unknown>) => ({ ...r, subtitle_overrides: parseOverrides(r.subtitle_overrides), has_poster: !!r.has_poster });
+function parseSkip(v: unknown): [number, number][] {
+  try {
+    const a = JSON.parse(String(v ?? "[]"));
+    return Array.isArray(a) ? a : [];
+  } catch {
+    return [];
+  }
+}
+function parseColdOpen(v: unknown): { start: number; end: number; mode: string } | null {
+  try {
+    const o = typeof v === "string" ? JSON.parse(v) : v;
+    return o && typeof o === "object" && !Array.isArray(o) ? o : null;
+  } catch {
+    return null;
+  }
+}
+const outClip = (r: Record<string, unknown>) => ({
+  ...r,
+  subtitle_overrides: parseOverrides(r.subtitle_overrides),
+  has_poster: !!r.has_poster,
+  skip: parseSkip(r.skip),
+  cold_open: parseColdOpen(r.cold_open),
+});
+
+const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** Skip ranges: at most `max` pairs [a,b], a<b, inside [lo,hi]; returned sorted and non-overlapping, or null. */
+function validSkip(v: unknown, lo: number, hi: number, max: number, strict: boolean): [number, number][] | null {
+  if (!Array.isArray(v) || v.length > max) return null;
+  const out: [number, number][] = [];
+  for (const p of v) {
+    if (!Array.isArray(p) || p.length !== 2 || !fin(p[0]) || !fin(p[1]) || !(p[0] < p[1])) return null;
+    if (strict && (p[0] < lo || p[1] > hi)) return null;
+    out.push([p[0], p[1]]);
+  }
+  out.sort((x, y) => x[0] - y[0]);
+  for (let i = 1; i < out.length; i++) if (out[i][0] < out[i - 1][1]) return null;
+  return out;
+}
+
+/** Cold open {start,end,mode}: inside [lo,hi], 1-15 s, mode repeat|move; or null. */
+function validColdOpen(v: unknown, lo: number, hi: number, strict: boolean): { start: number; end: number; mode: string } | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const c = v as Record<string, unknown>;
+  if (!fin(c.start) || !fin(c.end) || (c.mode !== "repeat" && c.mode !== "move")) return null;
+  const len = c.end - c.start;
+  if (len < 1 || len > 15) return null;
+  if (strict && (c.start < lo || c.end > hi)) return null;
+  return { start: c.start, end: c.end, mode: c.mode };
+}
 
 function publicEpisode(episode: EpisodeRow) {
   const {
@@ -710,6 +759,19 @@ route("PATCH", "/api/clips/:id", async (req, env, [id]) => {
     const o = validOverrides(b.subtitle_overrides);
     if (!o) throw new HttpError(400, "Invalid subtitle_overrides");
     set("subtitle_overrides", JSON.stringify(o));
+  }
+  if (b.skip !== undefined) {
+    const sk = validSkip(b.skip, start, end, 4, true);
+    if (!sk) throw new HttpError(400, "skip must be at most 4 sorted, non-overlapping [from, to] pairs inside the clip");
+    set("skip", JSON.stringify(sk));
+  }
+  if (b.cold_open !== undefined) {
+    if (b.cold_open === null) set("cold_open", null);
+    else {
+      const co = validColdOpen(b.cold_open, start, end, true);
+      if (!co) throw new HttpError(400, "cold_open must be {start, end, mode} inside the clip, 1 to 15 seconds, mode repeat or move");
+      set("cold_open", JSON.stringify(co));
+    }
   }
   if (sets.length) {
     await env.DB.prepare(`UPDATE clips SET ${sets.join(",")} WHERE id=?`).bind(...vals, id).run();
@@ -1302,9 +1364,9 @@ route("POST", "/api/episodes/:id/script/reels", async (req, env, [id]) => {
     out.push({ id: clipId, key: reel.id });
     stmts.push(
       env.DB.prepare(
-        `INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,render_status)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,'{}','queued')`,
-      ).bind(clipId, id, reel.id, reel.start, reel.end, String(reel.title ?? ""), String(reel.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, clipKey(id, reel.id, ep.generation), t),
+        `INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,render_status,skip,cold_open)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,'{}','queued',?,?)`,
+      ).bind(clipId, id, reel.id, reel.start, reel.end, String(reel.title ?? ""), String(reel.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, clipKey(id, reel.id, ep.generation), t, f.skipJson ?? "[]", f.coldJson),
     );
     reel.decision = "make";
   }
@@ -1393,7 +1455,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
                  WHERE e.status='ready' AND e.source_kind='video'
                    AND (c.render_status='queued' OR (c.render_status='rendering' AND c.render_claimed_at < ?2))
                  ORDER BY c.created_at, c.start_s LIMIT 1)
-     RETURNING id, episode_id, key, start_s, end_s, layout, hook, subtitle_overrides`,
+     RETURNING id, episode_id, key, start_s, end_s, layout, hook, subtitle_overrides, skip, cold_open`,
   ).bind(t, clipStale).first<Record<string, any>>();
   if (!c) return claimEdit(env, t);
   const ep = await env.DB.prepare("SELECT id, title, size_bytes, swap_speakers, show_id FROM episodes WHERE id=?").bind(c.episode_id).first<Record<string, any>>();
@@ -1408,6 +1470,8 @@ route("POST", "/api/worker/claim", async (_req, env) => {
       layout: c.layout,
       hook: c.hook,
       subtitle_overrides: parseOverrides(c.subtitle_overrides),
+      skip: parseSkip(c.skip),
+      cold_open: parseColdOpen(c.cold_open),
       show,
       episode: ep ? { id: ep.id, title: ep.title, size_bytes: ep.size_bytes, swap_speakers: ep.swap_speakers, show } : ep,
     },
@@ -1632,6 +1696,21 @@ function clipFields(c: Record<string, unknown>) {
     score: Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 50,
     layout: LAYOUTS.includes(lay) ? lay : "active_speaker",
     reason: String(c.reason ?? ""),
+    ...skipColdFields(c),
+  };
+}
+
+/** skip/cold_open from a script reel or an uploaded clip; malformed values count as absent. */
+function skipColdFields(c: Record<string, unknown>) {
+  const lo = typeof c.start === "number" ? c.start : -Infinity;
+  const hi = typeof c.end === "number" ? c.end : Infinity;
+  const sk = c.skip === undefined ? null : validSkip(c.skip, lo, hi, 4, true);
+  const explicitNull = c.cold_open === null;
+  const co = c.cold_open === undefined || explicitNull ? null : validColdOpen(c.cold_open, lo, hi, true);
+  return {
+    skipJson: sk ? JSON.stringify(sk) : null,
+    coldJson: co ? JSON.stringify(co) : null,
+    coldGiven: explicitNull || co ? 1 : 0,
   };
 }
 
@@ -1665,16 +1744,17 @@ route("POST", "/api/worker/episodes/:id/done", async (req, env, [id], ctx) => {
       stmts.push(
         env.DB.prepare(
           `UPDATE clips SET start_s=?, end_s=?, title=?, hook=?, caption=?, category=?, score=?, layout=?, reason=?, video_key=?,
-             subtitle_overrides=COALESCE(?, subtitle_overrides), version=version+1, has_poster=?,
+             subtitle_overrides=COALESCE(?, subtitle_overrides), skip=COALESCE(?, skip), cold_open=CASE WHEN ? THEN ? ELSE cold_open END,
+             version=version+1, has_poster=?,
              render_status=NULL, render_error=NULL, render_claimed_at=NULL
            WHERE episode_id=? AND key=?`,
-        ).bind(c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, ovJson, hasPoster, id, c.key),
+        ).bind(c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, ovJson, f.skipJson, f.coldGiven, f.coldJson, hasPoster, id, c.key),
       );
     } else {
       stmts.push(
         env.DB.prepare(
-          "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,has_poster) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?)",
-        ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, t, ovJson ?? "{}", hasPoster),
+          "INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,has_poster,skip,cold_open) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)",
+        ).bind(crypto.randomUUID(), id, c.key, c.start, c.end, String(c.title ?? ""), String(c.hook ?? ""), f.caption, f.category, f.score, f.layout, f.reason, vk, t, ovJson ?? "{}", hasPoster, f.skipJson ?? "[]", f.coldJson),
       );
     }
   }
