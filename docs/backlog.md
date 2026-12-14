@@ -1,5 +1,7 @@
 # UI/UX backlog
 
+The build order for the whole product, grouped into chunks, is in [ios-backlog.md](ios-backlog.md#build-order-chunks). This file keeps the web review and the podcli P-items as detail.
+
 From a review of the web app on 2026-12-13 (`develop` at `6e55760`). The app ran locally (`wrangler dev` + `FAKE_PIPELINE=1` worker, synthetic footage) and was screenshotted in Chromium at an iPhone 13 viewport (390×844) with the Home Screen app mode forced on. Screenshots: `docs/ui-review/`. Nothing here was checked on a real iPhone; items marked **verify** need that.
 
 The user is Tiff, on her iPhone, in the Home Screen app. Her loop: upload an episode, check the framing, wait, review 5–15 clips, fix words or trims, keep the good ones, save them to Photos and post with the copied caption.

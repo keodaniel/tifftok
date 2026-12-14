@@ -1,6 +1,6 @@
 # iPhone app backlog
 
-Started 2026-12-14 from `develop` at `7af25b9`. Owner: DK. Plan and milestones: `docs/ios.md`. Web backlog: `docs/backlog.md`.
+Started 2026-12-14 from `develop` at `7af25b9`. Owner: DK. Plan and milestones: `docs/ios.md`. Web backlog and podcli P-items: `docs/backlog.md`. **Build order for everything: [Build order: chunks](#build-order-chunks).**
 
 ## The rule for this list
 
@@ -53,6 +53,27 @@ Ranked by minutes saved per day of work, with blockers first.
 | 19 | App Store readiness: privacy manifest, account deletion, crash reports | 0 | H | S | blocker | app |
 
 Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land near the 50-minute target if the estimates hold. Item 2 tells us whether they do.
+
+## Build order: chunks
+
+Added 2026-12-14 (DK asked for one prioritized backlog, grouped). **This is the one build order for the whole product** (app, OptiPlex, Worker, web). The numbered items below and the P-items in `docs/backlog.md` (podcli review) are the detail; the chunks say what gets built together and in what order.
+
+Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target under 50 min), then what unblocks a public release. Within the minutes, by minutes saved per day of work. *Saves* uses the assumed 240-minute split above, so the order after chunk A gets re-checked once item 2 has real numbers. Sizes are working days for us, rough.
+
+| Order | Chunk | Items | Saves | Size | Why here |
+| --- | --- | --- | --- | --- | --- |
+| A | **Get on Tiff's phone** | 1 (incl. PR 19 test-pass fixes), 1b, 2, 3 | 15 + unlocks all | ~3 d + DK's TestFlight steps | Nothing saves a minute until she uses it on a real episode. Item 2 replaces the guessed time split; item 3 makes the full episode usable for Spotify. |
+| B | **Faster full-episode edit** | 4, 5, 7, P9 | ~95 | ~8 d | The biggest chunk of her 4 h is listening through the hour to cut. Build 4 first; 5 and P9 make most cuts safe to apply silently; 7 catches restarts. |
+| C | **Reels out the door** | 6, 10, P11 (= Proposed B) | ~27 | ~4 d | All app-side, high confidence: batch export in the background, Share to Reels with the caption ready, safe-zone overlay. |
+| D | **Show memory** | 8 (= P7), P5, P6 | ~14 | ~2–3 d | Three small changes on the same show-profile and prompt plumbing: fix a name once, the show's voice in prompts, never re-suggest a posted moment. Can run beside B (different files). |
+| E | **Reels v2** | 14 = P1, P2, P3, P8, plus P4 (= Proposed A) | ~15–20 | ~5 d | Fewer trims and rejects: multi-range Reels, picking rules, cold-open hook, keep overlapping picks, laughter as a signal (P4 also feeds item 5's tiers). Medium confidence, so after the surer wins. |
+| F | **One editor (Descript-style)** | 12, 9 | ~25 | ~6 d | One transcript editor for script, full episode and clips, with "Make a Reel" from any selection. The consumer feel DK wants; build it before 9 so 9 lands in it. |
+| G | **Cloud-swappable backend** | 15, 18 (spike first) | 0 (wait, cost) | ~2 wk | Public blocker: the app can't depend on one home server. 18 cuts the 1–2 h wait and the hosted cost. |
+| H | **Public release readiness** | 16, 17, 19, 13 | 0 | ~2–3 wk | Accounts, new-show onboarding, App Store requirements, and a Live Activity so waiting doesn't look stuck. After G, since accounts sit on the backend contract. |
+
+**Parked until Tiff asks or data says so:** 11 (host levels: ask Tiff whether she rides levels today), P10 (inset layout, a look not a time saving). Web leftovers in `docs/backlog.md` (6, 8, 14, 15, 16) only matter if she stays on the web app; 8 is covered on the phone by item 13.
+
+**What moves the order.** Item 2's numbers: if Reels take more of the 4 h than assumed, C and E move ahead of B. A public launch date moves G and H up, but not ahead of A.
 
 ## Items
 
@@ -239,7 +260,7 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## How this list grows
 
-A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily at 10:38 AM and 7:38 PM Pacific, so results are waiting at 11 AM and 8 PM. Each run reads this file, recent `develop` commits and DK's comments on the rolling PR from `claude/ios-backlog-proposals`, then adds at most 2 items under "Proposed" (same fields as above), only when something new justifies them. It edits only this file. Items move into the ranked list only after DK agrees; items he turns down go under "Rejected" with his reason so they aren't proposed again.
+A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily at 10:38 AM and 7:38 PM Pacific, so results are waiting at 11 AM and 8 PM. Each run reads this file, recent `develop` commits and DK's comments on the rolling PR from `claude/ios-backlog-proposals`, then adds at most 2 items under "Proposed" (same fields as above), each naming the chunk it would join, only when something new justifies them. It edits only this file. Items move into the ranked list only after DK agrees; items he turns down go under "Rejected" with his reason so they aren't proposed again.
 
 ## Proposed
 
