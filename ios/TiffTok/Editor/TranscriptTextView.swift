@@ -233,10 +233,9 @@ struct TranscriptTextView: UIViewRepresentable {
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let tv = g.view as? UITextView else { return }
-            if tv.selectedRange.length > 0 {
-                tv.selectedRange = NSRange(location: tv.selectedRange.location, length: 0)
-                return
-            }
+            // With a selection, the text view's own tap handling clears it. This tap also fires when a
+            // long press that just selected a word ends, so it must not touch the selection itself.
+            if tv.selectedRange.length > 0 { return }
             let point = g.location(in: tv)
             guard let pos = tv.closestPosition(to: point) else { return }
             let offset = tv.offset(from: tv.beginningOfDocument, to: pos)
