@@ -1,6 +1,7 @@
 import AVFoundation
 import SwiftUI
 import TiffTokCore
+import UIKit
 
 /// A chapter being edited: time as "m:ss" text.
 struct ChapterRow: Identifiable, Equatable {
@@ -94,7 +95,16 @@ final class FullEpisodeModel: ObservableObject {
     @Published var exporting = false
     @Published var exportProgress: Double = 0
     @Published var share: ExportShare?
+    @Published private(set) var podcastExporting = false
+    @Published private(set) var podcastProgress: Double = 0
+    /// The last podcast file, so it can be shared again without exporting twice.
+    @Published private(set) var lastPodcast: URL?
+    /// The "how long would this have taken you before?" sheet.
+    @Published var askCapcut = false
     let player = AVPlayer()
+    private var podcastTask: Task<Void, Never>?
+    private var capcutMinutes: Int?
+    private var capcutPending = false
 
     private var rawMeta: [String: JSONValue]?
     private var asset: AVAsset?
@@ -167,6 +177,9 @@ final class FullEpisodeModel: ObservableObject {
 
     /// Fetches restores and meta edits from the server.
     func load(auth: AuthStore) async {
+        if let detail = try? await auth.makeClient().episode(episodeId) {
+            capcutMinutes = detail.episode.capcutMinutes
+        }
         do {
             let state = try await auth.makeClient().edit(episodeId)
             if bundle.edit == nil, let serverCuts = state.cuts, !serverCuts.isEmpty {
@@ -261,6 +274,7 @@ final class FullEpisodeModel: ObservableObject {
 
     /// Puts a cut back, or cuts it again. Saves in the background; undoes the change when saving fails.
     func toggle(cutId: String, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
         let before = restored
         if restored.contains(cutId) { restored.remove(cutId) } else { restored.insert(cutId) }
         scheduleRebuild()
@@ -319,6 +333,7 @@ final class FullEpisodeModel: ObservableObject {
     }
 
     func saveMeta(auth: AuthStore) async {
+        if auth.blockedByReadOnly() { return }
         guard metaDirty, metaProblem == nil, !savingMeta else { return }
         savingMeta = true
         defer { savingMeta = false }
@@ -410,12 +425,16 @@ final class FullEpisodeModel: ObservableObject {
 
     // MARK: Export
 
-    func export() async {
-        guard !exporting, let built else { return }
+    func export(auth: AuthStore) async {
+        guard !exporting, !podcastExporting, let built else { return }
         exporting = true
         exportProgress = 0
         player.pause()
-        defer { exporting = false }
+        EditTimer.shared.screenAppeared(episodeId: episodeId, screen: .export)
+        defer {
+            exporting = false
+            EditTimer.shared.screenDisappeared(episodeId: episodeId, screen: .export)
+        }
         do {
             let video = try await ClipExporter.export(built, name: "episode") { [weak self] p in
                 self?.exportProgress = p
@@ -427,8 +446,111 @@ final class FullEpisodeModel: ObservableObject {
             try srt.write(to: srtURL, atomically: true, encoding: .utf8)
             try descriptionText.write(to: textURL, atomically: true, encoding: .utf8)
             share = ExportShare(urls: [video, srtURL, textURL])
+            noteExportSucceeded(auth: auth)
         } catch {
             message = friendlyMessage(for: error)
+        }
+    }
+
+    // MARK: Podcast export
+
+    /// True once the original video is open, which the audio export reads from.
+    var canExportPodcast: Bool { asset != nil && hasEdit }
+
+    /// Chapters as the draft has them (edited-episode time).
+    private func draftChapters() -> [Chapter] {
+        chapters.compactMap { row in
+            guard let at = parseClockText(row.time) else { return nil }
+            return Chapter(at: at, title: row.title.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    func startPodcastExport(auth: AuthStore, artist: String, targetLufs: Double) {
+        guard !podcastExporting, !exporting, let asset, hasEdit else { return }
+        podcastExporting = true
+        podcastProgress = 0
+        message = nil
+        player.pause()
+        EditTimer.shared.screenAppeared(episodeId: episodeId, screen: .export)
+        let name: String = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = PodcastExportRequest(
+            keep: keep, sourceDuration: info?.duration ?? sourceDuration, loudness: bundle.loudness,
+            targetLufs: targetLufs, title: name.isEmpty ? (bundle.episode.title ?? "") : name,
+            artist: artist, chapters: draftChapters(), fileName: name.isEmpty ? "episode" : name)
+        podcastTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let url = try await PodcastExporter.export(asset: asset, request: request) { [weak self] p in
+                    self?.podcastProgress = p
+                }
+                self.finishPodcast(url: url, request: request, auth: auth)
+            } catch is CancellationError {
+                self.endPodcast()
+            } catch PodcastExportError.cancelled {
+                self.endPodcast()
+            } catch {
+                self.message = friendlyMessage(for: error)
+                self.endPodcast()
+            }
+        }
+    }
+
+    private func finishPodcast(url: URL, request: PodcastExportRequest, auth: AuthStore) {
+        let marks = PodcastChapters.marks(request.chapters, total: editedDuration)
+        let notes = PodcastNotes.make(title: request.title, summary: summary, chapters: marks)
+        UIPasteboard.general.string = notes
+        lastPodcast = url
+        share = ExportShare(urls: [url])
+        auth.showNotice("Show notes copied. Paste them into your podcast app.", icon: "doc.on.clipboard", seconds: 6)
+        endPodcast()
+        noteExportSucceeded(auth: auth)
+    }
+
+    private func endPodcast() {
+        podcastExporting = false
+        podcastTask = nil
+        EditTimer.shared.screenDisappeared(episodeId: episodeId, screen: .export)
+    }
+
+    func cancelPodcast() {
+        podcastTask?.cancel()
+    }
+
+    func sharePodcastAgain() {
+        if let lastPodcast { share = ExportShare(urls: [lastPodcast]) }
+    }
+
+    // MARK: "How long would this have taken you before?"
+
+    private func noteExportSucceeded(auth: AuthStore) {
+        guard EditTimer.enabled, !auth.readOnly, capcutMinutes == nil,
+              !LocalStore.shared.capcutAsked(forEpisode: episodeId) else { return }
+        capcutPending = true
+    }
+
+    /// Call when the share sheet closes: the question comes next, once per episode.
+    func shareClosed() {
+        guard capcutPending else { return }
+        capcutPending = false
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard let self else { return }
+            // Asked once: closing the sheet by swiping it away counts as Skip.
+            LocalStore.shared.setCapcutAsked(forEpisode: self.episodeId)
+            self.askCapcut = true
+        }
+    }
+
+    /// `minutes` is nil when the user skips.
+    func answerCapcut(minutes: Int?, auth: AuthStore) async {
+        askCapcut = false
+        LocalStore.shared.setCapcutAsked(forEpisode: episodeId)
+        guard let minutes, minutes >= 1, minutes <= 1440 else { return }
+        capcutMinutes = minutes
+        do {
+            try await auth.makeClient().setCapcutMinutes(episodeId, minutes: minutes)
+        } catch {
+            auth.handle(error)
         }
     }
 }

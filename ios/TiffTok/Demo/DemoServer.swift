@@ -22,6 +22,8 @@ final class DemoServer: URLProtocol {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
         let body = Self.readBody(request)
+        // The review account: the env says so, or the request carries a review code's Access headers.
+        let reviewer: Bool = DemoMode.isReviewer || request.value(forHTTPHeaderField: "CF-Access-Client-Id") != nil
         let delay: TimeInterval = fault == .slow ? 3 : 0
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self, !self.isStopped() else { return }
@@ -29,7 +31,7 @@ final class DemoServer: URLProtocol {
             if fault == .server500 {
                 reply = DemoReply.failure(500, "Server is having a moment")
             } else {
-                reply = DemoStore.shared.handle(method: method, path: path, body: body)
+                reply = DemoStore.shared.handle(method: method, path: path, body: body, reviewer: reviewer)
             }
             self.deliver(reply)
         }
@@ -121,6 +123,8 @@ final class DemoStore: @unchecked Sendable {
     private let lock = NSLock()
     private var episodes: [DemoEpisode] = []
     private var created = 0
+    /// True while answering a request from the read-only review account.
+    private var reviewerCall = false
 
     static let doneId = "demo-done"
     static let reviewId = "demo-review"
@@ -228,6 +232,7 @@ final class DemoStore: @unchecked Sendable {
             "setup_status": setupStatus, "edit_status": editStatus, "script_status": scriptStatus,
             "source_kind": source, "show_id": "demo-show", "file_name": "\(id).m4a",
             "size_bytes": 1_000_000, "generation": 0,
+            "edit_seconds": NSNull(), "capcut_minutes": NSNull(),
         ]
     }
 
@@ -259,6 +264,8 @@ final class DemoStore: @unchecked Sendable {
             id: doneId, title: "Why we stopped planning", status: "ready",
             created: "2026-12-12T18:00:00Z", source: "audio", setupStatus: "confirmed", editStatus: "ready"))
         done.bundle = bundle
+        // 34 minutes of editing so far, so the episode screen shows its time line.
+        done.fields["edit_seconds"] = ["script": 600.0, "clips": 900.0, "full_episode": 540.0] as [String: Double]
         done.setup = makeSetup()
         done.hasTranscript = true
         done.clips = serverClips(episodeId: doneId, from: bundleClips, decisions: false)
@@ -292,9 +299,13 @@ final class DemoStore: @unchecked Sendable {
 
     // MARK: Routes
 
-    func handle(method: String, path: String, body: Data) -> DemoReply {
+    func handle(method: String, path: String, body: Data, reviewer: Bool = false) -> DemoReply {
         lock.lock()
         defer { lock.unlock() }
+        reviewerCall = reviewer
+        if reviewer && method != "GET" {
+            return DemoReply.failure(403, "This demo account can't change anything.")
+        }
         let json = (try? JSONSerialization.jsonObject(with: body, options: [])) as? DemoJSON ?? [:]
         let parts: [String] = path.split(separator: "/").map(String.init)
         // parts[0] == "api"
@@ -302,12 +313,15 @@ final class DemoStore: @unchecked Sendable {
         let area = parts[1]
 
         switch (method, area) {
+        case ("GET", "me"):
+            return DemoReply.ok(["role": reviewer ? "reviewer" : "editor", "read_only": reviewer])
         case ("GET", "shows"):
             return showsReply()
         case ("GET", "settings"):
             return DemoReply.ok(["hosts": ["left": "Alex", "right": "Sam"]])
         case ("GET", "episodes") where parts.count == 2:
-            return DemoReply.ok(["episodes": episodes.map { summary($0) }])
+            let visible: [DemoEpisode] = reviewer ? episodes.filter { $0.id == Self.doneId } : episodes
+            return DemoReply.ok(["episodes": visible.map { summary($0) }])
         case ("POST", "episodes") where parts.count == 2:
             return createEpisode(json)
         case (_, "episodes") where parts.count >= 3:
@@ -403,13 +417,22 @@ final class DemoStore: @unchecked Sendable {
             }
         }
 
-        guard let ep = find(id) else { return DemoReply.failure(404, "Episode not found") }
+        guard let ep = find(id), !reviewerCall || id == Self.doneId else {
+            return DemoReply.failure(404, "Episode not found")
+        }
 
         if rest.isEmpty {
             switch method {
             case "GET":
                 return DemoReply.ok(["episode": ep.fields, "clips": ep.clips])
             case "PATCH":
+                if let minutes = json["capcut_minutes"] as? Int {
+                    guard minutes >= 1 && minutes <= 1440 else {
+                        return DemoReply.failure(400, "capcut_minutes must be 1 to 1440")
+                    }
+                    ep.fields["capcut_minutes"] = minutes
+                    return DemoReply.ok(["episode": ep.fields])
+                }
                 if let title = json["title"] as? String, !title.trimmingCharacters(in: .whitespaces).isEmpty {
                     ep.fields["title"] = title.trimmingCharacters(in: .whitespaces)
                     return DemoReply.ok(["episode": ep.fields])
@@ -424,6 +447,8 @@ final class DemoStore: @unchecked Sendable {
         }
 
         switch (method, rest[0]) {
+        case ("POST", "edit-time"):
+            return addEditTime(ep, json)
         case ("GET", "bundle"):
             if let bundle = ep.bundle { return DemoReply.ok(bundle) }
             return DemoReply.failure(404, "The edit isn't ready yet")
@@ -473,6 +498,24 @@ final class DemoStore: @unchecked Sendable {
         default:
             return DemoReply.failure(404, "Not found")
         }
+    }
+
+    // MARK: Edit time
+
+    private static let editScreens: Set<String> = ["script", "clips", "clip_editor", "full_episode", "export", "setup"]
+
+    private func addEditTime(_ ep: DemoEpisode, _ json: DemoJSON) -> DemoReply {
+        guard let screen = json["screen"] as? String, Self.editScreens.contains(screen) else {
+            return DemoReply.failure(400, "Unknown screen")
+        }
+        let seconds: Double = (json["seconds"] as? Double) ?? Double(json["seconds"] as? Int ?? 0)
+        guard seconds > 0, seconds <= 3600 else {
+            return DemoReply.failure(400, "seconds must be more than 0 and at most 3600")
+        }
+        var totals: [String: Double] = ep.fields["edit_seconds"] as? [String: Double] ?? [:]
+        totals[screen] = (totals[screen] ?? 0) + seconds
+        ep.fields["edit_seconds"] = totals
+        return DemoReply.ok(["edit_seconds": totals])
     }
 
     // MARK: Script

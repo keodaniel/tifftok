@@ -91,6 +91,8 @@ struct ClipEditorView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .readOnlyToast()
+        .measuresEditTime(.clipEditor, episodeId: model.episodeId)
         .task(id: settings) {
             // Rebuild the preview shortly after the last change.
             try? await Task.sleep(nanoseconds: 300_000_000)

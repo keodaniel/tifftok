@@ -37,6 +37,7 @@ final class SetupModel: ObservableObject {
 
     /// Runs confirm or swap; returns true when it worked.
     func run(_ action: String, id: String, auth: AuthStore) async -> Bool {
+        if auth.blockedByReadOnly() { return false }
         busy = true
         defer { busy = false }
         do {
@@ -112,6 +113,8 @@ struct SetupSheet: View {
             .task { await model.load(id: episodeId, showId: showId, auth: auth) }
         }
         .preferredColorScheme(.dark)
+        .readOnlyToast()
+        .measuresEditTime(.setup, episodeId: episodeId)
     }
 
     @ViewBuilder private var stillView: some View {

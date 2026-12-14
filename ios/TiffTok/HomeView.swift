@@ -38,7 +38,17 @@ struct HomeView: View {
     @State private var demoReady = !DemoMode.isOn
 
     @ViewBuilder private var newEpisodeButton: some View {
-        if DemoMode.isOn {
+        if auth.readOnly {
+            // The demo account can't upload; the button stays visible and says why when tapped.
+            Button {
+                _ = auth.blockedByReadOnly()
+            } label: {
+                Label("New episode", systemImage: "plus.circle.fill")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .opacity(0.45)
+            .accessibilityIdentifier("newEpisode")
+        } else if DemoMode.isOn {
             // Demo mode has no Photos library: the button uploads the synthetic video instead.
             Button {
                 uploads.start(assetId: SyntheticVideo.fileURLString)
@@ -61,6 +71,12 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 14) {
+                if auth.readOnly {
+                    HStack {
+                        ReadOnlyPill()
+                        Spacer(minLength: 0)
+                    }
+                }
                 newEpisodeButton
 
                 if !demoReady {
@@ -112,6 +128,7 @@ struct HomeView: View {
         .task {
             uploads.attach(auth)
             push.attach(auth)
+            await auth.loadMe()
             await auth.loadHosts()
             await model.load(auth: auth)
             await openDeepLink()
@@ -133,7 +150,7 @@ struct HomeView: View {
         .navigationDestination(for: EpisodeSummary.self) { EpisodeView(summary: $0) }
         .toolbar {
             Menu {
-                if !push.alertsOn {
+                if !push.alertsOn && !auth.readOnly {
                     Button("Turn on alerts", systemImage: "bell.badge") { push.requestAndRegister() }
                 }
                 Button("Sign out", role: .destructive) {

@@ -223,39 +223,4 @@ final class RenderSpeedTests: XCTestCase {
         reportValue("plain_encode_x_realtime", 10 / max(wall, 0.001))
         try? FileManager.default.removeItem(at: url)
     }
-
-    /// Where does clip export time go? Exports the same 3 s with one switch flipped at a time.
-    @MainActor
-    func testClipExportVariants() async throws {
-        let (asset, info) = try await source()
-        let bundle = try demoBundle()
-        let settings = ClipSettings(start: 10, end: 13, layout: "active_speaker", hook: "Nobody asked us to", overrides: [:])
-        defer {
-            RenderTuning.outputColorSpace = true
-            RenderTuning.sourceOnly = false
-            RenderTuning.bgraSource = true
-        }
-        let variants: [(String, Bool, Bool, Bool, Bool)] = [
-            // name, colour space, source only, BGRA source, audio mix
-            ("default", true, false, true, true),
-            ("no_colorspace", false, false, true, true),
-            ("yuv_source", true, false, false, true),
-            ("no_audio_mix", true, false, true, false),
-            ("source_only", true, true, true, true),
-            ("source_only_yuv_nocs", false, true, false, true),
-        ]
-        for v in variants {
-            RenderTuning.outputColorSpace = v.1
-            RenderTuning.sourceOnly = v.2
-            RenderTuning.bgraSource = v.3
-            let full = try await ClipComposition.build(asset: asset, info: info, bundle: bundle, settings: settings, style: .standard)
-            let built: BuiltClip = v.4 ? full : BuiltClip(
-                composition: full.composition, videoComposition: full.videoComposition,
-                audioMix: nil, duration: full.duration)
-            let t0 = Date()
-            let url = try await ClipExporter.export(built, name: "perf-variant-\(v.0)") { _ in }
-            report("variant_\(v.0)_3s", Date().timeIntervalSince(t0))
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
 }

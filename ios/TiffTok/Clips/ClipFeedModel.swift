@@ -167,6 +167,7 @@ final class ClipFeedModel: ObservableObject {
     // MARK: Decisions
 
     func decide(_ id: String, _ decision: String?, auth: AuthStore) async {
+        if auth.blockedByReadOnly() { return }
         guard let idx = clips.firstIndex(where: { $0.id == id }) else { return }
         let before = clips[idx].decision
         clips[idx].decision = decision
@@ -183,6 +184,7 @@ final class ClipFeedModel: ObservableObject {
 
     /// Sends the changed fields; returns an error message to show, or nil on success.
     func save(_ id: String, settings: ClipSettings, caption: String, auth: AuthStore) async -> String? {
+        if auth.blockedByReadOnly() { return AuthStore.readOnlyMessage }
         guard let old = clip(id) else { return "That clip is gone." }
         var fields: [String: JSONValue] = [:]
         if settings.start != old.settings.start { fields["start_s"] = .number(settings.start) }
@@ -225,7 +227,11 @@ final class ClipFeedModel: ObservableObject {
         guard exportingId == nil, let state = clip(id) else { return }
         exportingId = id
         exportProgress = 0
-        defer { exportingId = nil }
+        EditTimer.shared.screenAppeared(episodeId: episodeId, screen: .export)
+        defer {
+            exportingId = nil
+            EditTimer.shared.screenDisappeared(episodeId: episodeId, screen: .export)
+        }
         do {
             let built = try await build(state.settings)
             let url = try await ClipExporter.export(built, name: state.title) { [weak self] p in

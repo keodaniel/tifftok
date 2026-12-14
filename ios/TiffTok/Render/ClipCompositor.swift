@@ -205,12 +205,17 @@ enum RenderTuning {
     static var sourceOnly = false
     /// Ask AVFoundation for BGRA source frames (false: the decoder's native 4:2:0).
     static var bgraSource = true
+    /// Core Image on the CPU instead of the GPU (read when a compositor is created).
+    static var softwareRenderer = false
 }
 
 /// Custom compositor: one source video track in, 1080x1920 frames out.
 final class ClipCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     private let queue = DispatchQueue(label: "tifftok.clip.compositor")
-    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let context = CIContext(options: [
+        .cacheIntermediates: false,
+        .useSoftwareRenderer: RenderTuning.softwareRenderer,
+    ])
     private let colorSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.itur_709)
 
     var sourcePixelBufferAttributes: [String: any Sendable]? {

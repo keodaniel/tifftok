@@ -4,7 +4,7 @@ Status: built and checked in a browser (2026-12-10). Small task, built inline (w
 
 ## What changed
 
-- `web/public/`: `manifest.webmanifest` (Tank Clips, standalone, portrait, #111), `icon.svg` (placeholder: red vertical video with a play button), `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (10% padding), `apple-touch-icon.png` (180). PNGs rendered from the SVG with Playwright; swap in Tiff's logo by replacing the SVG and re-rendering.
+- `web/public/`: `manifest.webmanifest` (Tank Clips, standalone, portrait, #111), `favicon-32.png`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (art at 84% on a soft background), `apple-touch-icon.png` (180). Since 2026-12-14 all of these and the iPhone AppIcon come from one deployment artwork, `brand/app-icon-source.png`, via `python3 ios/tools/make_icon.py brand/app-icon-source.png` (trims the baked-in frame and rounded corners; iOS needs a square opaque 1024). Swap the artwork and re-run to rebrand.
 - `web/index.html`: manifest link with `crossorigin="use-credentials"` (so the fetch carries the Access cookie), icons, `apple-mobile-web-app-status-bar-style: black-translucent` (content already pads by the safe area), app title, description.
 - `web/src/components/InstallHint.tsx`: on iPhone/iPad Safari, not opened from the Home Screen, a dismissible card: "Add Tank Clips to your Home Screen — tap Share, then Add to Home Screen". Dismissal in localStorage `tt-a2hs-dismissed`; hidden in `display-mode: standalone`. Tests in `src/install.test.ts`.
 - `styles.css`: no tap highlight, `touch-action: manipulation` (no double-tap zoom delay), no overscroll bounce, page background behind the status bar.

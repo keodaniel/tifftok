@@ -170,9 +170,21 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
     public var generation: Int?
     public var showId: String?
     public var scriptStatus: String?
+    /// Seconds spent per screen (`script`, `clips`, ...), nil until the server has any.
+    public var editSeconds: [String: Double]?
+    /// How many minutes the same episode took before, as the user said; nil until asked.
+    public var capcutMinutes: Int?
+
+    /// Total seconds spent on this episode over all screens.
+    public var totalEditSeconds: Double {
+        guard let editSeconds else { return 0 }
+        return editSeconds.values.reduce(0, +)
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error, generation
+        case editSeconds = "edit_seconds"
+        case capcutMinutes = "capcut_minutes"
         case scriptStatus = "script_status"
         case showId = "show_id"
         case fileName = "file_name"

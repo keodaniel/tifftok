@@ -14,6 +14,8 @@ final class AuthStore: ObservableObject {
         return URL(string: "https://localhost")!
     }()
     private static let account = "CF_Authorization"
+    private static let reviewIdAccount = "CF_Access_Client_Id"
+    private static let reviewSecretAccount = "CF_Access_Client_Secret"
 
     @Published private(set) var token: String?
     /// The current show's host names; placeholders until the server answers.
@@ -22,16 +24,93 @@ final class AuthStore: ObservableObject {
     /// Shows from the server (nil when it has none yet).
     @Published private(set) var showList: ShowList?
 
-    var isSignedIn: Bool { token != nil }
+    /// A review code (Access service token) used instead of the cookie.
+    @Published private(set) var reviewCode: ReviewCode?
+    /// Who the server says this is; nil until the first answer.
+    @Published private(set) var me: Me?
+    /// A short message shown as a toast (why a control is read-only).
+    @Published var notice: String?
+    @Published var noticeIcon: String = "lock.fill"
+
+    var isSignedIn: Bool { token != nil || reviewCode != nil }
+    /// True for the demo (review) account: it can look and export, nothing else.
+    var readOnly: Bool { me?.readOnly ?? false }
+
+    static let readOnlyMessage = "This demo account can't change anything."
+    private var noticeTask: Task<Void, Never>?
 
     init() {
         // Demo mode starts signed in with a fake token; the real Keychain is never touched.
-        token = DemoMode.isOn ? "demo-token" : KeychainStore.read(Self.account)
+        if DemoMode.isOn {
+            token = DemoMode.startSignedOut ? nil : "demo-token"
+        } else {
+            token = KeychainStore.read(Self.account)
+            if let id = KeychainStore.read(Self.reviewIdAccount), let secret = KeychainStore.read(Self.reviewSecretAccount),
+               !id.isEmpty, !secret.isEmpty {
+                reviewCode = ReviewCode(id: id, secret: secret)
+            }
+        }
     }
 
     func signIn(token: String) {
         if !DemoMode.isOn { KeychainStore.write(Self.account, value: token) }
         self.token = token
+    }
+
+    /// Signs in with a review code. Returns nil on success, or a message to show.
+    func signIn(reviewCodeId: String, secret: String) async -> String? {
+        let id = reviewCodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, !code.isEmpty else { return "Enter both the Code ID and the Code." }
+        let candidate = ReviewCode(id: id, secret: code)
+        let session: URLSession = DemoMode.isOn ? Self.demoSession : .shared
+        let client = APIClient(baseURL: Self.baseURL, session: session) { candidate.headers }
+        do {
+            let answer = try await client.me()
+            guard answer.readOnly else {
+                return "That code isn't a review code."
+            }
+            if !DemoMode.isOn {
+                KeychainStore.write(Self.reviewIdAccount, value: id)
+                KeychainStore.write(Self.reviewSecretAccount, value: code)
+            }
+            me = answer
+            reviewCode = candidate
+            return nil
+        } catch let error as APIError {
+            if error == .signedOut { return "That code didn't work. Check the Code ID and the Code and try again." }
+            return friendlyMessage(for: error)
+        } catch {
+            return friendlyMessage(for: error)
+        }
+    }
+
+    /// Asks the server who this is. A failed call keeps what was known before.
+    func loadMe() async {
+        do {
+            me = try await makeClient().me()
+        } catch {
+            handle(error)
+        }
+    }
+
+    /// Call at the top of every write. When this is the read-only demo account it shows why and returns true.
+    func blockedByReadOnly() -> Bool {
+        guard readOnly else { return false }
+        showNotice(Self.readOnlyMessage, icon: "lock.fill")
+        return true
+    }
+
+    /// A short toast at the bottom of the screen.
+    func showNotice(_ text: String, icon: String = "checkmark.circle.fill", seconds: Double = 3.5) {
+        notice = text
+        noticeIcon = icon
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if Task.isCancelled { return }
+            self?.notice = nil
+        }
     }
 
     func loadHosts() async {
@@ -72,11 +151,19 @@ final class AuthStore: ObservableObject {
     }
 
     func signOut() {
-        if !DemoMode.isOn { KeychainStore.delete(Self.account) }
+        if !DemoMode.isOn {
+            KeychainStore.delete(Self.account)
+            KeychainStore.delete(Self.reviewIdAccount)
+            KeychainStore.delete(Self.reviewSecretAccount)
+        }
         token = nil
+        reviewCode = nil
+        me = nil
+        notice = nil
     }
 
     private func headers() -> [String: String] {
+        if let reviewCode { return reviewCode.headers }
         guard let token else { return [:] }
         return ["Cookie": "CF_Authorization=\(token)"]
     }
@@ -99,5 +186,15 @@ final class AuthStore: ObservableObject {
     /// Call from any catch block: signs out when the server says the session ended.
     func handle(_ error: Error) {
         if let api = error as? APIError, api == .signedOut { signOut() }
+    }
+}
+
+/// A Cloudflare Access service token: the app sends it on every request instead of the cookie.
+struct ReviewCode: Equatable, Sendable {
+    let id: String
+    let secret: String
+
+    var headers: [String: String] {
+        ["CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret]
     }
 }
