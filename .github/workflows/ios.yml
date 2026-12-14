@@ -51,7 +51,7 @@ jobs:
   ui-tests:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ui-tests')
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60   # the two export speed tests alone take ~20 min in the simulator
     steps:
       - uses: actions/checkout@v4
 
