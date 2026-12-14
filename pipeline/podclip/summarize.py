@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from . import llm
 from .brief import brief, display_name
+from .memory import scrub
 from .edit import Timeline
 from .transcript import Word, sentences
 
@@ -120,10 +121,11 @@ def summarize(cfg, words: list[Word], edit: dict) -> dict:
         r = llm.parse_json(llm.ask(cfg, prompt, max_tokens=3000))
         if not isinstance(r, dict):
             raise ValueError("reply is not a JSON object")
-        title = str(r.get("title") or "").strip()
+        banned = cfg.show.banned_words
+        title = scrub(str(r.get("title") or "").strip(), banned)
         if not title:
             raise ValueError("reply has no title")
-        alts = [str(a).strip() for a in (r.get("alternatives") or []) if str(a).strip()][:4]
+        alts = [a for a in (scrub(str(a).strip(), banned) for a in (r.get("alternatives") or [])) if a][:4]
         tags = [str(t).strip().lstrip("#").replace(" ", "") for t in (r.get("tags") or []) if str(t).strip()][:8]
         return {"title": title, "alternatives": alts, "summary": str(r.get("summary") or "").strip(),
                 "chapters": validate_chapters(r.get("chapters"), dur, [s[0] for s in sents]), "tags": tags}

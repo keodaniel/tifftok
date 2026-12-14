@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/show.css';
 import { createShow, deleteShow, patchShow, setDefaultShow, type Layout, type ShowDraft } from '../api';
 import {
-  addCategory, addHashtag, addHost, assignSeat, contrastText, COLOR_PRESETS, COUNT_RANGE, draftOf, END_TEXT_MAX, LAYOUT_CHOICES,
+  addBannedWord, addCategory, addHashtag, addHost, assignSeat, contrastText, COLOR_PRESETS, COUNT_RANGE, draftOf, END_TEXT_MAX, LAYOUT_CHOICES,
   lengthSummary, MAX_HOSTS, MAX_LEN_LIMIT, MIN_LEN_RANGE, NAME_MAX, removeCategory, removeHost, sameDraft, SEAT_CHOICES, TEXT_MAX,
   toPayload, validateShow,
 } from '../showModel';
 import { removeShowFromStore, setDefaultInStore, upsertShow, useShows } from '../shows';
 import { ChipEditor, ColorField, Field, Section, Segmented, Stepper, Switch } from './show/controls';
+import { GlossaryEditor, TitleExamples } from './show/memoryFields';
 import PhonePreview from './show/PhonePreview';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -266,8 +267,20 @@ export default function ShowSettings() {
             <Field label="Always cut" error={errors['ai.cut']} count={`${draft.ai.cut.length}/${TEXT_MAX}`} htmlFor="sh-cut">
               <textarea id="sh-cut" className="sh-input sh-area" rows={2} value={draft.ai.cut} placeholder="Sponsor reads, housekeeping, long tangents." onChange={(e) => setAi('cut', e.target.value)} />
             </Field>
+            <Field label="Who it's for" error={errors['ai.audience']} count={`${draft.ai.audience.length}/${TEXT_MAX}`} htmlFor="sh-aud" hint="Who listens, and what they're hoping to get.">
+              <textarea id="sh-aud" className="sh-input sh-area" rows={2} value={draft.ai.audience} placeholder="Busy parents who want quick, honest advice." onChange={(e) => setAi('audience', e.target.value)} />
+            </Field>
+            <TitleExamples items={draft.ai.title_examples} errors={errors} onChange={(l) => setAi('title_examples', l)} />
+            <ChipEditor label="Words to never use" items={draft.ai.banned_words} placeholder="Add a word or phrase" error={errors['ai.banned_words']} add={addBannedWord} onChange={(l) => setAi('banned_words', l)} />
+            <Field label="Steer clear of" error={errors['ai.avoid']} count={`${draft.ai.avoid.length}/${TEXT_MAX}`} htmlFor="sh-avoid" hint="Topics or phrasings to stay away from.">
+              <textarea id="sh-avoid" className="sh-input sh-area" rows={2} value={draft.ai.avoid} placeholder="Politics, medical claims, anything about exes." onChange={(e) => setAi('avoid', e.target.value)} />
+            </Field>
             <ChipEditor label="Categories" items={draft.ai.categories} locked={['other']} placeholder="Add a category" error={errors['ai.categories']} add={addCategory} onChange={(l) => setAi('categories', l)} />
             <ChipEditor label="Hashtags" items={draft.ai.hashtags} prefix="#" placeholder="Add a hashtag" error={errors['ai.hashtags']} add={addHashtag} onChange={(l) => setAi('hashtags', l)} />
+          </Section>
+
+          <Section title="Names & spellings" hint="Fixes every new transcript and any re-render.">
+            <GlossaryEditor rows={draft.glossary} errors={errors} onChange={(r) => edit((d) => ({ ...d, glossary: r }))} />
           </Section>
 
           <Section title="Clips" hint="What the AI aims for when it finds clips.">

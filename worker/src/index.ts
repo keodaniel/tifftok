@@ -235,7 +235,7 @@ route("GET", "/api/episodes", async (_req, env) => {
 });
 
 const CLIP_COLS =
-  "id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision,subtitle_overrides,render_status,render_error,version,has_poster,skip,cold_open";
+  "id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,decision,subtitle_overrides,render_status,render_error,version,has_poster,skip,cold_open,posted_at";
 
 function parseOverrides(v: unknown): Record<string, string> {
   try {
@@ -374,13 +374,14 @@ interface Show {
   name: string;
   hosts: ShowHost[];
   brand: Record<string, string | boolean>;
-  ai: { about: string; tone: string; categories: string[]; hashtags: string[]; keep: string; cut: string };
+  ai: { about: string; tone: string; categories: string[]; hashtags: string[]; keep: string; cut: string; audience: string; banned_words: string[]; title_examples: string[]; avoid: string };
+  glossary: Record<string, string>;
   clips: { count: number; min_len: number; max_len: number; layout: string };
   created_at: string;
   updated_at: string;
 }
 interface ShowRow {
-  id: string; name: string; hosts_json: string; brand_json: string; ai_json: string; clips_json: string;
+  id: string; name: string; hosts_json: string; brand_json: string; ai_json: string; clips_json: string; glossary_json?: string;
   created_at: string; updated_at: string;
 }
 
@@ -389,7 +390,7 @@ const DEFAULT_BRAND: Record<string, string | boolean> = {
   caption_font: "Anton", caption_color: "FFFFFF", caption_highlight: "FFD60A", caption_uppercase: true,
   hook_title: true, hook_font: "Anton", hook_color: "FFFFFF", hook_box: "1C1C1E", end_text: "",
 };
-const DEFAULT_AI = { about: "", tone: "", categories: ["advice", "opinion", "story", "funny", "other"], hashtags: [] as string[], keep: "", cut: "" };
+const DEFAULT_AI = { about: "", tone: "", categories: ["advice", "opinion", "story", "funny", "other"], hashtags: [] as string[], keep: "", cut: "", audience: "", banned_words: [] as string[], title_examples: [] as string[], avoid: "" };
 const DEFAULT_CLIPS = { count: 5, min_len: 20, max_len: 60, layout: "active_speaker" };
 const SHOW_LAYOUTS = ["active_speaker", "split", "wide"];
 
@@ -419,6 +420,7 @@ function showFromRow(r: ShowRow): Show {
     hosts,
     brand: { ...DEFAULT_BRAND, ...parseObj(r.brand_json) },
     ai: { ...DEFAULT_AI, ...parseObj(r.ai_json) },
+    glossary: cleanGlossary(parseObj(r.glossary_json)),
     clips: { ...DEFAULT_CLIPS, ...parseObj(r.clips_json) },
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -440,7 +442,27 @@ async function showForEpisode(env: Env, id: string): Promise<Show> {
   const r = await readShowRow(env, id);
   if (r) return showFromRow(r);
   const t = now();
-  return showFromRow({ id, name: "My podcast", hosts_json: "[]", brand_json: "{}", ai_json: "{}", clips_json: "{}", created_at: t, updated_at: t });
+  return showFromRow({ id, name: "My podcast", hosts_json: "[]", brand_json: "{}", ai_json: "{}", clips_json: "{}", glossary_json: "{}", created_at: t, updated_at: t });
+}
+
+interface PostedBrief { title: string; hook: string; episode_id: string; start: number; end: number; posted_at: string }
+
+/** A show for a job payload: the Show plus `posted` (its last 30 posted Reels and every one of this episode). */
+async function showForJob(env: Env, showId: string, episodeId: string): Promise<Show & { posted: PostedBrief[] }> {
+  const show = await showForEpisode(env, showId);
+  const cols = "id, title, hook, episode_id, start_s, end_s, posted_at";
+  const [recent, own] = await Promise.all([
+    env.DB.prepare(`SELECT ${cols} FROM posted WHERE show_id=? ORDER BY posted_at DESC, id LIMIT 30`).bind(showId).all<any>(),
+    env.DB.prepare(`SELECT ${cols} FROM posted WHERE show_id=? AND episode_id=? ORDER BY posted_at DESC, id`).bind(showId, episodeId).all<any>(),
+  ]);
+  const seen = new Set<string>();
+  const posted: PostedBrief[] = [];
+  for (const r of [...recent.results, ...own.results]) {
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    posted.push({ title: r.title, hook: r.hook, episode_id: r.episode_id, start: r.start_s, end: r.end_s, posted_at: r.posted_at });
+  }
+  return { ...show, posted };
 }
 
 async function defaultShowId(env: Env): Promise<string> {
@@ -469,6 +491,31 @@ function vColor(v: unknown, label: string): string {
 function vInt(v: unknown, label: string, min: number, max: number): number {
   if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new HttpError(400, `${label} must be a whole number from ${min} to ${max}`);
   return v;
+}
+
+/** Trims keys and values, drops empties, and keeps one entry per key (case-insensitive, last wins). */
+function cleanGlossary(o: Record<string, any>): Record<string, string> {
+  const byLower = new Map<string, [string, string]>();
+  for (const [k, v] of Object.entries(o)) {
+    if (typeof v !== "string") continue;
+    const key = k.trim();
+    const val = v.trim();
+    if (!key || !val) continue;
+    byLower.delete(key.toLowerCase());
+    byLower.set(key.toLowerCase(), [key, val]);
+  }
+  return Object.fromEntries(byLower.values());
+}
+
+function vGlossary(v: unknown): Record<string, string> {
+  if (!isPlain(v)) throw new HttpError(400, "glossary must be an object of heard word to written word");
+  const entries = Object.entries(v);
+  if (entries.length > 200) throw new HttpError(400, "A glossary can hold at most 200 names");
+  for (const [k, val] of entries) {
+    vText(k, "Each heard word", 60, 1);
+    vText(val, `The spelling for "${k}"`, 60, 1);
+  }
+  return cleanGlossary(v);
 }
 
 function vHosts(v: unknown): ShowHost[] {
@@ -514,7 +561,7 @@ function vAi(v: unknown): Record<string, any> {
   if (!isPlain(v)) throw new HttpError(400, "ai must be an object");
   const out: Record<string, any> = {};
   for (const [k, val] of Object.entries(v)) {
-    if (k === "about" || k === "tone" || k === "keep" || k === "cut") out[k] = vText(val, k, 500);
+    if (k === "about" || k === "tone" || k === "keep" || k === "cut" || k === "audience" || k === "avoid") out[k] = vText(val, k, 500);
     else if (k === "categories") {
       if (!Array.isArray(val)) throw new HttpError(400, "categories must be a list");
       const cats: string[] = [];
@@ -535,6 +582,18 @@ function vAi(v: unknown): Record<string, any> {
         if (!tags.includes(t)) tags.push(t);
       }
       out[k] = tags;
+    } else if (k === "banned_words") {
+      if (!Array.isArray(val) || val.length > 30) throw new HttpError(400, "banned_words must be a list of at most 30 words");
+      const words: string[] = [];
+      for (const w of val) {
+        const t = typeof w === "string" ? w.trim() : "";
+        if (t.length < 1 || t.length > 40) throw new HttpError(400, "Each banned word must be 1 to 40 characters");
+        if (!words.some((x) => x.toLowerCase() === t.toLowerCase())) words.push(t);
+      }
+      out[k] = words;
+    } else if (k === "title_examples") {
+      if (!Array.isArray(val) || val.length > 5) throw new HttpError(400, "title_examples must be a list of at most 5 titles");
+      out[k] = val.map((x) => vText(x, "Each example title", 100, 1));
     } else throw new HttpError(400, `Unknown AI setting: ${k}`);
   }
   return out;
@@ -556,15 +615,16 @@ function vClips(v: unknown): Record<string, any> {
 }
 
 /** Applies a partial show body over the stored raw sections; returns the new raw values (validated). */
-function applyShowPatch(b: Record<string, any>, cur: { name: string; hosts: ShowHost[]; brand: Record<string, any>; ai: Record<string, any>; clips: Record<string, any> }) {
+function applyShowPatch(b: Record<string, any>, cur: { name: string; hosts: ShowHost[]; brand: Record<string, any>; ai: Record<string, any>; clips: Record<string, any>; glossary: Record<string, string> }) {
   const name = b.name !== undefined ? vText(b.name, "Show name", 80, 1) : cur.name;
   const hosts = b.hosts !== undefined ? vHosts(b.hosts) : cur.hosts;
   const brand = b.brand !== undefined ? { ...cur.brand, ...vBrand(b.brand) } : cur.brand;
   const ai = b.ai !== undefined ? { ...cur.ai, ...vAi(b.ai) } : cur.ai;
   const clips = b.clips !== undefined ? { ...cur.clips, ...vClips(b.clips) } : cur.clips;
+  const glossary = b.glossary !== undefined ? vGlossary(b.glossary) : cur.glossary;
   const eff = { ...DEFAULT_CLIPS, ...clips };
   if (eff.max_len <= eff.min_len) throw new HttpError(400, "Maximum clip length must be longer than the minimum");
-  return { name, hosts, brand, ai, clips };
+  return { name, hosts, brand, ai, clips, glossary };
 }
 
 route("GET", "/api/shows", async (_req, env) => {
@@ -575,11 +635,11 @@ route("GET", "/api/shows", async (_req, env) => {
 route("POST", "/api/shows", async (req, env) => {
   const b = await body(req);
   if (b.name === undefined) throw new HttpError(400, "Show name required");
-  const v = applyShowPatch(b, { name: "", hosts: DEFAULT_SHOW_HOSTS.map((h) => ({ ...h })), brand: {}, ai: {}, clips: {} });
+  const v = applyShowPatch(b, { name: "", hosts: DEFAULT_SHOW_HOSTS.map((h) => ({ ...h })), brand: {}, ai: {}, clips: {}, glossary: {} });
   const id = crypto.randomUUID();
   const t = now();
-  await env.DB.prepare("INSERT INTO shows (id,name,hosts_json,brand_json,ai_json,clips_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
-    .bind(id, v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), t, t).run();
+  await env.DB.prepare("INSERT INTO shows (id,name,hosts_json,brand_json,ai_json,clips_json,glossary_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .bind(id, v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), JSON.stringify(v.glossary), t, t).run();
   return json(await readShow(env, id), 201);
 });
 
@@ -592,10 +652,31 @@ route("PATCH", "/api/shows/:id", async (req, env, [id]) => {
   const cur = showFromRow(row);
   const v = applyShowPatch(b, {
     name: cur.name, hosts: cur.hosts,
-    brand: parseObj(row.brand_json), ai: parseObj(row.ai_json), clips: parseObj(row.clips_json),
+    brand: parseObj(row.brand_json), ai: parseObj(row.ai_json), clips: parseObj(row.clips_json), glossary: cur.glossary,
   });
-  await env.DB.prepare("UPDATE shows SET name=?, hosts_json=?, brand_json=?, ai_json=?, clips_json=?, updated_at=? WHERE id=?")
-    .bind(v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), now(), id).run();
+  await env.DB.prepare("UPDATE shows SET name=?, hosts_json=?, brand_json=?, ai_json=?, clips_json=?, glossary_json=?, updated_at=? WHERE id=?")
+    .bind(v.name, JSON.stringify(v.hosts), JSON.stringify(v.brand), JSON.stringify(v.ai), JSON.stringify(v.clips), JSON.stringify(v.glossary), now(), id).run();
+  return json(await readShow(env, id));
+});
+
+route("POST", "/api/shows/:id/glossary", async (req, env, [id]) => {
+  const b = await body(req);
+  const row = await readShowRow(env, id);
+  if (!row) throw new HttpError(404, "Show not found");
+  const heard = vText(b.heard, "heard", 60, 1);
+  const written = vText(b.written, "written", 60, 1);
+  const g = cleanGlossary({ ...cleanGlossary(parseObj(row.glossary_json)), [heard]: written });
+  if (Object.keys(g).length > 200) throw new HttpError(400, "A glossary can hold at most 200 names");
+  await env.DB.prepare("UPDATE shows SET glossary_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(g), now(), id).run();
+  return json(await readShow(env, id));
+});
+
+route("DELETE", "/api/shows/:id/glossary/:heard", async (_req, env, [id, heard]) => {
+  const row = await readShowRow(env, id);
+  if (!row) throw new HttpError(404, "Show not found");
+  const key = heard.trim().toLowerCase();
+  const g = Object.fromEntries(Object.entries(cleanGlossary(parseObj(row.glossary_json))).filter(([k]) => k.toLowerCase() !== key));
+  await env.DB.prepare("UPDATE shows SET glossary_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(g), now(), id).run();
   return json(await readShow(env, id));
 });
 
@@ -778,6 +859,46 @@ route("PATCH", "/api/clips/:id", async (req, env, [id]) => {
   }
   const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE id=?`).bind(id).first<Record<string, unknown>>();
   return json(outClip(row!));
+});
+
+route("POST", "/api/clips/:id/posted", async (req, env, [id]) => {
+  const b = await body(req);
+  let at = now();
+  if (b.posted_at !== undefined && b.posted_at !== null) {
+    if (typeof b.posted_at !== "string" || Number.isNaN(Date.parse(b.posted_at))) throw new HttpError(400, "posted_at must be a date like 2026-12-14T09:30:00Z");
+    at = new Date(b.posted_at).toISOString();
+  }
+  const clip = await env.DB.prepare("SELECT id, episode_id, title, hook, caption, start_s, end_s FROM clips WHERE id=?").bind(id).first<any>();
+  if (!clip) throw new HttpError(404, "Clip not found");
+  const ep = await env.DB.prepare("SELECT show_id FROM episodes WHERE id=?").bind(clip.episode_id).first<{ show_id: string }>();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE clips SET posted_at=? WHERE id=?").bind(at, id),
+    env.DB.prepare(
+      `INSERT INTO posted (id,show_id,episode_id,clip_id,title,hook,caption,start_s,end_s,posted_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(clip_id) DO UPDATE SET show_id=excluded.show_id, episode_id=excluded.episode_id, title=excluded.title, hook=excluded.hook,
+         caption=excluded.caption, start_s=excluded.start_s, end_s=excluded.end_s, posted_at=excluded.posted_at`,
+    ).bind(crypto.randomUUID(), ep?.show_id ?? "default", clip.episode_id, id, clip.title ?? "", clip.hook ?? "", clip.caption ?? "", clip.start_s, clip.end_s, at, now()),
+  ]);
+  const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE id=?`).bind(id).first<Record<string, unknown>>();
+  return json(outClip(row!));
+});
+
+route("DELETE", "/api/clips/:id/posted", async (_req, env, [id]) => {
+  if (!(await env.DB.prepare("SELECT 1 AS x FROM clips WHERE id=?").bind(id).first())) throw new HttpError(404, "Clip not found");
+  await env.DB.batch([
+    env.DB.prepare("UPDATE clips SET posted_at=NULL WHERE id=?").bind(id),
+    env.DB.prepare("DELETE FROM posted WHERE clip_id=?").bind(id),
+  ]);
+  const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE id=?`).bind(id).first<Record<string, unknown>>();
+  return json(outClip(row!));
+});
+
+route("GET", "/api/shows/:id/posted", async (_req, env, [id]) => {
+  if (!(await readShowRow(env, id))) throw new HttpError(404, "Show not found");
+  const r = await env.DB.prepare(
+    "SELECT id, episode_id, clip_id, title, hook, caption, start_s, end_s, posted_at FROM posted WHERE show_id=? ORDER BY posted_at DESC, id LIMIT 200",
+  ).bind(id).all<any>();
+  return json({ posted: r.results.map(({ start_s, end_s, ...p }) => ({ ...p, start: start_s, end: end_s })) });
 });
 
 function validOverrides(v: unknown): Record<string, string> | null {
@@ -1394,7 +1515,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
       title: e.title,
       size_bytes: e.size_bytes,
       swap_speakers: e.swap_speakers,
-      show: await showForEpisode(env, e.show_id),
+      show: await showForJob(env, e.show_id, e.id),
       profile: e.edit_profile,
       restored: Array.isArray(restored) ? restored : [],
       generation: e.edit_generation,
@@ -1414,7 +1535,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
   ).first<{ id: string; title: string; size_bytes: number; swap_speakers: number; setup_json: string | null; show_id: string }>();
   if (sp) {
     const { setup_json, show_id, ...rest } = sp;
-    return json({ setup_preview: { ...rest, setup: parseSetup(setup_json), show: await showForEpisode(env, show_id) } });
+    return json({ setup_preview: { ...rest, setup: parseSetup(setup_json), show: await showForJob(env, show_id, rest.id) } });
   }
   const row = await env.DB.prepare(
     `UPDATE episodes SET status='processing', claimed_at=?1, stage=NULL, error=NULL, updated_at=?1
@@ -1435,7 +1556,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
     return json({
       episode: {
         ...rowRest,
-        show: await showForEpisode(env, show_id),
+        show: await showForJob(env, show_id, row.id),
         source_kind: full?.source_kind ?? "video",
         asset: parseJson(full?.asset_json ?? null),
         setup_status: full?.setup_status ?? "none",
@@ -1459,7 +1580,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
   ).bind(t, clipStale).first<Record<string, any>>();
   if (!c) return claimEdit(env, t);
   const ep = await env.DB.prepare("SELECT id, title, size_bytes, swap_speakers, show_id FROM episodes WHERE id=?").bind(c.episode_id).first<Record<string, any>>();
-  const show = await showForEpisode(env, ep?.show_id ?? "default");
+  const show = await showForJob(env, ep?.show_id ?? "default", c.episode_id);
   return json({
     clip: {
       id: c.id,

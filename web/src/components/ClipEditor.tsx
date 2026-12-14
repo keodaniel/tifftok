@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/editor.css';
 import {
-  clipVideoUrl, getEpisode, getSetup, getTranscript, patchClip, renderClip,
+  addGlossaryEntry, clipVideoUrl, getEpisode, getSetup, getTranscript, patchClip, renderClip,
   type Clip, type ColdOpen, type Episode, type Layout, type Word,
 } from '../api';
 import {
@@ -10,7 +10,10 @@ import {
   type ClipWord, type Range, type SkipResult, type TrimResult,
 } from '../editor';
 import { hostNameFor } from '../hosts';
-import { useShow } from '../shows';
+import { glossaryOffer, overridesForEntry, type GlossaryEntry } from '../memory';
+import { upsertShow, useShow } from '../shows';
+import PostedControl from './PostedControl';
+import '../styles/memory.css';
 import { LAYOUT_NAMES, mmssd } from '../format';
 
 const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
@@ -39,6 +42,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const show = useShow(episode?.show_id);
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   const [busy, setBusy] = useState(false);
+  const [offer, setOffer] = useState<(GlossaryEntry & { state: 'ask' | 'saving' | 'done'; msg?: string }) | null>(null);
   const [videoKey, setVideoKey] = useState(0);
   const savedCaption = useRef('');
   const wasRendering = useRef(false);
@@ -105,6 +109,14 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     }
     wasRendering.current = rendering(clip);
   }, [clip, adopt]);
+
+  // the offer lives until the next edit (or a choice)
+  useEffect(() => { setOffer((o) => (o?.state === 'ask' ? null : o)); }, [start, end, layout, hook, skip, coldOpen]);
+  useEffect(() => {
+    if (offer?.state !== 'done') return;
+    const t = window.setTimeout(() => setOffer(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [offer?.state]);
 
   const original = useMemo(() => (clip ? renderFields(clip) : null), [clip]);
   const draft = useMemo(
@@ -193,6 +205,28 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     });
   };
 
+  const always = async () => {
+    if (!offer || !words || !episode?.show_id) return;
+    const entry = { heard: offer.heard, written: offer.written };
+    setOffer({ ...entry, state: 'saving' });
+    try {
+      upsertShow(await addGlossaryEntry(episode.show_id, entry.heard, entry.written));
+    } catch (e) {
+      setErr(errMsg(e));
+      setOffer(null);
+      return;
+    }
+    const first = words.findIndex((w) => (w[0] + w[1]) / 2 >= start);
+    let last = -1;
+    words.forEach((w, j) => { if ((w[0] + w[1]) / 2 <= end) last = j; });
+    const r = overridesForEntry(words, [Math.max(first, 0), last], overrides, entry);
+    if (r.fixed) setOverrides(r.overrides);
+    setOffer({
+      ...entry, state: 'done',
+      msg: r.fixed ? `Saved. Fixed ${r.fixed} more in this clip.` : 'Saved. Every new transcript will use it.',
+    });
+  };
+
   if (!loaded) return <><a className="back" href={`#/e/${episodeId}`}>← Back to clips</a><p className="muted">Loading…</p></>;
   if (!clip || !episode) {
     return (
@@ -259,6 +293,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
 
       <h1 className="ed-title">{clip.title || clip.key}</h1>
+      <PostedControl clip={clip} onChange={(c) => setClip((p) => (p ? { ...p, posted_at: c.posted_at ?? null } : p))} />
 
       <fieldset className="ed-fields" disabled={locked}>
         <section className="ed-block" aria-label="Start">
@@ -364,6 +399,22 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
         </div>
       </fieldset>
 
+      {offer && (
+        <div className={`mem-bar${offer.state === 'done' ? ' is-done' : ''}`} role="status">
+          {offer.state === 'done' ? (
+            <span className="mem-bar-text">{offer.msg}</span>
+          ) : (
+            <>
+              <span className="mem-bar-text">Always write “{offer.heard}” as <strong>“{offer.written}”</strong>?</span>
+              <span className="mem-bar-actions">
+                <button type="button" className="mem-btn" disabled={offer.state === 'saving'} onClick={() => setOffer(null)}>Just this once</button>
+                <button type="button" className="mem-btn is-main" disabled={offer.state === 'saving'} onClick={always}>{offer.state === 'saving' ? 'Saving…' : 'Always'}</button>
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="ed-block">
         <label className="ed-label" htmlFor="ed-cap">Instagram caption</label>
         <textarea
@@ -396,9 +447,15 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
           onStart={(v) => { setStart(v); setSheet(null); }}
           onEnd={(v) => { setEnd(v); setSheet(null); }}
           onClose={() => setSheet(null)}
-          onSave={(text) => { setOverride(sheet.i, text === sheet.original ? null : text); setSheet(null); }}
-          onHide={() => { setOverride(sheet.i, ''); setSheet(null); }}
-          onUndo={() => { setOverride(sheet.i, null); setSheet(null); }}
+          onSave={(text) => {
+            setOverride(sheet.i, text === sheet.original ? null : text);
+            const o = episode.show_id ? glossaryOffer([sheet.original], text) : null;
+            const known = o && Object.entries(show.glossary ?? {}).some(([k, v]) => k.toLowerCase() === o.heard.toLowerCase() && v === o.written);
+            setOffer(o && !known ? { ...o, state: 'ask' } : null);
+            setSheet(null);
+          }}
+          onHide={() => { setOverride(sheet.i, ''); setOffer(null); setSheet(null); }}
+          onUndo={() => { setOverride(sheet.i, null); setOffer(null); setSheet(null); }}
         />
       )}
     </div>

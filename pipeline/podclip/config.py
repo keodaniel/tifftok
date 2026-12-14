@@ -127,6 +127,12 @@ class Show:
     keep: str = ""                       # always keep this kind of moment
     cut: str = ""                        # always cut this kind of moment
     hosts: list[dict] = field(default_factory=list)  # [{"name": ..., "seat": "left" | "right" | None}]
+    audience: str = ""                   # who listens and what they want
+    banned_words: list[str] = field(default_factory=list)   # never in titles, hooks or captions
+    title_examples: list[str] = field(default_factory=list)  # titles the show liked
+    avoid: str = ""                      # topics or phrasings to stay away from
+    glossary: dict[str, str] = field(default_factory=dict)  # heard -> written
+    posted: list[dict] = field(default_factory=list)        # [{title, start, end, this_episode}]
 
 
 @dataclass

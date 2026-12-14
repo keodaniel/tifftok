@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clipPosterUrl, clipVideoUrl, getEpisode, setDecision, type Clip, type Decision } from '../api';
 import { CATEGORY_NAMES, mmss } from '../format';
 import { nextId, prevId, indexOfClip, swipeDirection } from '../viewer';
+import PostedControl from './PostedControl';
 import '../styles/viewer.css';
 
 // Remembered across clips for the whole session (iOS needs a tap to unmute once).
@@ -240,6 +241,7 @@ export default function ClipViewer({ episodeId, clipId }: { episodeId: string; c
           </div>
           <h2 className="vw-title">{clip.title || clip.key}</h2>
           {clip.hook && <p className="vw-hook">{clip.hook}</p>}
+          <PostedControl clip={clip} onChange={(c) => setClips((cs) => cs && cs.map((x) => (x.id === c.id ? { ...x, ...c } : x)))} />
           {clip.render_status === 'failed' && (
             <p className="vw-err">Re-render failed{clip.render_error ? `: ${clip.render_error}` : ''}</p>
           )}

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from clipworker import worker
+from podclip import transcript
 from clipworker.worker import fake_clips, fake_edit, fake_transcript, session_config
 
 
@@ -1075,3 +1076,60 @@ def test_audio_script_feedback_revises(audio_env):
     assert [f["text"] for f in second["feedback"]] == ["more about deloads"]
     assert stub.stages().count("waiting_review") == 2
     assert not [1 for w, _ in stub.events if w in ("bundle", "done", "fail")]
+
+
+MEMORY_SHOW = {"id": "s1", "name": "Lift Talk",
+               "ai": {"audience": "Busy people", "banned_words": ["grind"], "title_examples": ["One"], "avoid": "politics"},
+               "glossary": {"jo smith": "Jo Smyth"},
+               "posted": [{"title": "Old", "hook": "h", "episode_id": "ep1", "start": 1, "end": 2, "posted_at": "x"},
+                          {"title": "Other", "hook": "h", "episode_id": "ep9", "start": 3, "end": 4, "posted_at": "y"}]}
+
+
+def test_session_config_maps_show_memory(tmp_path):
+    c = session_config({"id": "ep1", "show": MEMORY_SHOW}, 1920, 1080, {})
+    s = c["show"]
+    assert (s["audience"], s["avoid"], s["banned_words"], s["title_examples"]) == \
+        ("Busy people", "politics", ["grind"], ["One"])
+    assert s["glossary"] == {"jo smith": "Jo Smyth"}
+    assert s["posted"] == [{"title": "Old", "start": 1, "end": 2, "this_episode": True},
+                           {"title": "Other", "start": 3, "end": 4, "this_episode": False}]
+    import yaml
+    from podclip import config
+    p = tmp_path / "s.yaml"
+    p.write_text(yaml.safe_dump(c))
+    cfg = config.load(p)
+    assert cfg.show.glossary == {"jo smith": "Jo Smyth"} and cfg.show.posted[0]["this_episode"] is True
+
+
+def test_session_config_show_memory_absent_adds_nothing():
+    c = session_config({"id": "ep1", "show": {"name": "X"}}, 1920, 1080, {})
+    assert set(c["show"]) == {"name", "about", "tone", "hashtags", "keep", "cut", "hosts"}
+
+
+def test_refresh_glossary_writes_the_written_form(tmp_path):
+    transcript_words = [transcript.Word(0, 1, "Jo", "A"), transcript.Word(1, 2, "smith,", "A")]
+    transcript.save(transcript_words, tmp_path / "transcript.json")
+    worker.refresh_glossary(tmp_path, session_config({"id": "e", "show": MEMORY_SHOW}, 100, 100, {}))
+    assert [w.text for w in transcript.load(tmp_path / "transcript.json")] == ["Jo", "Smyth,"]
+    assert (tmp_path / "transcript.raw.json").exists()
+
+
+def test_refresh_glossary_without_show_is_a_noop(tmp_path):
+    transcript.save([transcript.Word(0, 1, "Jo", "A")], tmp_path / "transcript.json")
+    worker.refresh_glossary(tmp_path, session_config({}, 100, 100, {}))
+    assert not (tmp_path / "transcript.raw.json").exists()
+
+
+def test_clip_job_refreshes_glossary_from_the_show(stub_env, tmp_path):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    d = tmp_path / "data" / "ep1" / "work"
+    first = transcript.load(d / "transcript.json")[0].text
+    stub.events.clear()
+    stub.clips.clear()
+    stub.episode["show"] = {**MEMORY_SHOW, "glossary": {first: "Written"}}
+    clip_job(stub)
+    assert worker.run_once(env) is True
+    assert transcript.load(d / "transcript.json")[0].text == "Written"
+    assert transcript.load(d / "transcript.raw.json")[0].text == first

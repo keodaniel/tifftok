@@ -1,6 +1,6 @@
 # 22 · Show memory: names, voice, posted list
 
-Status: building (2026-12-14). Branch `claude/project-thread-a7z8v0`, PR into `develop`. Migration `0016_show_memory.sql` (0013 cut review, 0014 Reels v2, 0015 edit time; chunk C takes 0017+).
+Status: built (2026-12-14), not deployed. Branch `claude/project-thread-a7z8v0`, PR into `develop`. Migration `0016_show_memory.sql` (0013 cut review, 0014 Reels v2, 0015 edit time; chunk C takes 0017+).
 
 Chunk D of the build order (`docs/ios-backlog.md`): iOS item 8 = P7, P5, P6 in `docs/backlog.md`. Three small changes on the show profile and the prompt plumbing, so the app remembers what the host already taught it:
 
@@ -75,3 +75,11 @@ D1 table `posted`: `id TEXT PK, show_id, episode_id, clip_id (UNIQUE, nullable),
 - Banned-word scrub and posted filter tests (similar title dropped, same-episode overlap dropped, other-episode overlap kept).
 - Worker tests: glossary upsert/delete, validation 400s, posted round trip (POST, episode GET shows `posted_at`, DELETE), posted survives clip deletion, claim carries `show.glossary` and `show.posted`.
 - `grep -rniE 'tiff|\bwes\b|p2p|tank' web/src worker/src pipeline/podclip server/clipworker` finds nothing new (test fixtures may use neutral names only).
+
+## Notes from the build
+- Deploy order: migration `0016_show_memory.sql` on remote D1 before the Worker (every clip query selects `posted_at`), then the OptiPlex rebuild. An old OptiPlex worker ignores the new show keys; a new one against an old API sees no glossary and does nothing extra.
+- `DELETE /api/shows/:id/glossary/:heard` returns the show unchanged when the key isn't there (404 only for an unknown show). A supplied `posted_at` is normalised to `toISOString()` (milliseconds, `Z`).
+- `banned_words` de-duplicate case-insensitively keeping the first spelling; `title_examples` are trimmed, not de-duplicated.
+- The transcript the apps see (`PUT .../transcript`) gets the glossary on the next episode job; a clip re-render applies the current glossary to its captions straight away. The web applies an "Always" fix to the rest of the open clip at once.
+- Web: the offer covers the one word edited in the caption sheet (the helper accepts 1-3 words). After Always the bar says "Saved. Fixed N more in this clip." and fades.
+- `scrub` can leave a lone comma where a banned word sat between commas ("A bad, idea" → "A, idea"); good enough for titles and captions.

@@ -38,7 +38,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, episode, faces, probe, reel, render, shots, summarize, tighten, transcript
+from . import captions, config, episode, faces, glossary, probe, reel, render, shots, summarize, tighten, transcript
 from . import script as scriptlib
 from . import edit as editlib
 from .select import select
@@ -48,12 +48,14 @@ def _words(cfg):
     p = cfg.work / "transcript.json"
     if not p.exists():
         sys.exit(f"{p} not found: run `podclip transcribe` first")
+    glossary.refresh(cfg.work, cfg.show.glossary)
     return transcript.load(p)
 
 
 def cmd_transcribe(cfg, a):
     words = transcript.transcribe(cfg)
-    transcript.save(words, cfg.work / "transcript.json")
+    transcript.save(words, cfg.work / "transcript.raw.json")
+    glossary.refresh(cfg.work, cfg.show.glossary)
     print(f"{len(words)} words -> {cfg.work / 'transcript.json'}")
 
 
