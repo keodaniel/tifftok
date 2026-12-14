@@ -228,7 +228,17 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-(Empty.)
+### P1. A way in for App Review (blocker for public, S) — proposed 2026-12-14
+
+**Why (what's new).** PR 19 (task 18, open) adds a `-demo` launch mode with a fake server and sample episodes, built for simulator tests. That raises a release question the list doesn't cover: Apple's reviewer has to get past sign-in. Guideline 2.1 asks for a demo account with the backend switched on; a built-in demo mode counts only with Apple's prior approval and must show the full app ([Apple news](https://developer.apple.com/news?id=xk8d7p8c), [summary](https://newly.app/how-to/app-store-demo-account-requirement)). Today the app signs in with Cloudflare Access email codes, which a reviewer can't receive, and the backend is a home server that may be off during review. Item 16 (accounts) is the long fix; this is the small one that unblocks the first submission, and is needed even for TestFlight external testers (Beta App Review has the same rule).
+
+**What.**
+- Worker: a reviewer login that doesn't need an email code: a per-deployment service token (already the planned fallback auth, see `docs/ios.md`) entered as user name and password on the sign-in screen, mapped to a read-mostly "Sample show" with one fully processed episode (script, Reels, full episode). Config only; no show-specific strings in the app.
+- Uploads from that account run on a short sample, or are accepted and answered from the stored episode, so review doesn't depend on the OptiPlex being up.
+- App Store Connect: credentials and a two-line walkthrough in App Review Information notes (DK).
+- Keep `-demo` as a test-only flag; don't rely on it for review unless Apple approves it.
+
+**Saves** no editing minutes. **Public:** blocker (App Review and external TestFlight). **Conf:** H. **Size:** S. **Where:** Worker, app (sign-in screen). **Reuses:** PR 19's demo fixtures as the sample episode's data.
 
 ## Rejected
 
