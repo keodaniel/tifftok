@@ -69,6 +69,16 @@ export interface Clip {
   version: number;
   /** A poster JPEG exists (task 10). */
   has_poster?: boolean;
+  /** Source seconds left out, inside start_s..end_s (task 19). Missing on older API responses. */
+  skip?: [number, number][];
+  /** A line played first, from inside the clip (task 19). */
+  cold_open?: ColdOpen | null;
+}
+
+export interface ColdOpen {
+  start: number;
+  end: number;
+  mode: 'repeat' | 'move';
 }
 
 export type RenderStatus = 'queued' | 'rendering' | 'failed' | null;
@@ -81,6 +91,8 @@ export interface ClipPatch {
   hook?: string;
   caption?: string;
   subtitle_overrides?: Record<string, string>;
+  skip?: [number, number][];
+  cold_open?: ColdOpen | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

@@ -30,7 +30,10 @@ const script = () => ({
   tangents: [{ id: "t3f2a91c0", start: 100, end: 160, topic: "Dog", reason: "off", decision: "cut" }],
   reels: [
     { id: "r8c1d02aa", start: 300, end: 350, title: "R1", hook: "H1", category: "coaching", score: 87, layout: "split", caption: "C1", decision: "make" },
-    { id: "r11111111", start: 500, end: 540, title: "R2", hook: "H2", category: "story", score: 60, decision: "skip" },
+    { id: "r11111111", start: 500, end: 540, title: "R2", hook: "H2", category: "story", score: 60, decision: "skip",
+      skip: [[510, 520]], cold_open: { start: 530, end: 536, mode: "repeat" } },
+    { id: "r22222222", start: 600, end: 640, title: "R3", hook: "H3", decision: "skip",
+      skip: [[630, 620]], cold_open: { start: 610, end: 610.5, mode: "move" } },
   ],
 });
 
@@ -70,7 +73,7 @@ describe("script", () => {
     const g = await getScript(id);
     expect(g.status).toBe("proposed");
     expect(g.script.status).toBe("proposed");
-    expect(g.script.reels).toHaveLength(2);
+    expect(g.script.reels).toHaveLength(3);
     expect(await claim()).toBeNull(); // not claimable while waiting
     const list = (await (await call("/api/episodes")).json()) as any;
     expect(list.episodes.find((e: any) => e.id === id).script_status).toBe("proposed");
@@ -187,8 +190,14 @@ describe("script", () => {
     const c = d.clips.find((x: any) => x.key === "r11111111");
     expect(c).toMatchObject({ id: clips[0].id, start_s: 500, end_s: 540, title: "R2", render_status: "queued" });
 
+    expect(c).toMatchObject({ skip: [[510, 520]], cold_open: { start: 530, end: 536, mode: "repeat" } });
     const w = await claim();
-    expect(w.clip).toMatchObject({ id: clips[0].id, key: "r11111111", start: 500, end: 540, hook: "H2" });
+    expect(w.clip).toMatchObject({ id: clips[0].id, key: "r11111111", start: 500, end: 540, hook: "H2", skip: [[510, 520]], cold_open: { start: 530, end: 536, mode: "repeat" } });
+    // malformed skip/cold_open on a reel are dropped
+    const r3 = await jpost(`/api/episodes/${id}/script/reels`, { ids: ["r22222222"] });
+    expect(r3.status).toBe(201);
+    const c3 = ((await (await call(`/api/episodes/${id}`)).json()) as any).clips.find((x: any) => x.key === "r22222222");
+    expect(c3).toMatchObject({ skip: [], cold_open: null });
     await call(`/api/worker/episodes/${id}/clips/r11111111`, { method: "PUT", headers: auth, body: bytes(40, 5) });
     expect((await wpost(`/api/worker/clips/${clips[0].id}/rendered`)).status).toBe(200);
     const d2 = (await (await call(`/api/episodes/${id}`)).json()) as any;

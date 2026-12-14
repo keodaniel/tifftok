@@ -1,4 +1,4 @@
-import type { Clip, Layout, Word } from './api';
+import type { Clip, ClipPatch, ColdOpen, Layout, Word } from './api';
 
 export const STEP = 0.5;
 export const MIN_LEN = 5;
@@ -87,9 +87,13 @@ export interface RenderFields {
   layout: Layout;
   hook: string;
   subtitle_overrides: Record<string, string>;
+  skip?: [number, number][];
+  cold_open?: ColdOpen | null;
 }
 
 export const renderFields = (c: Clip): RenderFields => ({
+  skip: c.skip ?? [],
+  cold_open: c.cold_open ?? null,
   start_s: c.start_s,
   end_s: c.end_s,
   layout: c.layout,
@@ -97,9 +101,32 @@ export const renderFields = (c: Clip): RenderFields => ({
   subtitle_overrides: c.subtitle_overrides ?? {},
 });
 
+export function skipChanged(a: RenderFields, b: RenderFields): boolean {
+  const x = a.skip ?? [];
+  const y = b.skip ?? [];
+  return x.length !== y.length || x.some((r, i) => Math.abs(r[0] - y[i][0]) > EPS || Math.abs(r[1] - y[i][1]) > EPS);
+}
+
+export function coldOpenChanged(a: RenderFields, b: RenderFields): boolean {
+  const x = a.cold_open ?? null;
+  const y = b.cold_open ?? null;
+  if (!x || !y) return x !== y;
+  return Math.abs(x.start - y.start) > EPS || Math.abs(x.end - y.end) > EPS || x.mode !== y.mode;
+}
+
+/** The PATCH body: today's fields, plus skip / cold_open only when they changed. */
+export function buildPatch(orig: RenderFields, draft: RenderFields): ClipPatch {
+  const { skip, cold_open, ...rest } = draft;
+  const p: ClipPatch = { ...rest };
+  if (skipChanged(orig, draft)) p.skip = skip ?? [];
+  if (coldOpenChanged(orig, draft)) p.cold_open = cold_open ?? null;
+  return p;
+}
+
 export function isRenderDirty(a: RenderFields, b: RenderFields): boolean {
   if (Math.abs(a.start_s - b.start_s) > EPS || Math.abs(a.end_s - b.end_s) > EPS) return true;
   if (a.layout !== b.layout || a.hook !== b.hook) return true;
+  if (skipChanged(a, b) || coldOpenChanged(a, b)) return true;
   const ka = Object.keys(a.subtitle_overrides);
   const kb = Object.keys(b.subtitle_overrides);
   if (ka.length !== kb.length) return true;
@@ -180,4 +207,65 @@ export function endAt(word: Word, start: number): TrimResult {
   if (value <= start + EPS) return { ok: false, reason: 'End must be after the start' };
   const bad = checkLen(start, value);
   return bad ? { ok: false, reason: bad } : { ok: true, value };
+}
+
+export const MAX_SKIPS = 4;
+export type Range = [number, number];
+
+/** Is this word (by midpoint) inside a skipped stretch? Returns the skip's index or -1. */
+export function skipIndexOf(word: Word, skip: Range[]): number {
+  const m = midOf(word);
+  return skip.findIndex(([a, b]) => m >= a && m <= b);
+}
+export const inSkip = (word: Word, skip: Range[]): boolean => skipIndexOf(word, skip) >= 0;
+
+/** Seconds of [start, end] that play: the body minus skips, plus a repeated cold open. */
+export function keptLength(start: number, end: number, skip: Range[] = [], coldOpen: ColdOpen | null = null): number {
+  let body = end - start;
+  for (const [a, b] of skip) body -= Math.max(0, Math.min(b, end) - Math.max(a, start));
+  if (coldOpen && coldOpen.mode === 'repeat') body += coldOpen.end - coldOpen.start;
+  return body;
+}
+
+export type SkipResult = { ok: true; skip: Range[] } | { ok: false; reason: string };
+
+/** Leave out the whole sentence around `wordIndex` (index into `words`). */
+export function addSkipForSentence(
+  words: Word[], start: number, end: number, skip: Range[], wordIndex: number,
+): SkipResult {
+  const inClip: number[] = [];
+  words.forEach((w, i) => { const m = midOf(w); if (m >= start && m <= end) inClip.push(i); });
+  const at = inClip.indexOf(wordIndex);
+  if (at < 0) return { ok: false, reason: 'That word is not in the clip' };
+  let a = at;
+  while (a > 0 && !endsSentence(words[inClip[a - 1]][2])) a--;
+  let b = at;
+  while (b < inClip.length - 1 && !endsSentence(words[inClip[b]][2])) b++;
+  if (a === 0) return { ok: false, reason: "The first sentence can't be skipped" };
+  if (b === inClip.length - 1) return { ok: false, reason: "The last sentence can't be skipped" };
+  const prev = words[inClip[a - 1]];
+  const first = words[inClip[a]];
+  const last = words[inClip[b]];
+  const next = words[inClip[b + 1]];
+  const from = Math.min((prev[1] + first[0]) / 2, first[0]);
+  const to = Math.max((last[1] + next[0]) / 2, last[1]);
+  const merged: Range[] = [];
+  for (const r of [...skip, [from, to] as Range].sort((x, y) => x[0] - y[0])) {
+    const top = merged[merged.length - 1];
+    if (top && r[0] <= top[1] + EPS) top[1] = Math.max(top[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  if (merged.length > MAX_SKIPS) return { ok: false, reason: `You can skip up to ${MAX_SKIPS} parts` };
+  if (keptLength(start, end, merged) < MIN_LEN - EPS) return { ok: false, reason: `The clip would be under ${MIN_LEN} s` };
+  return { ok: true, skip: merged };
+}
+
+export function removeSkip(skip: Range[], index: number): Range[] {
+  return skip.filter((_, i) => i !== index);
+}
+
+/** The words of a cold open as a short quote (about `max` characters). */
+export function coldOpenQuote(words: Word[], co: ColdOpen, max = 80): string {
+  const t = words.filter((w) => { const m = midOf(w); return m >= co.start && m <= co.end; }).map((w) => w[2]).join(' ');
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }

@@ -39,7 +39,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, episode, faces, probe, render, shots, summarize, tighten, transcript, vad as vadlib
+from . import captions, config, episode, faces, probe, reel, render, shots, summarize, tighten, transcript, vad as vadlib
 from . import script as scriptlib
 from . import edit as editlib
 from .select import select
@@ -135,16 +135,21 @@ def _named(cfg, raw):
 
 def _shots(cfg, named, c, layout):
     """Switching plan for the clip, then the layout override applied on top."""
-    sl = shots.plan(named, c["start"], c["end"], cfg.rules, next(iter(cfg.speakers)))
-    return shots.apply_layout(sl, layout, c["start"], c["end"], list(cfg.speakers))
+    default = next(iter(cfg.speakers))
+    out = []
+    for a, b in reel.pieces(c):  # playback order; a clip without skip or cold open is one piece
+        sl = shots.plan(named, a, b, cfg.rules, default)
+        out += shots.apply_layout(sl, layout, a, b, list(cfg.speakers))
+    return out
 
 
 def _write_ass(cfg, raw, c, d):
     o = cfg.output
     (d / f"{c['id']}.ass").write_text(captions.build(
-        raw, c["start"], c["end"], cfg.captions, o.width, o.height, c.get("subtitle_overrides")))
+        raw, c["start"], c["end"], cfg.captions, o.width, o.height, c.get("subtitle_overrides"),
+        pieces=reel.pieces(c)))
     (d / f"{c['id']}.brand.ass").write_text(
-        captions.brand(c, cfg.brand, o.width, o.height, c["end"] - c["start"], render.logo_bottom(cfg)))
+        captions.brand(c, cfg.brand, o.width, o.height, reel.duration(c), render.logo_bottom(cfg)))
 
 
 def cmd_plan(cfg, a):
@@ -153,12 +158,13 @@ def cmd_plan(cfg, a):
     d = cfg.work / "plans"
     d.mkdir(parents=True, exist_ok=True)
     for c in _clips(cfg, a.clip):
+        c = reel.normalise(c, raw)
         p = d / f"{c['id']}.json"
         if p.exists() and not getattr(a, "force", False):
             note = "kept existing plan (--force to rewrite)"
         else:
             sl = _shots(cfg, named, c, c["layout"])
-            p.write_text(json.dumps({**c, "shots": [s.to_dict() for s in sl]}, indent=2))
+            p.write_text(json.dumps({**c, "pieces": reel.pieces(c), "shots": [s.to_dict() for s in sl]}, indent=2))
             note = f"{len(sl)} shots ({sum(s.layout == 'dual' for s in sl)} split-screen), layout {c['layout']}"
         _write_ass(cfg, raw, c, d)
         print(f"{c['id']}: {note}")

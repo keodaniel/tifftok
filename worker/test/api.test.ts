@@ -188,6 +188,59 @@ describe("tifftok API", () => {
     expect(again[0]).toMatchObject({ category: "other", score: 50, layout: "active_speaker" });
   });
 
+  it("reels v2: skip and cold_open on PATCH, upload upsert and claim", async () => {
+    const r0 = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10 });
+    const { id } = (await r0.json()) as any;
+    await call(`/api/worker/episodes/${id}/clips/a`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    const done = (clips: unknown[]) => jpost(`/api/worker/episodes/${id}/done`, { clips }, auth);
+    const get = async () => ((await (await call(`/api/episodes/${id}`)).json()) as any).clips.find((c: any) => c.key === "a");
+    const patch = (cid: string, body: unknown) => jpost(`/api/clips/${cid}`, body, {}, "PATCH");
+    expect((await done([{ key: "a", start: 100, end: 160 }])).status).toBe(200);
+    const a = await get();
+    expect(a).toMatchObject({ skip: [], cold_open: null });
+    for (const bad of [
+      { skip: "x" }, { skip: [[1, 2]] }, { skip: [[110, 110]] }, { skip: [[120, 110]] }, { skip: [[99, 110]] }, { skip: [[110, 161]] },
+      { skip: [[110, "a"]] }, { skip: [[110]] }, { skip: [[110, 1e999]] },
+      { skip: [[110, 115], [112, 120]] },
+      { skip: [[101, 102], [103, 104], [105, 106], [107, 108], [109, 110]] },
+      { cold_open: {} }, { cold_open: [] }, { cold_open: { start: 110, end: 120, mode: "x" } },
+      { cold_open: { start: 110, end: 110.5, mode: "repeat" } }, { cold_open: { start: 110, end: 126, mode: "repeat" } },
+      { cold_open: { start: 90, end: 100, mode: "repeat" } }, { cold_open: { start: 150, end: 161, mode: "move" } },
+      { cold_open: { start: "a", end: 120, mode: "move" } },
+      { start_s: 130, skip: [[110, 120]] }, // skip must sit inside the clip after this patch
+    ]) {
+      expect((await patch(a.id, bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    let r = await patch(a.id, { skip: [[140, 145], [110, 120]], cold_open: { start: 125, end: 131, mode: "repeat" } });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toMatchObject({ skip: [[110, 120], [140, 145]], cold_open: { start: 125, end: 131, mode: "repeat" } });
+    expect(await get()).toMatchObject({ skip: [[110, 120], [140, 145]], cold_open: { start: 125, end: 131, mode: "repeat" } });
+    r = await patch(a.id, { cold_open: null, skip: [] });
+    expect(await r.json()).toMatchObject({ skip: [], cold_open: null });
+    await patch(a.id, { skip: [[110, 120]], cold_open: { start: 125, end: 131, mode: "move" } });
+
+    // re-render, then the claim carries both
+    expect((await call(`/api/clips/${a.id}/render`, { method: "POST" })).status).toBe(200);
+    r = await call("/api/worker/claim", { method: "POST", headers: auth });
+    expect(((await r.json()) as any).clip).toMatchObject({ skip: [[110, 120]], cold_open: { start: 125, end: 131, mode: "move" } });
+    await call(`/api/worker/clips/${a.id}/rendered`, { method: "POST", headers: auth });
+
+    // upload upsert: absent keeps, malformed is ignored, null clears the cold open
+    await done([{ key: "a", start: 100, end: 160 }]);
+    expect(await get()).toMatchObject({ skip: [[110, 120]], cold_open: { start: 125, end: 131, mode: "move" } });
+    await done([{ key: "a", start: 100, end: 160, skip: [[130, 120]], cold_open: { start: 1 } }]);
+    expect(await get()).toMatchObject({ skip: [[110, 120]], cold_open: { start: 125, end: 131, mode: "move" } });
+    await done([{ key: "a", start: 100, end: 160, skip: [[105, 108]], cold_open: { start: 140, end: 150, mode: "repeat" } }]);
+    expect(await get()).toMatchObject({ skip: [[105, 108]], cold_open: { start: 140, end: 150, mode: "repeat" } });
+    await done([{ key: "a", start: 100, end: 160, cold_open: null }]);
+    expect(await get()).toMatchObject({ skip: [[105, 108]], cold_open: null });
+    // a new clip inserted by upload stores them
+    await call(`/api/worker/episodes/${id}/clips/b`, { method: "PUT", headers: auth, body: bytes(20, 1) });
+    await done([{ key: "a", start: 100, end: 160 }, { key: "b", start: 10, end: 60, skip: [[20, 30]], cold_open: { start: 40, end: 45, mode: "repeat" } }]);
+    const b = ((await (await call(`/api/episodes/${id}`)).json()) as any).clips.find((c: any) => c.key === "b");
+    expect(b).toMatchObject({ skip: [[20, 30]], cold_open: { start: 40, end: 45, mode: "repeat" } });
+  });
+
   it("clip editor: PATCH, render queue, transcript, rendered/fail, done upsert", async () => {
     let r = await jpost("/api/episodes", { file_name: "e.mp4", size_bytes: 10 });
     const { id } = (await r.json()) as any;
@@ -257,6 +310,7 @@ describe("tifftok API", () => {
     expect(cj).toEqual({
       id: a.id, episode_id: id, key: "a", start: 12.5, end: 45, layout: "wide", hook: "New",
       subtitle_overrides: { "3": "yo", "4": "" },
+      skip: [], cold_open: null,
       episode: { id, title: "e", size_bytes: 10, swap_speakers: 1 },
     });
     expect((await call("/api/worker/claim", { method: "POST", headers: auth })).status).toBe(204);
