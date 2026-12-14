@@ -34,7 +34,7 @@ final class ReelStore: @unchecked Sendable {
         get { snapshot.reels }
         set { snapshot.reels = newValue }
     }
-    private let fileURL: URL
+    private let storeURL: URL
 
     /// Where the exported files are kept for posting. Caches, so iOS can reclaim the space.
     let filesDirectory: URL
@@ -46,14 +46,14 @@ final class ReelStore: @unchecked Sendable {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         filesDirectory = caches.appendingPathComponent("reels", isDirectory: true)
-        fileURL = dir.appendingPathComponent("reels.json")
+        storeURL = dir.appendingPathComponent("reels.json")
         if DemoMode.resetStore {
-            try? FileManager.default.removeItem(at: fileURL)
+            try? FileManager.default.removeItem(at: storeURL)
             try? FileManager.default.removeItem(at: filesDirectory)
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: filesDirectory, withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: fileURL),
+        if let data = try? Data(contentsOf: storeURL),
            let loaded = try? JSONDecoder().decode(Snapshot.self, from: data) {
             snapshot = loaded
         }
@@ -101,6 +101,6 @@ final class ReelStore: @unchecked Sendable {
 
     private func persistLocked() {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        try? data.write(to: storeURL, options: .atomic)
     }
 }

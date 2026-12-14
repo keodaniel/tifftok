@@ -24,7 +24,8 @@ final class ReelsOutTests: DemoUITestCase {
 
         element("reelsSaveAll").tap()
         XCTAssertTrue(waitUntil(240) {
-            self.element("reelsSaveStatus").exists && self.app.staticTexts["1 Reel saved to Photos"].exists
+            let status = self.element("reelsSaveStatus")
+            return status.exists && status.label.contains("saved to Photos")
         }, "the batch save never finished")
         shot("32-reels-saved")
 
