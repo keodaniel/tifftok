@@ -1,4 +1,4 @@
-import type { Hosts, Layout, Seat, Show, ShowDraft, ShowHost } from './api';
+import type { GlossaryRow, Hosts, Layout, Seat, Show, ShowDraft, ShowHost, ShowPayload } from './api';
 
 export const MAX_HOSTS = 6;
 export const NAME_MAX = 40;
@@ -8,6 +8,12 @@ export const CATEGORY_MAX = 20;
 export const CATEGORIES_MIN = 2;
 export const CATEGORIES_MAX = 8;
 export const HASHTAGS_MAX = 10;
+export const BANNED_MAX = 30;
+export const BANNED_LEN = 40;
+export const TITLE_EXAMPLES_MAX = 5;
+export const TITLE_EXAMPLE_LEN = 100;
+export const GLOSSARY_MAX = 200;
+export const GLOSSARY_LEN = 60;
 export const COUNT_RANGE = [1, 15] as const;
 export const MIN_LEN_RANGE = [10, 90] as const;
 export const MAX_LEN_LIMIT = 120;
@@ -33,8 +39,12 @@ export const DEFAULT_SHOW: Show = {
     hook_box: '1C1C1E',
     end_text: '',
   },
-  ai: { about: '', tone: '', categories: DEFAULT_CATEGORIES, hashtags: [], keep: '', cut: '' },
+  ai: {
+    about: '', tone: '', categories: DEFAULT_CATEGORIES, hashtags: [], keep: '', cut: '',
+    audience: '', banned_words: [], title_examples: [], avoid: '',
+  },
   clips: { count: 5, min_len: 20, max_len: 60, layout: 'active_speaker' },
+  glossary: {},
 };
 
 export const LAYOUT_CHOICES: { value: Layout; label: string }[] = [
@@ -137,6 +147,43 @@ export function addHashtag(list: string[], raw: string): ChipResult {
   return { list: [...list, v], error: null };
 }
 
+/** Words to never use: free text up to 40 characters, no duplicates (any case), up to 30. */
+export function addBannedWord(list: string[], raw: string): ChipResult {
+  const v = raw.trim().replace(/^#+/, '').replace(/\s+/g, ' ');
+  if (!v) return { list, error: null };
+  if (v.length > BANNED_LEN) return { list, error: `Keep it to ${BANNED_LEN} characters.` };
+  if (list.some((x) => x.toLowerCase() === v.toLowerCase())) return { list, error: 'Already in the list.' };
+  if (list.length >= BANNED_MAX) return { list, error: `Up to ${BANNED_MAX} words.` };
+  return { list: [...list, v], error: null };
+}
+
+// ---- titles you liked, names and spellings ---------------------------------------------------
+
+export const addTitleExample = (list: string[]): string[] => (list.length >= TITLE_EXAMPLES_MAX ? list : [...list, '']);
+
+export const addGlossaryRow = (rows: GlossaryRow[]): GlossaryRow[] =>
+  rows.length >= GLOSSARY_MAX ? rows : [...rows, { heard: '', written: '' }];
+
+export const glossaryToRows = (g: Record<string, string> | undefined): GlossaryRow[] =>
+  Object.entries(g ?? {}).map(([heard, written]) => ({ heard, written }));
+
+/** Trimmed rows with both sides filled become a map; keys are unique ignoring case (the last row wins). */
+export function rowsToGlossary(rows: GlossaryRow[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  const at = new Map<string, string>();
+  for (const r of rows) {
+    const heard = r.heard.trim().replace(/\s+/g, ' ');
+    const written = r.written.trim();
+    if (!heard || !written) continue;
+    const lower = heard.toLowerCase();
+    const old = at.get(lower);
+    if (old !== undefined) delete out[old];
+    at.set(lower, heard);
+    out[heard] = written;
+  }
+  return out;
+}
+
 // ---- stepper -----------------------------------------------------------------------------
 
 export const clampInt = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(v)));
@@ -179,6 +226,25 @@ export function validateShow(d: ShowDraft): ShowErrors {
   if (d.ai.categories.length < CATEGORIES_MIN) e['ai.categories'] = `Keep at least ${CATEGORIES_MIN} categories.`;
   else if (d.ai.categories.length > CATEGORIES_MAX) e['ai.categories'] = `Up to ${CATEGORIES_MAX} categories.`;
   if (d.ai.hashtags.length > HASHTAGS_MAX) e['ai.hashtags'] = `Up to ${HASHTAGS_MAX} hashtags.`;
+  for (const k of ['audience', 'avoid'] as const) {
+    if (d.ai[k].length > TEXT_MAX) e[`ai.${k}`] = `Keep it to ${TEXT_MAX} characters (${d.ai[k].length} now).`;
+  }
+  if (d.ai.banned_words.length > BANNED_MAX) e['ai.banned_words'] = `Up to ${BANNED_MAX} words.`;
+  if (d.ai.banned_words.some((w) => w.trim().length > BANNED_LEN)) e['ai.banned_words'] = `Keep each word to ${BANNED_LEN} characters.`;
+  if (d.ai.title_examples.length > TITLE_EXAMPLES_MAX) e['ai.title_examples'] = `Up to ${TITLE_EXAMPLES_MAX} titles.`;
+  d.ai.title_examples.forEach((t, i) => {
+    if (t.trim().length > TITLE_EXAMPLE_LEN) e[`ai.title_examples.${i}`] = `Keep it to ${TITLE_EXAMPLE_LEN} characters.`;
+  });
+  if (d.glossary.length > GLOSSARY_MAX) e.glossary = `Up to ${GLOSSARY_MAX} names.`;
+  d.glossary.forEach((r, i) => {
+    const h = r.heard.trim();
+    const w = r.written.trim();
+    if (!h && !w) return;
+    if (!h) e[`glossary.${i}.heard`] = 'What does the transcript say?';
+    else if (h.length > GLOSSARY_LEN) e[`glossary.${i}.heard`] = `Keep it to ${GLOSSARY_LEN} characters.`;
+    if (!w) e[`glossary.${i}.written`] = 'How should it be written?';
+    else if (w.length > GLOSSARY_LEN) e[`glossary.${i}.written`] = `Keep it to ${GLOSSARY_LEN} characters.`;
+  });
 
   const c = d.clips;
   if (!(c.count >= COUNT_RANGE[0] && c.count <= COUNT_RANGE[1])) e['clips.count'] = `Pick ${COUNT_RANGE[0]} to ${COUNT_RANGE[1]} clips.`;
@@ -189,7 +255,7 @@ export function validateShow(d: ShowDraft): ShowErrors {
 }
 
 /** What a save sends: trimmed names, upper-case hex. */
-export function toPayload(d: ShowDraft): ShowDraft {
+export function toPayload(d: ShowDraft): ShowPayload {
   return {
     name: d.name.trim(),
     hosts: d.hosts.map((h) => ({ name: h.name.trim(), seat: h.seat })),
@@ -206,8 +272,13 @@ export function toPayload(d: ShowDraft): ShowDraft {
       tone: d.ai.tone.trim(),
       keep: d.ai.keep.trim(),
       cut: d.ai.cut.trim(),
+      audience: d.ai.audience.trim(),
+      avoid: d.ai.avoid.trim(),
+      banned_words: d.ai.banned_words.map((w) => w.trim()).filter(Boolean),
+      title_examples: d.ai.title_examples.map((t) => t.trim()).filter(Boolean),
     },
     clips: d.clips,
+    glossary: rowsToGlossary(d.glossary),
   };
 }
 
@@ -215,8 +286,17 @@ export const draftOf = (s: Show): ShowDraft => ({
   name: s.name,
   hosts: s.hosts.map((h) => ({ ...h })),
   brand: { ...s.brand },
-  ai: { ...s.ai, categories: [...s.ai.categories], hashtags: [...s.ai.hashtags] },
+  ai: {
+    ...s.ai,
+    audience: s.ai.audience ?? '',
+    avoid: s.ai.avoid ?? '',
+    categories: [...s.ai.categories],
+    hashtags: [...s.ai.hashtags],
+    banned_words: [...(s.ai.banned_words ?? [])],
+    title_examples: [...(s.ai.title_examples ?? [])],
+  },
   clips: { ...s.clips },
+  glossary: glossaryToRows(s.glossary),
 });
 
 export const sameDraft = (a: ShowDraft, b: ShowDraft) => JSON.stringify(a) === JSON.stringify(b);

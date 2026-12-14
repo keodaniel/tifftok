@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import llm, reel
-from .brief import brief, categories, display_name, people
+from .brief import brief, categories, display_name, people, posted_block
+from .memory import clean_pick, drop_posted, scrub
 from .config import Config
 from .select import LAYOUTS, _score, _scores, _text, opens_badly_text
 from .summarize import _spaced, stamp, validate_chapters
@@ -140,7 +142,7 @@ def build_prompt(sents: list[Sentence], cfg: Config, names: dict | None = None,
     block = _previous_block(previous, sents, feedback) if previous and feedback else ""
     return PROMPT.format(n_alt=ALT_TITLES, min_tangent=MIN_TANGENT, edge=EDGE, max_reels=MAX_REELS,
                          min_len=s.min_len, max_len=s.max_len, instructions=s.instructions,
-                         previous=block, brief=brief(cfg), people=people(cfg),
+                         previous=block, brief=brief(cfg) + posted_block(cfg), people=people(cfg),
                          categories="|".join(categories(cfg)), minutes=dur / 60, transcript=transcript_text(sents, names))
 
 
@@ -341,6 +343,18 @@ def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _remember(out: dict, cfg: Config) -> dict:
+    """Show memory on the parsed reply: banned words scrubbed, already-posted Reels dropped."""
+    banned = cfg.show.banned_words
+    out["title"] = scrub(out["title"], banned) or out["title"]
+    out["alternatives"] = [a for a in (scrub(a, banned) for a in out["alternatives"]) if a]
+    out["reels"] = [clean_pick(r, banned) for r in out["reels"]]
+    out["reels"], dropped = drop_posted(out["reels"], cfg.show.posted)
+    for r in dropped:
+        print(f"dropped already-posted reel: {r.get('title')!r}", file=sys.stderr)
+    return out
+
+
 def write(cfg: Config, words: list[Word], names: dict | None = None, previous: dict | None = None,
           feedback: str | None = None) -> dict:
     """One LLM call -> a validated script. Any failure gives the fallback (or the previous script) + a warning."""
@@ -353,6 +367,7 @@ def write(cfg: Config, words: list[Word], names: dict | None = None, previous: d
             raise ValueError("no transcript")
         prompt = build_prompt(sents, cfg, names, previous, feedback)
         out = parse(llm.ask(cfg, prompt, max_tokens=8000), sents, cfg)
+        out = _remember(out, cfg)
         out = validate(out, sents, words[-1].end, cfg)
         if previous:
             revise_ids(out, previous)

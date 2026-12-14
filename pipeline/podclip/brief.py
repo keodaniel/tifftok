@@ -53,6 +53,16 @@ def brief(cfg: Config) -> str:
     names = [str(h["name"]) for h in show.hosts if h.get("name")]
     if names:
         lines.append("Hosts: " + ", ".join(names))
+    if show.audience:
+        lines.append(f"Audience: {show.audience}")
+    if show.avoid:
+        lines.append(f"Avoid: {show.avoid}")
+    banned = [str(b).strip() for b in show.banned_words if str(b).strip()]
+    if banned:
+        lines.append("Never use these words: " + ", ".join(banned))
+    examples = [str(t).strip() for t in show.title_examples if str(t).strip()]
+    if examples:
+        lines.append("Titles this show liked: " + " | ".join(examples))
     if show.keep:
         lines.append(f"Always keep: {show.keep}")
     if show.cut:
@@ -61,3 +71,13 @@ def brief(cfg: Config) -> str:
     if tags:
         lines.append("Hashtags to prefer: " + " ".join("#" + t for t in tags))
     return ("ABOUT THE SHOW\n" + "\n".join(lines) + "\n\n") if lines else ""
+
+
+def posted_block(cfg: Config, limit: int = 30) -> str:
+    """Titles of Reels already posted; '' when none. Ends with a blank line when not empty."""
+    show = getattr(cfg, "show", None)
+    titles = [str(p.get("title") or "").strip() for p in (getattr(show, "posted", None) or [])]
+    titles = [t for t in titles if t][:limit]
+    if not titles:
+        return ""
+    return "ALREADY POSTED, never pick these moments again:\n" + "\n".join(f"- {t}" for t in titles) + "\n\n"

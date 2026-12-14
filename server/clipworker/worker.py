@@ -24,7 +24,7 @@ from pathlib import Path
 
 import yaml
 from podclip import edit as editlib
-from podclip import faces, reel, render, transcript
+from podclip import faces, glossary, reel, render, transcript
 from podclip.config import Rules
 from podclip.shots import turns as shots_turns
 from podclip.probe import MAX_SECONDS, frame_size, probe, problems
@@ -106,9 +106,28 @@ def session_config(ep: dict, frame_w: int, frame_h: int, env) -> dict:
                        "hashtags": list(ai.get("hashtags") or []), "keep": ai.get("keep") or "",
                        "cut": ai.get("cut") or "",
                        "hosts": [{"name": h.get("name") or "", "seat": h.get("seat")} for h in hosts]}
+        for k in ("audience", "avoid"):
+            if ai.get(k):
+                cfg["show"][k] = ai[k]
+        for k in ("banned_words", "title_examples"):
+            if ai.get(k):
+                cfg["show"][k] = list(ai[k])
+        if isinstance(show.get("glossary"), dict) and show["glossary"]:
+            cfg["show"]["glossary"] = dict(show["glossary"])
+        eid = ep.get("id") or ep.get("episode_id")
+        posted = [{"title": p.get("title") or "", "start": p.get("start"), "end": p.get("end"),
+                   "this_episode": bool(eid) and p.get("episode_id") == eid}
+                  for p in show.get("posted") or [] if isinstance(p, dict)]
+        if posted:
+            cfg["show"]["posted"] = posted
     if brand:
         cfg["brand"] = brand
     return cfg
+
+
+def refresh_glossary(work: Path, cfg: dict):
+    """transcript.json = the glossary applied to Whisper's words (a no-op for a show without a glossary)."""
+    glossary.refresh(work, (cfg.get("show") or {}).get("glossary") or {})
 
 
 def brand_config(env) -> dict:
@@ -687,6 +706,7 @@ def process(api: Api, ep: dict, env):
             transcript.save(fake_transcript(info["duration"]), work / "transcript.json")
         else:
             podclip_run("transcribe", session)
+    refresh_glossary(work, cfg)
 
     phase_voices(api, ep, env, session, work, fake)
 
@@ -923,7 +943,8 @@ def process_audio(api: Api, ep: dict, env):
         raise JobError("Could not read the length of the audio.")
 
     frame, _ = audio_boxes(ep, env)
-    session.write_text(yaml.safe_dump(audio_session_config(ep, env), sort_keys=False))
+    acfg = audio_session_config(ep, env)
+    session.write_text(yaml.safe_dump(acfg, sort_keys=False))
     work.mkdir(parents=True, exist_ok=True)
 
     api.stage(eid, "transcribing")
@@ -932,6 +953,7 @@ def process_audio(api: Api, ep: dict, env):
             transcript.save(fake_transcript(duration), work / "transcript.json")
         else:
             podclip_run("transcribe", session)
+    refresh_glossary(work, acfg)
 
     api.stage(eid, "voices")
     (fw, fh), boxes = audio_boxes(ep, env)
@@ -1055,7 +1077,9 @@ def process_clip(api: Api, clip: dict, env):
 
     info = probe(src)
     fw, fh = frame_size(info)
-    session.write_text(yaml.safe_dump(session_config(with_show(clip, ep), fw, fh, env), sort_keys=False))
+    cfg = session_config(with_show(clip, ep), fw, fh, env)
+    session.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    refresh_glossary(work, cfg)
     write_confirmed(api, eid, work)  # re-renders use the confirmed boxes and voices
 
     clips = json.loads(clips_path.read_text())
@@ -1216,6 +1240,7 @@ def process_edit(api: Api, job: dict, env):
             transcript.save(fake_transcript(info["duration"]), work / "transcript.json")
         else:
             podclip_run("transcribe", session)
+    refresh_glossary(work, cfg)
 
     write_overrides_if_changed(work, job.get("restored"))
     script = job.get("script")
