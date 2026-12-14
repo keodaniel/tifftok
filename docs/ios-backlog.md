@@ -224,8 +224,12 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## How this list grows
 
-A scheduled task proposes new items here on a fixed cadence (prompt and schedule approved by DK, recorded below). New items go under "Proposed" with the same columns and are only moved into the ranked list after DK agrees.
+A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily at 10:38 AM and 7:38 PM Pacific, so results are waiting at 11 AM and 8 PM. Each run reads this file, recent `develop` commits and DK's comments on the rolling PR from `claude/ios-backlog-proposals`, then adds at most 2 items under "Proposed" (same fields as above), only when something new justifies them. It edits only this file. Items move into the ranked list only after DK agrees; items he turns down go under "Rejected" with his reason so they aren't proposed again.
 
 ## Proposed
+
+(Empty.)
+
+## Rejected
 
 (Empty.)
