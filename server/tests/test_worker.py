@@ -212,6 +212,7 @@ def test_job_flow(stub_env, tmp_path):
     assert c0["caption"] == "Test caption 1. #test" and c0["category"] == "advice"
     assert c0["score"] == 90 and c0["layout"] == "active_speaker" and c0["reason"]
     assert c0["subtitle_overrides"] == {}
+    assert len(c0["skip"]) == 1 and c0["cold_open"] is None  # fake clip 1 carries a skip
     assert not [1 for w, _ in stub.events if w == "fail"]
     names = [w for w, _ in stub.events]
     assert names.index("transcript") < names.index("done")
@@ -286,6 +287,24 @@ def test_clip_job_rerenders(stub_env, tmp_path):
     assert entry["caption"] == "Test caption 1. #test"  # other fields kept
     assert "FIXED" in (d / "work" / "plans" / "clip01.ass").read_text()
     assert worker.run_once(env) is False
+
+
+def test_clip_job_applies_skip_and_cold_open(stub_env, tmp_path):
+    stub, env = stub_env
+    auto_confirm(stub)
+    assert worker.run_once(env) is True
+    stub.events.clear()
+    co = {"start": 14.0, "end": 16.0, "mode": "repeat"}
+    clip_job(stub, skip=[[10.0, 12.0]], cold_open=co)
+    assert worker.run_once(env) is True
+    assert [w for w, _ in stub.events] == ["clip_rendered"]
+    d = tmp_path / "data" / "ep1"
+    entry = json.loads((d / "work" / "clips.json").read_text())[0]
+    assert entry["skip"] == [[10.0, 12.0]] and entry["cold_open"] == co
+    clip_job(stub)  # absent fields reset to none
+    assert worker.run_once(env) is True
+    entry = json.loads((d / "work" / "clips.json").read_text())[0]
+    assert entry["skip"] == [] and entry["cold_open"] is None
 
 
 def test_clip_job_transcript_missing_fails(stub_env, tmp_path):
@@ -634,6 +653,35 @@ def test_build_bundle_shape():
     assert set(worker.CLIP_KEYS) <= set(c)
     assert b["edit"]["keep"] and b["edit"]["profile"] == "balanced"
     json.dumps(b)
+
+
+def test_build_bundle_v2_fields():
+    words = fake_transcript(40)
+    ep = {"id": "e1", "title": "Ep", "asset": {"duration": 40}}
+    setup = {"frame": [3840, 2160], "hosts": {}, "voices": {}, "voice_confidence": None, "status": "confirmed",
+             "previews": {}}
+    shots = [{"start": 1.0, "end": 31.0, "layout": "single", "speakers": ["left"]}]
+    old = {"id": "a", "start": 1.0, "end": 21.0, "shots": shots}
+    new = {"id": "b", "start": 1.0, "end": 31.0, "skip": [[10.0, 14.0]], "scores": {"hook": 5},
+           "cold_open": {"start": 20.0, "end": 24.0, "mode": "move"}, "shots": shots}
+    b = worker.build_bundle(ep, words, setup, [old, new], fake_edit(40, "balanced", None), {"title": "X"}, {})
+    a, n = b["clips"]
+    assert (a["skip"], a["cold_open"], a["scores"], a["pieces"]) == ([], None, None, [[1.0, 21.0]])
+    assert n["skip"] == [[10.0, 14.0]] and n["cold_open"]["mode"] == "move" and n["scores"] == {"hook": 5}
+    assert n["pieces"] == [[20.0, 24.0], [1.0, 10.0], [14.0, 20.0], [24.0, 31.0]]
+    assert b["version"] == 1
+    json.dumps(b)
+
+
+def test_clip_result_and_script_keep_v2_fields():
+    r = worker.clip_result({"id": "x", "start": 1, "end": 9})
+    assert r["skip"] == [] and r["cold_open"] is None
+    co = {"start": 3.0, "end": 5.0, "mode": "repeat"}
+    r = worker.clip_result({"id": "x", "start": 1, "end": 9, "skip": [[6.0, 8.0]], "cold_open": co})
+    assert r["skip"] == [[6.0, 8.0]] and r["cold_open"] == co
+    out = worker.clips_from_script({"reels": [{"id": "r1", "decision": "make", "start": 1, "end": 9, "skip": [[6.0, 8.0]],
+                                               "cold_open": co, "payoff": "P", "scores": {"hook": 4}}]})
+    assert out[0]["skip"] == [[6.0, 8.0]] and out[0]["payoff"] == "P" and out[0]["scores"] == {"hook": 4}
 
 
 def test_audio_voices_from_mouth_track():

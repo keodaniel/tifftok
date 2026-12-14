@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/editor.css';
 import {
   clipVideoUrl, getEpisode, getSetup, getTranscript, patchClip, renderClip,
-  type Clip, type Episode, type Layout, type Word,
+  type Clip, type ColdOpen, type Episode, type Layout, type Word,
 } from '../api';
 import {
-  clipWords, contextWords, edgeQuote, endAt, isRenderDirty, nudgeEnd, nudgeStart, renderFields, startAt,
-  type ClipWord, type TrimResult,
+  addSkipForSentence, buildPatch, clipWords, coldOpenQuote, contextWords, edgeQuote, endAt, isRenderDirty, keptLength,
+  nudgeEnd, nudgeStart, removeSkip, renderFields, skipIndexOf, startAt,
+  type ClipWord, type Range, type SkipResult, type TrimResult,
 } from '../editor';
 import { hostNameFor } from '../hosts';
 import { useShow } from '../shows';
@@ -30,6 +31,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const [layout, setLayout] = useState<Layout>('active_speaker');
   const [hook, setHook] = useState('');
   const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [skip, setSkip] = useState<Range[]>([]);
+  const [coldOpen, setColdOpen] = useState<ColdOpen | null>(null);
   const [caption, setCaption] = useState('');
   const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sheet, setSheet] = useState<ClipWord | null>(null);
@@ -47,6 +50,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     setLayout(c.layout);
     setHook(c.hook ?? '');
     setOverrides(c.subtitle_overrides ?? {});
+    setSkip(c.skip ?? []);
+    setColdOpen(c.cold_open ?? null);
   }, []);
 
   // initial load
@@ -103,8 +108,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
 
   const original = useMemo(() => (clip ? renderFields(clip) : null), [clip]);
   const draft = useMemo(
-    () => ({ start_s: start, end_s: end, layout, hook, subtitle_overrides: overrides }),
-    [start, end, layout, hook, overrides],
+    () => ({ start_s: start, end_s: end, layout, hook, subtitle_overrides: overrides, skip, cold_open: coldOpen }),
+    [start, end, layout, hook, overrides, skip, coldOpen],
   );
   const dirty = !!original && isRenderDirty(original, draft);
   const locked = isRendering || busy;
@@ -151,7 +156,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     setBusy(true);
     setErr(null);
     try {
-      if (dirty) await patchClip(clip.id, draft);
+      if (dirty && original) await patchClip(clip.id, buildPatch(original, draft));
       if (audio) {
         setClip({ ...clip, ...draft });
       } else {
@@ -198,7 +203,9 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
     );
   }
 
-  const len = end - start;
+  const len = keptLength(start, end, skip, coldOpen);
+  const skipOf = (w: ClipWord) => (w.context || !words?.[w.i] ? -1 : skipIndexOf(words[w.i], skip));
+  const skipTry = (w: ClipWord) => (w.context || !words ? null : addSkipForSentence(words, start, end, skip, w.i));
   const allWords = [...ctx.before, ...cws, ...ctx.after];
   const trimFor = (w: ClipWord): { start: TrimResult | null; end: TrimResult | null } => {
     const raw = words?.[w.i];
@@ -314,6 +321,15 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
         </div>
 
         <div className="ed-block">
+          {coldOpen && words && (
+            <div className="cold-card">
+              <div className="cold-text">
+                <span className="cold-label">Opens with</span>
+                <span className="cold-quote">“{coldOpenQuote(words, coldOpen)}”</span>
+              </div>
+              <button type="button" className="btn" onClick={() => setColdOpen(null)}>Remove</button>
+            </div>
+          )}
           <span className="ed-label" id="sub-l">Subtitles</span>
           {words === null ? (
             <p className="muted">Not available for this video</p>
@@ -331,11 +347,11 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
                   )}
                   <button
                     type="button"
-                    className={`word${w.edited ? ' is-edited' : ''}${w.hidden ? ' is-hidden' : ''}${w.context ? ' is-context' : ''}`}
+                    className={`word${skipOf(w) >= 0 ? ' is-skipped' : ''}${skipOf(w) >= 0 && skipOf(allWords[k + 1] ?? w) !== skipOf(w) ? ' skip-end' : ''}${skipOf(w) >= 0 && skipOf(allWords[k - 1] ?? w) !== skipOf(w) ? ' skip-start' : ''}${w.edited ? ' is-edited' : ''}${w.hidden ? ' is-hidden' : ''}${w.context ? ' is-context' : ''}`}
                     data-word={w.i}
                     aria-label={
                       w.context ? `${w.text}, ${w.context === 'before' ? 'before' : 'after'} the clip`
-                        : w.hidden ? `${w.original}, hidden` : w.edited ? `${w.text}, edited from ${w.original}` : undefined
+                        : skipOf(w) >= 0 ? `${w.text}, skipped` : w.hidden ? `${w.original}, hidden` : w.edited ? `${w.text}, edited from ${w.original}` : undefined
                     }
                     onClick={() => setSheet(w)}
                   >
@@ -373,6 +389,10 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
         <WordSheet
           word={sheet}
           trim={trimFor(sheet)}
+          skipped={skipOf(sheet) >= 0}
+          skipTry={skipTry(sheet)}
+          onSkip={(r) => { setSkip(r); setSheet(null); }}
+          onBringBack={() => { setSkip((s) => removeSkip(s, skipOf(sheet))); setSheet(null); }}
           onStart={(v) => { setStart(v); setSheet(null); }}
           onEnd={(v) => { setEnd(v); setSheet(null); }}
           onClose={() => setSheet(null)}
@@ -386,10 +406,14 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
 }
 
 function WordSheet({
-  word, trim, onStart, onEnd, onClose, onSave, onHide, onUndo,
+  word, trim, skipped, skipTry, onSkip, onBringBack, onStart, onEnd, onClose, onSave, onHide, onUndo,
 }: {
   word: ClipWord;
   trim: { start: TrimResult | null; end: TrimResult | null };
+  skipped: boolean;
+  skipTry: SkipResult | null;
+  onSkip: (r: Range[]) => void;
+  onBringBack: () => void;
   onStart: (v: number) => void;
   onEnd: (v: number) => void;
   onClose: () => void;
@@ -461,7 +485,23 @@ function WordSheet({
         {[trim.start, trim.end].map((t, n) => t && !t.ok && (
           <p key={n} className="small muted trim-why">{n === 0 ? 'Start here: ' : 'End here: '}{t.reason}</p>
         ))}
-        {isCtx ? (
+        {skipped && (
+          <div className="btn-row">
+            <button type="button" className="btn btn-primary" onClick={onBringBack}>Bring back</button>
+            <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          </div>
+        )}
+        {!skipped && !isCtx && skipTry && (
+          <>
+            <div className="btn-row">
+              <button type="button" className="btn" disabled={!skipTry.ok} onClick={() => skipTry.ok && onSkip(skipTry.skip)}>
+                Skip this sentence
+              </button>
+            </div>
+            {!skipTry.ok && <p className="small muted trim-why">Skip this sentence: {skipTry.reason}</p>}
+          </>
+        )}
+        {skipped ? null : isCtx ? (
           <div className="btn-row">
             <button type="button" className="btn" onClick={onClose}>Cancel</button>
           </div>

@@ -11,10 +11,10 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import llm
+from . import llm, reel
 from .brief import brief, categories, display_name, people
 from .config import Config
-from .select import LAYOUTS, _score, _text
+from .select import LAYOUTS, _score, _scores, _text, opens_badly_text
 from .summarize import _spaced, stamp, validate_chapters
 from .transcript import Sentence, Word, sentences
 
@@ -44,17 +44,30 @@ Do one editorial pass over the whole recording and reply with a script:
   make sense to someone who hasn't heard the rest of the episode (self-contained);
   open with a hook in its first sentence (a bold claim, a question, a surprising fact, a story beat);
   end on a complete thought, not mid-argument.
-  Reels must not overlap each other and must not sit inside a tangent. {instructions}
+  Reels must not overlap each other and must not sit inside a tangent. Picking rules:
+  if the moment is an answer, start on the question that prompted it (unless the question rambles on past
+  about 8 seconds; then skip part of it);
+  never open on a word that points back before the cut (so, and, but, that, it, they, yeah, exactly, which is why);
+  the length limits apply to the kept body (without skips and cold open);
+  spread the picks over the whole episode rather than clustering them. {instructions}
 
 Reply with only a JSON object, no prose. All indices refer to the [index] numbers; "from" and "to" are inclusive.
 {{"title": "...", "alternatives": ["..."], "summary": "...", "tags": ["..."],
   "chapters": [{{"from": 0, "title": "Intro"}}],
   "tangents": [{{"from": <i>, "to": <j>, "topic": "<what it is about, 2-6 words>", "reason": "<one sentence: why it is unrelated>"}}],
-  "reels": [{{"from": <i>, "to": <j>, "title": "<short internal name>", "hook": "<on-screen opening title>",
-             "category": "<{categories}>", "score": <0-100>,
-             "layout": "<active_speaker|split|wide>", "caption": "<Instagram caption>", "reason": "<one sentence>"}}]}}
+  "reels": [{{"from": <i>, "to": <j>, "payoff": "<what the viewer walks away with>", "title": "<short internal name>",
+             "hook": "<on-screen opening title>", "category": "<{categories}>", "score": <0-100>,
+             "scores": {{"standalone": <1-5>, "hook": <1-5>, "relevance": <1-5>, "quotability": <1-5>}},
+             "layout": "<active_speaker|split|wide>", "caption": "<Instagram caption>", "reason": "<one sentence>",
+             "skip": [{{"from": <i>, "to": <j>}}], "cold_open": {{"from": <i>, "to": <j>, "mode": "repeat|move"}}}}]}}
 
 Field rules for reels:
+- payoff: one sentence, second person: what the viewer walks away with. Write it first; the hook and title come from it.
+- scores: integers 1-5 for standalone (makes sense alone), hook (opening grabs), relevance (fits the show), quotability.
+- skip (optional): up to 2 sentence ranges inside the Reel to leave out (a ramble, side remark or false start in the
+  middle), each at least 2 seconds, never the Reel's first or last sentence. Leave it out when nothing needs cutting.
+- cold_open (optional): the Reel's sharpest line, 1-15 seconds, spoken inside the Reel and not in a skip, played first.
+  "repeat" plays it first and again in place; "move" plays it first only. Leave it out when the Reel already opens on its strongest line.
 - hook: shown on screen over the first seconds; at most 8 words, punchy, not a copy of the first sentence.
 - category: one of {categories}; "other" when none fits.
 - score: integer 0-100, how likely this Reel is to do well (100 = very likely).
@@ -150,6 +163,26 @@ def _span(item, sents: list[Sentence]) -> tuple[float, float] | None:
     return sents[i].start, sents[j].end
 
 
+def _edge(sents: list[Sentence], i: int, side: str) -> float:
+    """Gap midpoint before sentence i ('before') or after it ('after'), at most reel.EDGE_PAD from the sentence."""
+    if side == "before":
+        prev = sents[i - 1].end if i > 0 else sents[i].start - reel.EDGE_PAD
+        return round(max(sents[i].start - reel.EDGE_PAD, (prev + sents[i].start) / 2), 3)
+    nxt = sents[i + 1].start if i + 1 < len(sents) else sents[i].end + reel.EDGE_PAD
+    return round(min(sents[i].end + reel.EDGE_PAD, (sents[i].end + nxt) / 2), 3)
+
+
+def _gap_span(item, sents: list[Sentence]) -> tuple[float, float] | None:
+    if not isinstance(item, dict) or not sents:
+        return None
+    i, j = _idx(item.get("from"), len(sents)), _idx(item.get("to"), len(sents))
+    if i is None or j is None:
+        return None
+    if j < i:
+        i, j = j, i
+    return _edge(sents, i, "before"), _edge(sents, j, "after")
+
+
 def parse(text: str, sents: list[Sentence], cfg: Config) -> dict:
     """Model reply (sentence indices) -> script dict with times and ids. Not validated yet."""
     r = llm.parse_json(text)
@@ -177,12 +210,24 @@ def parse(text: str, sents: list[Sentence], cfg: Config) -> dict:
             continue
         hook = _text(c.get("hook"))
         category, layout = _text(c.get("category")).lower(), _text(c.get("layout")).lower().replace(" ", "_")
-        reels.append({"id": make_id("reel", sp[0]), "start": round(sp[0], 3), "end": round(sp[1], 3),
-                      "title": _text(c.get("title")), "hook": hook,
-                      "category": category if category in cats else "other",
-                      "score": _score(c.get("score", 50)),
-                      "layout": layout if layout in LAYOUTS else "active_speaker",
-                      "caption": _text(c.get("caption")) or hook, "reason": _text(c.get("reason"))})
+        item = {"id": make_id("reel", sp[0]), "start": round(sp[0], 3), "end": round(sp[1], 3),
+                "title": _text(c.get("title")), "hook": hook,
+                "category": category if category in cats else "other",
+                "score": _score(c.get("score", 50)),
+                "layout": layout if layout in LAYOUTS else "active_speaker",
+                "caption": _text(c.get("caption")) or hook, "reason": _text(c.get("reason"))}
+        skips = [g for g in (_gap_span(k, sents) for k in (c.get("skip") if isinstance(c.get("skip"), list) else [])) if g]
+        if skips:
+            item["skip"] = [list(g) for g in skips]
+        g = _gap_span(c.get("cold_open"), sents)
+        if g:
+            mode = _text(c["cold_open"].get("mode")).lower()
+            item["cold_open"] = {"start": g[0], "end": g[1], "mode": mode if mode in reel.MODES else "repeat"}
+        if _text(c.get("payoff")):
+            item["payoff"] = _text(c.get("payoff"))
+        if _scores(c.get("scores")):
+            item["scores"] = _scores(c.get("scores"))
+        reels.append(item)
     alts = [_text(a) for a in (r.get("alternatives") or []) if _text(a)][:4]
     tags = [_text(t).lstrip("#").replace(" ", "") for t in (r.get("tags") or []) if _text(t)][:8]
     return {"version": 1, "status": "proposed", "title": title, "alternatives": alts,
@@ -203,6 +248,21 @@ def _snap(a: float, b: float, sents: list[Sentence]) -> tuple[int, int] | None:
 
 def _overlaps(a: float, b: float, items: list[dict]) -> bool:
     return any(a < o["end"] and b > o["start"] for o in items)
+
+
+def _shape(r: dict, sents: list[Sentence], i: int, j: int) -> dict:
+    """The reel over sentences i..j with only its valid skips and cold open (bad ones dropped, never the reel)."""
+    a, b = sents[i].start, sents[j].end
+    # a skip must not touch the first or last sentence
+    skip = [k for k in (r.get("skip") or []) if k[0] >= sents[i].end - 1e-6 and k[1] <= sents[j].start + 1e-6]
+    clip = reel.normalise({"start": a, "end": b, "skip": skip, "cold_open": r.get("cold_open")}, None, reel.MAX_SKIPS)
+    out = {k: v for k, v in r.items() if k not in ("skip", "cold_open")}
+    out.update(start=a, end=b)
+    if clip["skip"]:
+        out["skip"] = clip["skip"]
+    if clip["cold_open"]:
+        out["cold_open"] = clip["cold_open"]
+    return out
 
 
 def validate(script: dict, sents: list[Sentence], duration: float, cfg: Config) -> dict:
@@ -226,12 +286,19 @@ def validate(script: dict, sents: list[Sentence], duration: float, cfg: Config) 
         if not rng:
             continue
         i, j = rng
-        while j > i and sents[j].end - sents[i].start > s.max_len:
+        shaped = _shape(r, sents, i, j)
+        while j > i and reel.body_duration(shaped) > s.max_len:
             j -= 1
+            shaped = _shape(r, sents, i, j)
+        if i > 0 and opens_badly_text(sents[i].text):       # widen by the sentence before, if it still fits
+            wide = _shape(r, sents, i - 1, j)
+            if (reel.body_duration(wide) <= s.max_len
+                    and not _overlaps(sents[i - 1].start, sents[j].end, tangents + reels)):
+                i, shaped = i - 1, wide
         a, b = sents[i].start, sents[j].end
-        if not (s.min_len <= b - a <= s.max_len) or _overlaps(a, b, tangents) or _overlaps(a, b, reels):
+        if not (s.min_len <= reel.body_duration(shaped) <= s.max_len) or _overlaps(a, b, tangents) or _overlaps(a, b, reels):
             continue
-        reels.append({**r, "id": make_id("reel", a), "start": round(a, 3), "end": round(b, 3)})
+        reels.append({**shaped, "id": make_id("reel", a), "start": round(a, 3), "end": round(b, 3)})
         if len(reels) >= MAX_REELS:
             break
     ranked = sorted(reels, key=lambda r: -r["score"])
@@ -335,4 +402,7 @@ def clips_from_script(script: dict) -> list[dict]:
                     "title": r.get("title", ""), "hook": r.get("hook", ""), "category": r.get("category", "other"),
                     "score": r.get("score", 50), "layout": r.get("layout", "active_speaker"),
                     "caption": r.get("caption") or r.get("hook", ""), "reason": r.get("reason", "")})
+        for k in ("skip", "cold_open", "payoff", "scores"):
+            if r.get(k):
+                out[-1][k] = r[k]
     return out

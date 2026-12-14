@@ -300,3 +300,12 @@ a, button, label, input, textarea, select { -webkit-tap-highlight-color: transpa
 .full-line { color: var(--muted); }
 .full-line.is-ready { color: #6fd08c; }
 .full-line.is-failed { color: #ff8a8a; }
+
+/* task 19: skipped stretches and cold open */
+.word.is-skipped { text-decoration: line-through; opacity: 0.45; background: rgba(255, 255, 255, 0.06); border-radius: 0; }
+.word.is-skipped.skip-start { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+.word.is-skipped.skip-end { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+.cold-card { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.cold-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cold-label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.cold-quote { overflow-wrap: anywhere; }
