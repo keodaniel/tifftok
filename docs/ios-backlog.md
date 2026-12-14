@@ -1,0 +1,231 @@
+# iPhone app backlog
+
+Started 2026-12-14 from `develop` at `7af25b9`. Owner: DK. Plan and milestones: `docs/ios.md`. Web backlog: `docs/backlog.md`.
+
+## The rule for this list
+
+Every item has to cut Tiff's editing time or remove a blocker to a public release. "It would be nice" is not enough. Each item says how many minutes of Tiff's time it should save per one-hour episode, and how sure we are.
+
+**The problem we're solving:** Tiff spends about 4 hours editing a 1-hour episode today. The episode ships audio-only on Spotify; Reels go to Instagram. The target from the spec is at least 80% less labor, so under 50 minutes per episode.
+
+**Where the 4 hours go (assumed, not measured).** Nobody has broken the 4 hours down yet. Until item 2 measures it, this list uses the split below. Ask Tiff to correct it; the priorities move if it's wrong.
+
+| Step in CapCut today | Assumed minutes |
+| --- | --- |
+| Import, scrub, get oriented | 15 |
+| Full episode: cut fillers, dead air, false starts, tangents (listening through the hour) | 100 |
+| Audio polish: levels between hosts, noise | 20 |
+| Find Reel moments (scrubbing) | 40 |
+| Cut, frame and caption Reels (about 5) | 40 |
+| Titles, show notes, Reel captions | 10 |
+| Export, save, post | 15 |
+| **Total** | **240** |
+
+**Columns.** *Saves*: minutes of Tiff's hands-on time per episode, against the table above. *Conf*: how sure we are (H/M/L). *Size*: S under half a day, M 1-2 days, L 3+ days. *Public*: whether a public release needs it. *Where*: app, OptiPlex (`server/` + `pipeline/`), Worker.
+
+**Public release and the OptiPlex.** Everything Tiff-specific stays in the show profile (`shows/p2p.json`) and deployment config. The app talks to "a backend" through one client; the OptiPlex is today's backend and a hosted one must be a config change (item 15). Open-source parts must be MIT, Apache-2.0 or BSD (no AGPL).
+
+## Summary
+
+Ranked by minutes saved per day of work, with blockers first.
+
+| # | Item | Saves | Conf | Size | Public | Where |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Get the app onto Tiff's phone and run one real episode | gate | H | S | yes | DK, ops |
+| 2 | Measure the edit: per-screen timer and a one-line "how long did this take?" | gate | H | S | yes | app, Worker |
+| 3 | Spotify-ready audio export from the phone | 15 | H | S | yes | app |
+| 4 | Cut review queue: hear each cut, keep or restore in one tap | 60 | M | M | yes | app |
+| 5 | Trust tiers: apply safe cuts silently, review only the risky ones | 20 | M | M | yes | OptiPlex, app |
+| 6 | Batch export of kept Reels that keeps going in the background | 15 | H | M | yes | app |
+| 7 | Retakes and false starts as a cut kind | 15 | M | M | yes | OptiPlex |
+| 8 | Fix a name once: show glossary for transcripts and captions | 8 | M | S | yes | OptiPlex, app |
+| 9 | Make a Reel from any transcript selection | 15 | M | M | yes | app |
+| 10 | Post flow: Share to Reels, caption ready, mark as posted | 10 | M | M | yes | app |
+| 11 | Even out the two hosts' levels | 15 | L | M | yes | app, OptiPlex |
+| 12 | One transcript editor everywhere (Descript-style) | 10 | M | L | yes | app |
+| 13 | Processing you can leave: Live Activity with stages and time left | 0 (wait) | H | M | yes | app, Worker |
+| 14 | Better Reels from the AI: multi-range, cold-open hook, picking rules | 15 | M | M | yes | OptiPlex |
+| 15 | Swappable backend: server picked at runtime, capability handshake | 0 | H | M | blocker | app, Worker |
+| 16 | Public sign-in and accounts (keep Access for in-house) | 0 | H | L | blocker | app, Worker |
+| 17 | New-show onboarding on the phone | 0 | H | M | blocker | app |
+| 18 | On-device transcription and diarization | 0 (wait), cost | M | L | big | app |
+| 19 | App Store readiness: privacy manifest, account deletion, crash reports | 0 | H | S | blocker | app |
+
+Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land near the 50-minute target if the estimates hold. Item 2 tells us whether they do.
+
+## Items
+
+### 1. Get the app onto Tiff's phone and run one real episode (gate, S)
+
+**Why.** All of M0-M5 is built and merged, and nothing has run on a real iPhone. No item below saves a minute until Tiff has a TestFlight build and a deployed backend.
+
+**What.**
+- DK: Apple Developer account, App Store Connect app, ASC API key and APNs key as GitHub secrets (`ios/README.md`, TestFlight). Push `ios-v0.1.0`.
+- Deploy the pending migrations (0008-0012) and the Worker from a clean `develop` worktree, then rebuild the OptiPlex (see project memory for order).
+- Run one real 1-hour episode end to end from the phone: pick, upload, script review, Reels, full episode, export. Log every crash, wait and confusing screen as new backlog items.
+
+**Done when** Tiff exports one Reel and the full episode from the phone.
+
+### 2. Measure the edit (gate, S)
+
+**Why.** "4 hours" is the only number we have. Without a breakdown we can't tell which item matters, and we can't show the saving to anyone, including future users.
+
+**What.**
+- The app records active time per screen per episode (script review, Reels, full episode, export), counting only while the app is in front and touched in the last 60 s. Sent with the episode (`PATCH /api/episodes/:id {edit_seconds: {...}}`), shown on the episode page as "You spent 34 min on this episode".
+- After her first full export, one question: "How long would this have taken in CapCut?" (number of minutes). Stored once per episode.
+- Off by default for public users until there's a privacy label for it (item 19).
+
+**Saves** nothing directly. It replaces the assumed table above with real numbers and lets the scheduled backlog run rank by data.
+
+### 3. Spotify-ready audio export from the phone (saves ~15 min, S)
+
+**Why.** The episode ships audio-only on Spotify. The full-episode tab exports a 1080p video, which is the wrong product today: she'd still have to strip the audio out in another app, and the video render takes minutes. **Needs DK's OK:** on 2026-12-13 DK chose not to add an audio-only path to task 07 on the server. This is different: it's an export option on the phone, a few hours of work, and it doesn't change the server pipeline.
+
+**What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet).
+
+**Saves** the video render wait plus the strip-the-audio step: about 15 min, high confidence. Also makes the whole full-episode feature usable for where the show actually publishes.
+
+### 4. Cut review queue (saves ~60 min, M)
+
+**Why.** The largest assumed chunk is listening through the hour to place and check cuts. The app already makes the cuts (fillers, pauses, tangents); today she checks them by reading a struck-through transcript, which still means scrolling an hour of text, and she can't hear a cut without seeking by hand.
+
+**What.** A "Review cuts" mode on the Full episode tab, like a card stack:
+- One cut at a time: 2 s before, the cut (played faintly or skipped, toggle), 2 s after. Big Keep cut / Restore buttons and swipe; auto-advance.
+- Grouped by kind (pauses, fillers, retakes, tangents) with counts, so she can trust a whole group ("Keep all 46 pauses") after hearing five.
+- Playback at 1x-2x; headphone remote / AirPods double-tap = next.
+- Progress: "18 of 64 checked · 41 min saved".
+
+**Saves** listening through the hour becomes about 10-15 minutes of checking. Estimate 60 min; medium confidence, because we don't know how much of her 100 min is checking versus deciding.
+
+### 5. Trust tiers for cuts (saves ~20 min, M)
+
+**Why.** Even with item 4, 60-100 cuts per hour is a lot to review. Most fillers and pauses are safe; tangents and long pauses near laughs are not.
+
+**What.** The OptiPlex gives each cut a confidence (filler with clean word boundaries and Silero VAD silence (MIT) on both sides = high; cuts next to laughter, inside a sentence, or tangents = low). High-confidence cuts are applied and counted ("52 small cuts applied, tap to see them"); only low-confidence ones go in the queue. Every cut she restores is logged per kind (FR-17), so the thresholds can be tuned per show.
+
+**Saves** about 20 min on top of item 4. Depends on 4. Spec target "≥ 90% of cuts kept" is what makes silent cuts acceptable; measure it first.
+
+### 6. Batch export of kept Reels, in the background (saves ~15 min, M)
+
+**Why.** Today each Reel exports on its own, and the full episode says "Keep the app open while it renders". With 5-10 Reels, she waits and taps per clip.
+
+**What.**
+- "Export 6 kept Reels" on the Reels tab: renders all kept clips in one go and saves them to an album named after the show in Photos, with each caption stored for the post flow (item 10).
+- Long exports keep running when she leaves the app: `BGContinuedProcessingTask` (iOS 26) with the system's progress UI; on iOS 17-25, `beginBackgroundTask` plus a local notification when done.
+- Exports run one at a time with hardware encoding; a notification "6 Reels saved to Photos" at the end.
+
+**Saves** about 2 min of tapping and waiting per Reel: about 15 min. High confidence.
+
+### 7. Retakes and false starts as a cut kind (saves ~15 min, M)
+
+**Why.** The spec lists "removing repeated takes" as later. In a conversational podcast, restarted sentences ("we went to, we drove to the...") and "let me say that again" are a large part of what an editor removes by hand, and they're harder to spot than fillers.
+
+**What.** In the OptiPlex's script pass, detect restarts: repeated n-grams within a few seconds, a sentence abandoned mid-way and restarted, explicit retake phrases. Emit them as `kind: "retake"` cuts that remove the first attempt. They show up in item 4's queue as their own group. Pure-function detection in `pipeline/` with tests, like the existing planners.
+
+**Saves** about 15 min. Medium confidence; depends on how often the hosts restart.
+
+### 8. Fix a name once (saves ~8 min, S)
+
+**Why.** Whisper misspells names, places and in-jokes the same way every episode, and each misspelling shows up in Reel captions and the transcript. Fixing them per word per clip repeats work.
+
+**What.** A per-show glossary (in the show record): when she fixes a word in any caption, offer "Always write it this way". The OptiPlex applies the glossary to every transcript (and passes it to Whisper's initial prompt); the phone applies it to the current episode right away.
+
+**Saves** about 1 min per Reel plus transcript fixes: about 8 min. Medium confidence.
+
+### 9. Make a Reel from any transcript selection (saves ~15 min, M)
+
+**Why.** When the AI misses the moment she wants, the only way to get it today is to go back to CapCut and scrub. That one miss can cost more than the app saves.
+
+**What.** In the script and full-episode transcript: search (words and speaker), select a range of words, "Make a Reel". It's added to the Reels tab with the show's layout and captions, ready to trim. Also "Find a Reel about..." as feedback to the AI (already possible on the script screen through "Ask for changes"; surface it on the Reels tab too).
+
+**Saves** the scrub-for-a-moment case: about 15 min when it happens, which we assume is most episodes.
+
+### 10. Post flow (saves ~10 min, M)
+
+**Why.** For each Reel she saves the video, opens Instagram, picks it, pastes the caption, picks a cover. With 5-10 Reels that's real time and easy to mix up.
+
+**What.**
+- "Post" on each kept Reel. For clips up to 60 s, Meta's Sharing to Reels on iOS (custom URL scheme, needs a Meta App ID) opens the Instagram Reels composer with the video loaded; the caption is on the clipboard. Longer clips: saved to Photos and Instagram opens.
+- A cover frame: pick a frame (defaults to the one with the hook title) saved as an image next to the video.
+- Mark as posted, with the date. The posted list later feeds clip selection (FR-20) and avoids reposting.
+- Direct publishing via the Instagram Graph API (server side) stays out of scope until Tiff asks; the spec says never publish without her approval.
+
+**Saves** about 1-2 min per Reel: about 10 min. Medium confidence.
+
+### 11. Even out the two hosts' levels (saves ~15 min, low confidence, M)
+
+**Why.** One iPhone records both hosts at different distances, so one is louder. If she rides levels in CapCut today, that's slow work. We don't know that she does, hence low confidence. Ask Tiff before building.
+
+**What.** The OptiPlex measures loudness per speaker turn (diarization is already there) and writes a gain per turn into the bundle; the phone applies them with `AVAudioMix` volume ramps (short fades at turn changes) before the overall -14 LUFS gain. A "Balance voices" switch, on by default. Noise reduction (RNNoise, BSD) only if she asks.
+
+**Saves** up to 15-20 min if she does this today; zero if not.
+
+### 12. One transcript editor everywhere (saves ~10 min, L)
+
+**Why.** The script review, the full episode and the clip editor each have their own word list with different gestures (tap to restore, tap to jump, tap first and last word, long-press to fix). That is the "dev-style" feel DK doesn't want, and every new gesture has to be learned three times. Descript's core is one transcript you edit like a document.
+
+**What.** One `TranscriptEditor` component: words as text, playhead follows playback, tap to seek, drag to select, a context bar on selection (Cut, Restore, Make a Reel, Fix word, Start here / End here), speaker names in the margin, search. Used by Script, Full episode and Clip editor. Haptics on cut/restore; undo/redo (shake and buttons).
+
+**Saves** about 10 min of fumbling per episode, more importantly it's what makes the app feel like a product. It's the base for items 4, 8 and 9; build it first if those come in the same release.
+
+### 13. Processing you can leave (wait time, M)
+
+**Why.** Processing takes 1-2 hours on the OptiPlex (transcription 20-40 min, diarization 20-60 min). It doesn't cost her editing minutes, but "is it stuck?" makes her open the app repeatedly and is the first thing a public user judges.
+
+**What.** A Live Activity on the Lock Screen and Dynamic Island: stage (Uploading, Transcribing, Picking Reels, Ready for review), progress and time left from the recorded stage timings; updated by ActivityKit push through the Worker's existing APNs sender. Ends with "Script ready to review" and a tap into it.
+
+### 14. Better Reels from the AI (saves ~15 min, M)
+
+**Why.** Every Reel she trims or rejects costs time. The picking rules found in the podcli review (`podcli.md` in project memory) aim straight at that: Reels that skip a ramble in the middle, a cold-open hook, a question before its answer, no opening word that points back ("So", "And that's why").
+
+**What.** OptiPlex: multi-range Reels (keep ranges inside one clip), cold-open hook (replay the best line first), the picking rules and four sub-scores in the selection prompt. App: the clip composition already supports keep ranges; show the joins in the clip editor and allow removing one. Ideas only from podcli (AGPL), no code.
+
+**Saves** fewer trims and rejections: about 15 min. Medium confidence. Tune from the approve/reject log.
+
+### 15. Swappable backend (blocker for public, M)
+
+**Why.** The OptiPlex is fine in-house, but a public app can't depend on one home server. Swapping must be a config change, not a rewrite.
+
+**What.**
+- App: the server URL moves from compile-time `ServerURL` to a runtime setting (default from `project.yml`), with `GET /api/meta` returning API version and capabilities (`audio_jobs`, `script_review`, `apns`, `auth: access|token`). The app hides what the backend can't do.
+- `TiffTokCore.APIClient` behind a `Backend` protocol so a hosted backend with a different auth or job model can be added without touching screens.
+- Worker: the OptiPlex is "a job runner that polls". Document the job contract (claim, stage, bundle upload) in `docs/` so a cloud runner (GPU container, or a hosted transcription API for audio only) can replace it. In-house stays the default.
+
+### 16. Public sign-in and accounts (blocker for public, L)
+
+**Why.** Cloudflare Access email codes work for two people, not for the public.
+
+**What.** An `AuthProvider` in the app: `AccessAuth` (today, in-house) and `TokenAuth` (email code or Sign in with Apple, issuing a Worker token). The Worker gets users and per-user shows and episodes. App Store rules to plan for: in-app account deletion (guideline 5.1.1(v)); Sign in with Apple only if other third-party logins are offered (4.8).
+
+### 17. New-show onboarding on the phone (blocker for public, M)
+
+**Why.** Today a show is set up by importing a JSON file on the server (`scripts/import-show.mjs`). A new user has no way in.
+
+**What.** First run: name the show, add hosts (names, and a 10 s voice sample from the first episode instead of left/right seats), colours and caption style from a few presets, logo from Photos, a few lines about the show for the AI. Then a sample episode or "pick your first recording". P2P becomes one show set up this way.
+
+### 18. On-device transcription and diarization (wait time and running cost, L)
+
+**Why.** Transcription and diarization are most of the 1-2 hour wait and the expensive part of any hosted backend. On a recent iPhone both can run on the phone while it uploads.
+
+**What.** A spike first: Apple's `SpeechAnalyzer` / `SpeechTranscriber` (iOS 26, on-device, reported much faster than Whisper large on long files) for words with time ranges; FluidAudio (Apache-2.0 SDK; check each bundled model's licence) for diarization on Core ML. Compare against the OptiPlex's WhisperX output on one real episode: word timing accuracy, fillers kept (the cuts depend on them), speaker accuracy, battery and time. If it holds up, the phone uploads the transcript with the audio and the backend only does the AI script pass.
+
+**Saves** no editing minutes; cuts the wait from about 1-2 hours to minutes and the hosted cost of a public release. Risks: fillers dropped (same issue as Whisper), iOS 26 only, word-timestamp coverage reported uneven in early betas.
+
+### 19. App Store readiness (blocker for public, S)
+
+**What.** Privacy manifest (`PrivacyInfo.xcprivacy`) and App Store privacy labels (audio and transcripts leave the phone), a data retention setting (how long audio stays on the server), in-app account deletion (with item 16), crash and hang reports from MetricKit (no third-party SDK), an App Icon and the product name (still the placeholder "Podclip").
+
+## Not on the list, and why
+
+- **More layouts, effects, music, B-roll, templates.** None of them is in the 4 hours, and each adds choices. Revisit if Tiff asks.
+- **A timeline editor.** The spec keeps the full episode as a list of cuts; items 4 and 12 cover editing without one.
+- **Direct Instagram publishing.** Out of scope until Tiff asks (spec: never publish without approval). Item 10 gets most of the saving without it.
+- **Video for the full episode on Spotify.** Not where the show publishes today; reconsider if the show moves to video.
+
+## How this list grows
+
+A scheduled task proposes new items here on a fixed cadence (prompt and schedule approved by DK, recorded below). New items go under "Proposed" with the same columns and are only moved into the ranked list after DK agrees.
+
+## Proposed
+
+(Empty.)
