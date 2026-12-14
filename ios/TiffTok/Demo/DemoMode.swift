@@ -32,3 +32,17 @@ enum DemoMode {
         return info.arguments.contains("-demo-reset") || info.environment["PODCLIP_DEMO_RESET"] == "1"
     }()
 }
+
+extension DemoMode {
+    /// Starts signed out, so the sign-in screen can be reached (`-demo-signed-out`).
+    static let startSignedOut: Bool = {
+        guard isOn else { return false }
+        return ProcessInfo.processInfo.arguments.contains("-demo-signed-out")
+    }()
+
+    /// `PODCLIP_DEMO_ROLE=reviewer`: the server answers as the read-only review account.
+    static let isReviewer: Bool = {
+        guard isOn else { return false }
+        return ProcessInfo.processInfo.environment["PODCLIP_DEMO_ROLE"] == "reviewer"
+    }()
+}

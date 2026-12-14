@@ -83,3 +83,23 @@ node scripts/import-show.mjs ../shows/p2p.json --id default --remote
 ```
 
 Routes: `GET|POST /api/shows`, `GET|PATCH|DELETE /api/shows/:id`, `PUT /api/settings/default_show`. `GET|PUT /api/settings` stay as a view of the default show's left/right host names for older clients. Every worker job from `/api/worker/claim` carries `show`. Setup status `needs_tiff` is now `needs_review` (an old OptiPlex worker's `needs_tiff` is still accepted).
+
+## App Review account
+
+Apple's reviewers need to sign in without Tiff's Google/email login. They use an Access **service token**, and the Worker treats that token as a read-only reviewer who can only see one sample episode (task 19, item 1b).
+
+1. Zero Trust dashboard, Access, Service Auth, Create Service Token. Copy the **Client ID** and **Client Secret** (the secret is shown once). These are the "Code ID" and "Code" the app asks for under "Sign in with a review code".
+2. Open the Access application for `clips.tanktiff.com`, Policies, Add a policy: action **Service Auth**, include the token you just made. (A Service Auth policy is separate from the Allow policy for people.)
+3. Tell the Worker who the reviewer is and which episode they may see:
+   ```bash
+   npx wrangler secret put REVIEW_CLIENT_ID    # the token's Client ID, e.g. abc123.access (or put it in wrangler.jsonc vars)
+   npx wrangler secret put REVIEW_EPISODE_ID   # the sample episode's id (or a var)
+   ```
+   With `REVIEW_CLIENT_ID` unset there are no reviewers. Any other service token behaves as before (an editor).
+4. Apply the migration before deploying the code (adds `edit_seconds` and `capcut_minutes`): `npx wrangler d1 migrations apply tifftok --remote`, then deploy from a clean `develop` worktree.
+
+The reviewer can only `GET`: the episode list (filtered to the sample), `/api/episodes/<sample>/...`, the sample's clip `video`/`poster`, `/api/shows`, `/api/settings` and `/api/me`. Every write gets 403 `This demo account can't change anything.`; other episodes and routes get 404. The rule is applied once in the fetch dispatch, so new routes are closed to reviewers by default. `GET /api/me` returns `{role: "editor"|"reviewer", read_only}`.
+
+## Edit time
+
+Migration `0013_edit_time.sql`. `POST /api/episodes/:id/edit-time {screen, seconds}` adds `seconds` (0 to 3600 per call) to that screen's total; screens: `script`, `clips`, `clip_editor`, `full_episode`, `export`, `setup`. `PATCH /api/episodes/:id` also takes `capcut_minutes` (1 to 1440). Episodes return `edit_seconds` (object) and `capcut_minutes`.

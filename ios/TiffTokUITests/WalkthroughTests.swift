@@ -195,4 +195,83 @@ final class WalkthroughTests: DemoUITestCase {
         shot("17-upload-done")
         XCTAssertTrue(waitFor("episode.demo-new-1", timeout: 60), "the new episode is not in the list")
     }
+
+    // MARK: Task 19: podcast export, edit time, review account
+
+    @MainActor
+    func testPodcastExportAndCapcutQuestion() {
+        launch()
+        openEpisode("demo-done")
+        XCTAssertTrue(waitFor("clipEdit", timeout: 180), "the clip feed never appeared")
+        let tab = app.buttons["Full episode"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "tab missing")
+        tab.tap()
+        XCTAssertTrue(waitFor("exportPodcast", timeout: 240), "the podcast export button never appeared")
+        XCTAssertTrue(waitFor("exportEpisode", timeout: 240), "the full-episode preview never finished building")
+        waitForSpinnersToStop()
+        pause(2)
+        shot("20-podcast-export")
+
+        tapScrolling("exportPodcast")
+        XCTAssertTrue(waitFor("exportPodcastDone", timeout: 180), "the podcast export never finished")
+        pause(2)
+        shot("21-podcast-export-done")
+
+        // Close the share sheet; the one question about the old way of working comes next.
+        let close = app.buttons["Close"]
+        if close.waitForExistence(timeout: 10) {
+            close.tap()
+        } else {
+            app.swipeDown(velocity: .fast)
+        }
+        XCTAssertTrue(waitFor("capcutQuestion", timeout: 30), "the question about the old way never showed")
+        pause(1)
+        shot("23-capcut-question")
+        let field = element("capcutMinutes")
+        field.tap()
+        field.typeText("90")
+        element("capcutSave").tap()
+        XCTAssertTrue(waitUntil(20) { !self.element("capcutQuestion").exists }, "the question did not close")
+    }
+
+    @MainActor
+    func testEditTimeLine() {
+        launch()
+        openEpisode("demo-done")
+        XCTAssertTrue(waitFor("timeSpent", timeout: 30), "the time line never appeared")
+        pause(1)
+        shot("22-edit-time")
+    }
+
+    @MainActor
+    func testReviewCodeSignIn() {
+        launch(signedOut: true)
+        XCTAssertTrue(waitFor("reviewCodeLink", timeout: 30), "the sign-in screen never appeared")
+        pause(1)
+        shot("24-review-sign-in")
+        element("reviewCodeLink").tap()
+        XCTAssertTrue(waitFor("reviewCodeId", timeout: 10), "the review code sheet never opened")
+        element("reviewCodeId").tap()
+        element("reviewCodeId").typeText("review-id.access")
+        element("reviewCodeSecret").tap()
+        element("reviewCodeSecret").typeText("review-secret")
+        shot("24b-review-code-sheet")
+        element("reviewCodeSubmit").tap()
+        XCTAssertTrue(waitFor("readOnlyPill", timeout: 60), "Home never showed the read-only pill")
+        XCTAssertTrue(waitFor("episode.demo-done", timeout: 60), "the sample episode is missing")
+    }
+
+    @MainActor
+    func testReviewerHome() {
+        launch(role: "reviewer")
+        XCTAssertTrue(waitFor("readOnlyPill", timeout: 90), "the read-only pill never appeared")
+        XCTAssertTrue(waitFor("episode.demo-done", timeout: 60), "the sample episode is missing")
+        XCTAssertFalse(element("episode.demo-review").exists, "the reviewer should only see the sample episode")
+        pause(1)
+        shot("25-reviewer-home")
+        element("newEpisode").tap()
+        XCTAssertTrue(waitForText("This demo account can't change anything.", timeout: 10), "the read-only explanation never showed")
+        pause(1)
+        shot("25b-reviewer-explanation")
+    }
 }

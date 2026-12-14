@@ -1,4 +1,4 @@
-import { accessEmail, checkAccess, timingSafeEqual } from "./access";
+import { accessEmail, checkAccess, timingSafeEqual, type Identity } from "./access";
 import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgScript, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
 
@@ -19,6 +19,10 @@ export interface Env {
   APNS_TEAM_ID?: string;
   APNS_TOPIC?: string;
   APNS_SANDBOX?: string;
+  /** Access service token client id of the App Review account; unset = no reviewers. */
+  REVIEW_CLIENT_ID?: string;
+  /** The one episode the reviewer may see. */
+  REVIEW_EPISODE_ID?: string;
   NOTIFY_EMAILS?: string;
   NOTIFY_FROM?: string;
   APP_URL?: string;
@@ -124,6 +128,8 @@ interface EpisodeRow {
   script_status: string;
   script_feedback: string | null;
   want_full: number;
+  edit_seconds: string | null;
+  capcut_minutes: number | null;
 }
 
 async function getEpisode(env: Env, id: string): Promise<EpisodeRow> {
@@ -224,6 +230,14 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
   return json({ status: "queued" });
 });
 
+/** Requests whose verified identity is the App Review service token. */
+const reviewers = new WeakSet<Request>();
+
+route("GET", "/api/me", async (req) => {
+  const reviewer = reviewers.has(req);
+  return json({ role: reviewer ? "reviewer" : "editor", read_only: reviewer });
+});
+
 route("GET", "/api/episodes", async (_req, env) => {
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at, e.show_id,
@@ -251,9 +265,9 @@ function publicEpisode(episode: EpisodeRow) {
   const {
     setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
-    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, ...pub
+    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, edit_seconds, ...pub
   } = episode;
-  return { ...pub, asset: parseJson(asset_json) };
+  return { ...pub, asset: parseJson(asset_json), edit_seconds: parseJson(edit_seconds) ?? {} };
 }
 
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
@@ -268,15 +282,38 @@ route("PATCH", "/api/episodes/:id", async (req, env, [id]) => {
   const b = await body(req);
   const showId = await checkShowId(env, b.show_id);
   let title: string | undefined;
-  if (b.title !== undefined || showId === undefined) {
+  let capcut: number | undefined;
+  if (b.capcut_minutes !== undefined) {
+    const m = b.capcut_minutes;
+    if (typeof m !== "number" || !Number.isInteger(m) || m < 1 || m > 1440) throw new HttpError(400, "capcut_minutes must be a whole number from 1 to 1440");
+    capcut = m;
+  }
+  if (b.title !== undefined || (showId === undefined && capcut === undefined)) {
     const t = typeof b.title === "string" ? b.title.trim() : "";
     if (t.length < 1 || t.length > 120) throw new HttpError(400, "Title must be 1 to 120 characters");
     title = t;
   }
   await getEpisode(env, id);
-  await env.DB.prepare("UPDATE episodes SET title=COALESCE(?, title), show_id=COALESCE(?, show_id), updated_at=? WHERE id=?")
-    .bind(title ?? null, showId ?? null, now(), id).run();
+  await env.DB.prepare("UPDATE episodes SET title=COALESCE(?, title), show_id=COALESCE(?, show_id), capcut_minutes=COALESCE(?, capcut_minutes), updated_at=? WHERE id=?")
+    .bind(title ?? null, showId ?? null, capcut ?? null, now(), id).run();
   return json({ episode: publicEpisode(await getEpisode(env, id)) });
+});
+
+const EDIT_SCREENS = ["script", "clips", "clip_editor", "full_episode", "export", "setup"];
+
+route("POST", "/api/episodes/:id/edit-time", async (req, env, [id]) => {
+  const b = await body(req);
+  if (typeof b.screen !== "string" || !EDIT_SCREENS.includes(b.screen)) throw new HttpError(400, `screen must be one of ${EDIT_SCREENS.join(", ")}`);
+  const s = b.seconds;
+  if (typeof s !== "number" || !Number.isFinite(s) || s <= 0 || s > 3600) throw new HttpError(400, "seconds must be more than 0 and at most 3600");
+  await getEpisode(env, id);
+  // The screen name is from the allowlist above, so the JSON path is safe.
+  const path = `$.${b.screen}`;
+  await env.DB.prepare(
+    "UPDATE episodes SET edit_seconds = json_set(COALESCE(edit_seconds, '{}'), ?1, COALESCE(json_extract(COALESCE(edit_seconds, '{}'), ?1), 0) + ?2) WHERE id = ?3",
+  ).bind(path, s, id).run();
+  const row = await getEpisode(env, id);
+  return json({ edit_seconds: parseJson(row.edit_seconds) ?? {} });
 });
 
 const BUSY_MSG = "Episode is being processed. Try again when it's done.";
@@ -1796,6 +1833,39 @@ route("POST", "/api/worker/episodes/:id/edit/done", async (req, env, [id], ctx) 
 
 // ---------- entry ----------
 
+const READ_ONLY_MSG = "This demo account can't change anything.";
+
+function isReviewer(who: Identity, env: Env): boolean {
+  return !!env.REVIEW_CLIENT_ID && !who.email && who.commonName === env.REVIEW_CLIENT_ID;
+}
+
+/**
+ * Central scoping for the reviewer, applied before any route runs so new routes are closed by default:
+ * GET only; the episode list, /api/me, /api/shows, /api/settings, everything under the sample episode
+ * and the sample's clip video/poster. Anything else is refused.
+ */
+async function reviewerGate(req: Request, path: string, env: Env): Promise<Response | null> {
+  if (req.method !== "GET") return json({ error: READ_ONLY_MSG }, 403);
+  if (path === "/api/episodes" || path === "/api/me" || path === "/api/settings" || path === "/api/shows" || path.startsWith("/api/shows/")) return null;
+  const ep = /^\/api\/episodes\/([^/]+)(\/|$)/.exec(path);
+  if (ep) {
+    return env.REVIEW_EPISODE_ID && decodeURIComponent(ep[1]) === env.REVIEW_EPISODE_ID ? null : json({ error: "Episode not found" }, 404);
+  }
+  const clip = /^\/api\/clips\/([^/]+)\/(video|poster)$/.exec(path);
+  if (clip) {
+    const row = await env.DB.prepare("SELECT episode_id FROM clips WHERE id = ?").bind(decodeURIComponent(clip[1])).first<{ episode_id: string }>();
+    return row && env.REVIEW_EPISODE_ID && row.episode_id === env.REVIEW_EPISODE_ID ? null : json({ error: "Clip not found" }, 404);
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+/** Filters the episode list down to the sample, whatever the query was. */
+async function onlySample(res: Response, env: Env): Promise<Response> {
+  if (!res.ok) return res;
+  const data = (await res.json()) as { episodes?: { id: string }[] };
+  return json({ ...data, episodes: (data.episodes ?? []).filter((e) => !!env.REVIEW_EPISODE_ID && e.id === env.REVIEW_EPISODE_ID) });
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -1819,8 +1889,15 @@ export default {
             return json({ error: "Unauthorized" }, 401);
           }
         } else {
-          const denied = await checkAccess(req, env);
-          if (denied) return denied;
+          const who = await checkAccess(req, env);
+          if (who instanceof Response) return who;
+          if (isReviewer(who, env)) {
+            reviewers.add(req);
+            const blocked = await reviewerGate(req, url.pathname, env);
+            if (blocked) return blocked;
+            const res = await r.h(req, env, m.slice(1).map(decodeURIComponent), ctx);
+            return url.pathname === "/api/episodes" ? await onlySample(res, env) : res;
+          }
         }
         return await r.h(req, env, m.slice(1).map(decodeURIComponent), ctx);
       }

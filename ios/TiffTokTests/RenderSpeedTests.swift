@@ -234,20 +234,23 @@ final class RenderSpeedTests: XCTestCase {
             RenderTuning.outputColorSpace = true
             RenderTuning.sourceOnly = false
             RenderTuning.bgraSource = true
+            RenderTuning.softwareRenderer = false
         }
-        let variants: [(String, Bool, Bool, Bool, Bool)] = [
-            // name, colour space, source only, BGRA source, audio mix
-            ("default", true, false, true, true),
-            ("no_colorspace", false, false, true, true),
-            ("yuv_source", true, false, false, true),
-            ("no_audio_mix", true, false, true, false),
-            ("source_only", true, true, true, true),
-            ("source_only_yuv_nocs", false, true, false, true),
+        // Earlier runs: colour space, source format and audio mix change nothing, and even
+        // "source only" (no drawing) is ~30x slower than Apple's compositor. So the cost is the
+        // Core Image GPU path in the simulator; this checks the CPU renderer against it.
+        let variants: [(String, Bool, Bool, Bool, Bool, Bool)] = [
+            // name, colour space, source only, BGRA source, audio mix, software renderer
+            ("default", true, false, true, true, false),
+            ("source_only", true, true, true, true, false),
+            ("software", true, false, true, true, true),
+            ("software_source_only", true, true, true, true, true),
         ]
         for v in variants {
             RenderTuning.outputColorSpace = v.1
             RenderTuning.sourceOnly = v.2
             RenderTuning.bgraSource = v.3
+            RenderTuning.softwareRenderer = v.5
             let full = try await ClipComposition.build(asset: asset, info: info, bundle: bundle, settings: settings, style: .standard)
             let built: BuiltClip = v.4 ? full : BuiltClip(
                 composition: full.composition, videoComposition: full.videoComposition,

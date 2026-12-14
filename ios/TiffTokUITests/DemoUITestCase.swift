@@ -12,16 +12,20 @@ class DemoUITestCase: XCTestCase {
     // MARK: Launching
 
     /// Starts a fresh app. `fault`: offline, server500, slow, uploadfail. `reset` wipes saved upload state.
+    /// `signedOut` starts at the sign-in screen; `role: "reviewer"` makes the demo server answer as the read-only account.
     @MainActor
     @discardableResult
-    func launch(fault: String? = nil, reset: Bool = true, largeText: Bool = false) -> XCUIApplication {
+    func launch(fault: String? = nil, reset: Bool = true, largeText: Bool = false,
+                signedOut: Bool = false, role: String? = nil) -> XCUIApplication {
         let application = XCUIApplication()
         var args: [String] = ["-demo"]
         if reset { args.append("-demo-reset") }
         if largeText {
             args.append(contentsOf: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         }
+        if signedOut { args.append("-demo-signed-out") }
         application.launchArguments = args
+        if let role { application.launchEnvironment["PODCLIP_DEMO_ROLE"] = role }
         if let fault { application.launchEnvironment["PODCLIP_DEMO_FAULT"] = fault }
         application.launch()
         app = application

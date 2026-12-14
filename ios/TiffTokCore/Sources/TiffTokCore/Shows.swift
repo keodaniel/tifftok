@@ -46,12 +46,17 @@ public struct Show: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var hosts: [ShowHost]
     public var brand: ShowBrand?
+    /// Integrated loudness (LUFS) the show wants for podcast audio. The server doesn't send one yet.
+    public var loudnessTarget: Double?
 
-    public init(id: String, name: String, hosts: [ShowHost] = [], brand: ShowBrand? = nil) {
-        self.id = id; self.name = name; self.hosts = hosts; self.brand = brand
+    public init(id: String, name: String, hosts: [ShowHost] = [], brand: ShowBrand? = nil, loudnessTarget: Double? = nil) {
+        self.id = id; self.name = name; self.hosts = hosts; self.brand = brand; self.loudnessTarget = loudnessTarget
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, hosts, brand }
+    enum CodingKeys: String, CodingKey {
+        case id, name, hosts, brand
+        case loudnessTarget = "loudness_target"
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +64,7 @@ public struct Show: Codable, Equatable, Identifiable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         hosts = try c.decodeIfPresent([ShowHost].self, forKey: .hosts) ?? []
         brand = try? c.decodeIfPresent(ShowBrand.self, forKey: .brand)
+        loudnessTarget = try? c.decodeIfPresent(Double.self, forKey: .loudnessTarget)
     }
 }
 
