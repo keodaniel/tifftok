@@ -362,7 +362,7 @@ def test_auto_confirm_goes_straight_through(stub_env):
     assert stub.setup["status"] == "confirmed"
 
 
-def test_low_voice_confidence_needs_tiff(stub_env):
+def test_low_voice_confidence_needs_review(stub_env):
     stub, env = stub_env
     env["FAKE_VOICE_CONFIDENCE"] = "0.4"
     assert worker.run_once(env) is True
@@ -597,7 +597,7 @@ def audio_env(tmp_path, monkeypatch):
                                "hosts": {"left": {"box": [100, 200, 1400, 1700], "face": [500, 400, 300, 300]},
                                          "right": {"box": [2300, 200, 1400, 1700], "face": None}}})
     env = {"API_URL": stub.url, "WORKER_TOKEN": "tok", "DATA_DIR": str(tmp_path / "data"),
-           "FAKE_PIPELINE": "1", "CLIP_COUNT": "2"}
+           "FAKE_PIPELINE": "1", "CLIP_COUNT": "2", "SCRIPT_REVIEW": "0"}
     yield stub, env
     stub.httpd.shutdown()
 
@@ -676,13 +676,13 @@ def test_audio_episode_end_to_end(audio_env, tmp_path):
     assert worker.run_once(env) is False
 
 
-def test_audio_episode_without_mouth_track_needs_tiff(audio_env):
+def test_audio_episode_without_mouth_track_needs_review(audio_env):
     stub, env = audio_env
     stub.mouth = None
     assert worker.run_once(env) is True
     bundle = next(b for w, b in stub.events if w == "bundle")
     assert bundle["setup"]["voices"] == {}
-    assert stub.setup["status"] == "needs_tiff"
+    assert stub.setup["status"] == "needs_review"
     assert [1 for w, _ in stub.events if w == "done"]
 
 
@@ -976,3 +976,54 @@ def test_with_show_finds_the_show_for_each_job_type():
 def test_setup_status_reads_old_and_new_names():
     assert worker._status("needs_review") == "needs_review" and worker._status("needs_old") == "needs_review"
     assert worker._status("weird") == "proposed" and worker._status("confirmed") == "confirmed"
+
+
+# --- audio + script review (task 17 part B) ---------------------------------
+
+def test_audio_script_review_proposes_then_builds_from_approved(audio_env, tmp_path):
+    stub, env = audio_env
+    env = script_env({**env, "CLIP_COUNT": "3"})
+    stub.mouth = mouth_track(60)
+    assert worker.run_once(env) is True
+    assert stub.stages() == ["downloading", "transcribing", "voices", "scripting", "waiting_review"]
+    sent = put_scripts(stub)
+    assert len(sent) == 1 and sent[0]["status"] == "proposed"
+    assert not [1 for w, _ in stub.events if w in ("bundle", "done", "fail")]
+
+    script = json.loads(json.dumps(sent[0]))
+    script["status"] = "approved"
+    cut = [t for t in script["tangents"]]
+    cut[0]["decision"] = "cut"
+    for t in cut[1:]:
+        t["decision"] = "keep"
+    makes = [r for r in script["reels"] if r["decision"] == "make"]
+    assert makes
+    stub.episode["script"] = script
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    assert not [1 for w, _ in stub.events if w == "fail"], stub.events
+    bundle = next(b for w, b in stub.events if w == "bundle")
+    assert [c["id"] for c in bundle["clips"]] == [r["id"] for r in sorted(makes, key=lambda r: r["start"])]
+    assert [c["title"] for c in bundle["clips"]] == [r["title"] for r in sorted(makes, key=lambda r: r["start"])]
+    tangents = [c for c in bundle["edit"]["cuts"] if c["kind"] == "tangent"]
+    assert [c["id"] for c in tangents] == [editlib_cut_id("tangent", cut[0]["start"])]
+    assert len([1 for w, _ in stub.events if w == "done"]) == 1
+
+
+def editlib_cut_id(kind, start):
+    from podclip import edit as editlib
+    return editlib.cut_id(kind, start)
+
+
+def test_audio_script_feedback_revises(audio_env):
+    stub, env = audio_env
+    env = script_env(env)
+    stub.mouth = mouth_track(60)
+    assert worker.run_once(env) is True
+    stub.episode.update(script_feedback="more about deloads")
+    stub.queue.append({"episode": stub.episode})
+    assert worker.run_once(env) is True
+    second = put_scripts(stub)[1]
+    assert [f["text"] for f in second["feedback"]] == ["more about deloads"]
+    assert stub.stages().count("waiting_review") == 2
+    assert not [1 for w, _ in stub.events if w in ("bundle", "done", "fail")]

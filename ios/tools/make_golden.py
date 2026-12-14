@@ -12,7 +12,7 @@ import random
 from dataclasses import replace
 from pathlib import Path
 
-from podclip import captions, shots
+from podclip import captions, episode, shots
 from podclip.config import Captions, Rules
 from podclip.transcript import Word
 
@@ -163,6 +163,90 @@ def golden_captions():
     return {"cases": out}
 
 
+# --- full episode (task 16) ----------------------------------------------------------
+HOST_L = {"box": [0.0, 0.0, 1900.0, 2160.0], "face": [620.0, 480.0, 420.0, 520.0], "seen": 1.0}
+HOST_R = {"box": [1940.0, 0.0, 1900.0, 2160.0], "seen": 1.0}  # no face: box guess
+SETUP = {"frame": [3840, 2160], "hosts": {"left": HOST_L, "right": HOST_R}, "voices": VOICES}
+
+
+def episode_words(seed: int, spec) -> list:
+    """spec: list of (speaker, n_words, gap_before, per)."""
+    rng = random.Random(seed)
+    w, t = [], 0.0
+    for spk, n, gap, per in spec:
+        t = speak(w, t + gap, spk, n, rng, per=per)
+    return w
+
+
+def fillers(words, every=9):
+    """Hidden filler ranges taken from words (every n-th word)."""
+    return [{"start": r3(x.start), "end": r3(x.end), "text": x.text} for x in words[every::every]]
+
+
+def golden_episode():
+    rules = Rules()
+    alt = [(A if i % 2 == 0 else B, 14, 0.3, 0.3) for i in range(14)]
+    words = episode_words(11, alt)
+    end = words[-1].end
+    keep_joins = [[0.0, 14.0], [15.2, 38.0], [39.5, 61.0], [62.0, r3(end + 1)]]
+    keep_restored = [[0.0, 14.0], [14.0, 38.0], [39.5, 61.0], [62.0, r3(end + 1)]]
+    mono = episode_words(12, [(B, 120, 0.2, 0.3), (A, 30, 0.5, 0.3)])
+    pingpong = episode_words(13, [(A, 12, 0, 0.3)] + [(B if i % 2 == 0 else A, 4, 0.1, 0.4) for i in range(14)]
+                             + [(A, 40, 0.3, 0.3)])
+    # joins in the middle of one speaker's turn, and a join at a speaker change
+    solo = episode_words(14, [(A, 60, 0.2, 0.3), (B, 40, 0.4, 0.3)])
+    solo_keep = [[0.0, 8.0], [9.0, 20.0], [22.0, 31.0], [r3(solo[60].start - 0.1), r3(solo[-1].end + 1)]]
+    cases = [
+        ("no_setup_wide", words, None, keep_joins, 3840, 2160),
+        ("two_hosts_4k_joins", words, SETUP, keep_joins, 3840, 2160),
+        ("two_hosts_4k_restored", words, SETUP, keep_restored, 3840, 2160),
+        ("two_hosts_1080p", words, SETUP, keep_joins, 1920, 1080),
+        ("two_hosts_720p_warning", words, dict(SETUP, frame=[1280, 720]), keep_joins, 1280, 720),
+        ("short_frame_clamped", words, SETUP, keep_joins, 3840, 1000),
+        ("long_monologue", mono, SETUP, [[0.0, r3(mono[-1].end + 1)]], 3840, 2160),
+        ("monologue_with_joins", solo, SETUP, solo_keep, 3840, 2160),
+        ("fast_pingpong", pingpong, SETUP, [[0.0, r3(pingpong[-1].end + 1)]], 3840, 2160),
+        ("unmapped_voices", words, dict(SETUP, voices={}), keep_joins, 3840, 2160),
+        ("hosts_without_words", [], SETUP, keep_joins, 3840, 2160),
+        ("empty_keep", words, SETUP, [], 3840, 2160),
+    ]
+    out = []
+    for name, ws, setup, keep, fw, fh in cases:
+        # unmapped_voices: labels are SPEAKER_xx and not in hosts -> unknown -> wide
+        plan = episode.plan({"keep": keep}, ws, setup, fw, fh, rules)
+        out.append({"name": name, "keep": [[r3(a), r3(b)] for a, b in keep], "words": [wj(w) for w in ws],
+                    "setup": setup, "frame_w": fw, "frame_h": fh, "expected": plan,
+                    "warning": episode.warning(fw, fh)})
+    return {"cases": out}
+
+
+def golden_srt():
+    out = []
+    # sentences, a join, hidden fillers, speaker changes, long cues, a gap
+    texts = ["Well,", "that's", "not", "it.", "Really?", "Yes!", "ok", "so", "the", "international", "cooperation",
+             "agreement", "between", "the", "two", "organisations", "is", "unbelievably", "complicated", "and", "um",
+             "tiring", "to", "explain", "uh", "properly"]
+    rng = random.Random(21)
+    w, t = [], 0.0
+    t = speak(w, t, A, len(texts), rng, texts=texts)
+    t = speak(w, t + 1.2, B, 12, rng)
+    t = speak(w, t + 0.1, A, 30, rng)
+    t = speak(w, t + 0.2, A, 3, rng, texts=["   ", "end", "\"fine.\""])
+    hid = [{"start": x.start, "end": x.end, "text": x.text} for x in w if x.text in ("um", "uh")]
+    cases = [
+        ("fillers_hidden_with_joins", w, {"keep": [[0.0, 5.0], [5.6, 14.0], [14.0, r3(t + 1)]], "hidden": hid}),
+        ("no_hidden_no_cuts", w, {"keep": [[0.0, r3(t + 1)]], "hidden": []}),
+        ("middle_cut_out", w, {"keep": [[0.0, 3.0], [9.0, r3(t + 1)]], "hidden": hid[:1]}),
+        ("empty_keep", w, {"keep": []}),
+    ]
+    mono = episode_words(22, [(A, 80, 0.2, 0.3)])
+    cases.append(("monologue_split", mono, {"keep": [[0.0, r3(mono[-1].end + 1)]], "hidden": fillers(mono, 7)}))
+    for name, ws, edit in cases:
+        out.append({"name": name, "keep": [[r3(a), r3(b)] for a, b in edit["keep"]], "hidden": edit.get("hidden", []),
+                    "words": [wj(x) for x in ws], "expected": captions.srt(ws, edit)})
+    return {"cases": out}
+
+
 def dump(obj, path: Path):
     path.write_text(json.dumps(obj, sort_keys=True, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -171,4 +255,6 @@ if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     dump(golden_shots(), OUT / "golden_shots.json")
     dump(golden_captions(), OUT / "golden_captions.json")
+    dump(golden_episode(), OUT / "golden_episode.json")
+    dump(golden_srt(), OUT / "golden_srt.json")
     print(f"wrote {OUT}")

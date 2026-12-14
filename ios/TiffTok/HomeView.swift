@@ -26,6 +26,8 @@ struct HomeView: View {
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model = EpisodesModel()
     @StateObject private var uploads = UploadCoordinator()
+    @ObservedObject private var push = PushManager.shared
+    @State private var deepLinked: EpisodeSummary?
     @State private var picked: PhotosPickerItem?
 
     var body: some View {
@@ -58,17 +60,37 @@ struct HomeView: View {
         .refreshable { await model.load(auth: auth) }
         .task {
             uploads.attach(auth)
+            push.attach(auth)
             await auth.loadHosts()
             await model.load(auth: auth)
+            await openDeepLink()
+        }
+        .onAppear {
+            if model.loaded { Task { await model.load(auth: auth) } }
         }
         .onChange(of: uploads.state) { _, new in
-            if case .done = new { Task { await model.load(auth: auth) } }
+            if case .done = new {
+                Task { await model.load(auth: auth) }
+                push.requestAndRegister()
+            }
         }
+        .onChange(of: push.openEpisodeId) { _, _ in
+            Task { await openDeepLink() }
+        }
+        .navigationDestination(item: $deepLinked) { EpisodeView(summary: $0) }
         .navigationTitle("Episodes")
         .navigationDestination(for: EpisodeSummary.self) { EpisodeView(summary: $0) }
         .toolbar {
             Menu {
-                Button("Sign out", role: .destructive) { auth.signOut() }
+                if !push.alertsOn {
+                    Button("Turn on alerts", systemImage: "bell.badge") { push.requestAndRegister() }
+                }
+                Button("Sign out", role: .destructive) {
+                    Task {
+                        await push.unregister()
+                        auth.signOut()
+                    }
+                }
             } label: {
                 Image(systemName: "person.crop.circle")
             }
@@ -79,9 +101,20 @@ struct HomeView: View {
             if let id = item.itemIdentifier {
                 uploads.start(assetId: id)
             } else {
-                uploads.fail("TiffTok couldn't open that video. Allow access to your videos in Settings, then try again.")
+                uploads.fail("\(AppInfo.name) couldn't open that video. Allow access to your videos in Settings, then try again.")
             }
         }
+    }
+}
+
+extension HomeView {
+    /// Opens the episode a tapped notification was about.
+    @MainActor func openDeepLink() async {
+        guard let id = push.openEpisodeId else { return }
+        if !model.episodes.contains(where: { $0.id == id }) { await model.load(auth: auth) }
+        guard let hit = model.episodes.first(where: { $0.id == id }) else { return }
+        push.openEpisodeId = nil
+        deepLinked = hit
     }
 }
 
@@ -106,7 +139,7 @@ struct UploadCard: View {
                 Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Uploaded").font(.headline)
-                    Text("TiffTok is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                    Text("\(AppInfo.name) is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
                 }
                 Spacer(minLength: 0)
                 Button("OK") { uploads.dismiss() }.font(.subheadline.weight(.semibold))
@@ -147,7 +180,7 @@ struct EmptyHome: View {
         VStack(spacing: 8) {
             Image(systemName: "film.stack").font(.largeTitle).foregroundStyle(Theme.highlight)
             Text("No episodes yet").font(.headline)
-            Text("Pick a recording and TiffTok finds the best clips.")
+            Text("Pick a recording and \(AppInfo.name) finds the best clips.")
                 .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

@@ -11,6 +11,7 @@ struct ClipFeedView: View {
     let assetId: String
     let bundle: EditBundle
     let serverClips: [Clip]
+    let style: CaptionStyle
 
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model: ClipFeedModel
@@ -18,13 +19,15 @@ struct ClipFeedView: View {
     @State private var muted = true
     @State private var editing: EditTarget?
 
-    init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip]) {
+    init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip],
+         style: CaptionStyle = .standard) {
+        self.style = style
         self.episodeId = episodeId
         self.assetId = assetId
         self.bundle = bundle
         self.serverClips = serverClips
         _model = StateObject(wrappedValue: ClipFeedModel(
-            episodeId: episodeId, assetId: assetId, bundle: bundle, serverClips: serverClips))
+            episodeId: episodeId, assetId: assetId, bundle: bundle, serverClips: serverClips, style: style))
     }
 
     var body: some View {
@@ -47,7 +50,7 @@ struct ClipFeedView: View {
         .sheet(item: $model.share) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
-        .alert("TiffTok", isPresented: Binding(
+        .alert(AppInfo.name, isPresented: Binding(
             get: { model.message != nil }, set: { if !$0 { model.message = nil } })
         ) {
             Button("OK", role: .cancel) {}

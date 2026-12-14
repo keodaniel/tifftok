@@ -45,10 +45,21 @@ struct EpisodeView: View {
     @StateObject private var model = EpisodeModel()
     @State private var tab: Tab = .clips
     @State private var showSetup = false
+    @State private var showScript = false
+    @State private var showRename = false
+    @State private var renameText = ""
+    @State private var reprocessMode: String?
+    @State private var confirmDelete = false
+    @State private var actionError: String?
+    @State private var actionBusy = false
+    @Environment(\.dismiss) private var dismiss
 
     private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
     private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
     private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
+
+    private var showId: String? { model.detail?.episode.showId ?? summary.showId }
+    private var hostNames: HostNames { auth.hostNames(forShow: showId) }
 
     private var assetId: String? { LocalStore.shared.assetId(forEpisode: summary.id) }
 
@@ -57,6 +68,89 @@ struct EpisodeView: View {
         guard tab == .clips, isAudio, model.bundle != nil, assetId != nil else { return false }
         let clips = model.detail?.clips ?? model.bundle?.clips ?? []
         return !clips.isEmpty
+    }
+
+    private var episodeStatus: String { model.detail?.episode.status ?? summary.status }
+    private var scriptStatus: String? { model.detail?.episode.scriptStatus ?? summary.scriptStatus }
+    private var needsScriptReview: Bool { episodeStatus == "waiting_review" || scriptStatus == "proposed" }
+
+    @ViewBuilder private var scriptBanner: some View {
+        if needsScriptReview {
+            Button { showScript = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "text.badge.checkmark").font(.title3).foregroundStyle(Theme.highlight)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Review the script").font(.headline)
+                        Text("See what the AI wants to cut and which Reels it picked, then approve.")
+                            .font(.caption).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.secondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .card()
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var reprocessTitle: String {
+        switch reprocessMode {
+        case "clips": return "Pick new clips?"
+        case "full": return "Start over?"
+        default: return "Re-render clips?"
+        }
+    }
+
+    private var reprocessMessage: String {
+        switch reprocessMode {
+        case "clips": return "The AI picks clips again. Your current clips are replaced, including any edits you made to them."
+        case "full": return "Everything is processed again from the start. Your current clips and edits are replaced."
+        default: return "The server renders every clip again. Your clip edits are kept."
+        }
+    }
+
+    @MainActor private func runAction(_ work: @escaping (APIClient) async throws -> Void, then done: @escaping () -> Void = {}) {
+        guard !actionBusy else { return }
+        actionBusy = true
+        Task {
+            do {
+                try await work(auth.makeClient())
+                actionBusy = false
+                done()
+            } catch {
+                auth.handle(error)
+                actionBusy = false
+                actionError = error.localizedDescription
+            }
+        }
+    }
+
+    private func reload() {
+        Task { await model.load(id: summary.id, auth: auth) }
+    }
+
+    @ToolbarContentBuilder private var menuToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button("Rename", systemImage: "pencil") {
+                    renameText = model.detail?.episode.title ?? summary.title
+                    showRename = true
+                }
+                Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
+                Menu("Run again", systemImage: "arrow.clockwise") {
+                    Button("Pick new clips") { reprocessMode = "clips" }
+                    Button("Start over") { reprocessMode = "full" }
+                    if !isAudio {
+                        Button("Re-render clips") { reprocessMode = "render" }
+                    }
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .disabled(actionBusy)
+        }
     }
 
     private var tabPicker: some View {
@@ -73,7 +167,7 @@ struct EpisodeView: View {
                     Image(systemName: "person.2.crop.square.stack").font(.title3).foregroundStyle(Theme.highlight)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Check speakers").font(.headline)
-                        Text("Make sure \(auth.hosts.left) and \(auth.hosts.right) are on the right sides.")
+                        Text("Make sure \(hostNames.left) and \(hostNames.right) are on the right sides.")
                             .font(.caption).foregroundStyle(Theme.secondaryText)
                     }
                     Spacer(minLength: 0)
@@ -95,9 +189,11 @@ struct EpisodeView: View {
                     if let message = model.errorMessage {
                         Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
                     }
+                    scriptBanner
                     speakerCheck
                     ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
-                                 serverClips: model.detail?.clips ?? [])
+                                 serverClips: model.detail?.clips ?? [],
+                                 style: auth.captionStyle(forShow: showId))
                         .id(summary.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -110,10 +206,11 @@ struct EpisodeView: View {
                         if let message = model.errorMessage {
                             Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
                         }
+                        scriptBanner
                         speakerCheck
                         switch tab {
                         case .clips: clipsGrid
-                        case .full: FullEpisodeSection(meta: model.bundle?.meta)
+                        case .full: fullTab
                         }
                     }
                     .padding(16)
@@ -123,8 +220,55 @@ struct EpisodeView: View {
         }
         .task { await model.load(id: summary.id, auth: auth) }
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { menuToolbar }
+        .navigationDestination(isPresented: $showScript) {
+            ScriptReviewView(episodeId: summary.id, bundleWords: model.bundle?.transcript) { reload() }
+        }
+        .alert("Rename episode", isPresented: $showRename) {
+            TextField("Title", text: $renameText)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { return }
+                runAction({ try await $0.renameEpisode(summary.id, title: title) }) { reload() }
+            }
+        }
+        .confirmationDialog(reprocessTitle, isPresented: Binding(
+            get: { reprocessMode != nil },
+            set: { if !$0 { reprocessMode = nil } }
+        ), titleVisibility: .visible) {
+            Button("Run again", role: .destructive) {
+                if let mode = reprocessMode {
+                    runAction({ try await $0.reprocess(summary.id, mode: mode) }) { reload() }
+                }
+                reprocessMode = nil
+            }
+            Button("Cancel", role: .cancel) { reprocessMode = nil }
+        } message: {
+            Text(reprocessMessage)
+        }
+        .confirmationDialog("Delete this episode?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                let id = summary.id
+                runAction({ try await $0.deleteEpisode(id) }) {
+                    LocalStore.shared.removeEpisode(id)
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The episode, its transcript and all its clips are removed from the server. This can't be undone.")
+        }
+        .alert("That didn't work", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
+        }
         .sheet(isPresented: $showSetup) {
-            SetupSheet(episodeId: summary.id) {
+            SetupSheet(episodeId: summary.id, showId: showId) {
                 Task { await model.load(id: summary.id, auth: auth) }
             }
             .environmentObject(auth)
@@ -144,6 +288,19 @@ struct EpisodeView: View {
         }
     }
 
+    @ViewBuilder private var fullTab: some View {
+        if isAudio, let bundle = model.bundle {
+            FullEpisodeView(episodeId: summary.id, assetId: assetId, bundle: bundle, showId: showId,
+                            names: hostNames)
+                .id(summary.id)
+        } else if isAudio && model.bundleNotReady {
+            EmptyState(icon: "waveform", title: "The full episode is on the way",
+                       message: "The transcript and edit show up here when processing finishes. Pull down to refresh in a few minutes.")
+        } else {
+            FullEpisodeSection(meta: model.bundle?.meta)
+        }
+    }
+
     @ViewBuilder private var clipsGrid: some View {
         let clips = (isAudio ? model.bundle?.clips : nil) ?? model.detail?.clips ?? []
         if isAudio && model.bundle != nil && !clips.isEmpty && assetId == nil {
@@ -152,7 +309,7 @@ struct EpisodeView: View {
         } else if clips.isEmpty {
             if isAudio && model.bundleNotReady {
                 EmptyState(icon: "waveform", title: "Your clips are on the way",
-                           message: "TiffTok is listening to the episode. Pull down to refresh in a few minutes.")
+                           message: "The server is listening to the episode. Pull down to refresh in a few minutes.")
             } else {
                 EmptyState(icon: "scissors", title: "No clips yet",
                            message: "Clips show up here as soon as the episode finishes processing.")

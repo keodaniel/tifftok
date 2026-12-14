@@ -60,6 +60,13 @@ final class LocalStore: @unchecked Sendable {
         persistLocked()
     }
 
+    /// Forgets the Photos asset for an episode that was deleted on the server.
+    func removeEpisode(_ id: String) {
+        lock.lock(); defer { lock.unlock() }
+        snapshot.assets[id] = nil
+        persistLocked()
+    }
+
     func savePending(_ pending: PendingUpload) {
         lock.lock(); defer { lock.unlock() }
         snapshot.pending = pending

@@ -141,6 +141,94 @@ public final class APIClient: @unchecked Sendable {
         _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
     }
 
+    /// The full-episode edit state (restored cuts, edited meta).
+    public func edit(_ id: String) async throws -> EditState {
+        try await send("GET", "/api/episodes/\(id)/edit")
+    }
+
+    /// Saves which cuts the user put back (ids of restored cuts).
+    public func patchRestored(_ id: String, restored: [String]) async throws {
+        let ids: [JSONValue] = restored.sorted().map { JSONValue.string($0) }
+        try await patchEdit(id, fields: ["restored": .array(ids)])
+    }
+
+    /// Saves the edited title, summary, chapters. `base` is the stored meta object so other keys survive.
+    public func patchMeta(_ id: String, meta: EpisodeMeta, base: [String: JSONValue]? = nil) async throws {
+        try await patchEdit(id, fields: ["meta": JSONValue.metaObject(meta, base: base)])
+    }
+
+    /// GET /api/shows; nil when the server doesn't have shows yet (404).
+    public func shows() async throws -> ShowList? {
+        do {
+            let list: ShowList = try await send("GET", "/api/shows")
+            return list
+        } catch APIError.server(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    // MARK: Script review, episode menu, push
+
+    /// GET /api/episodes/:id/script.
+    public func script(_ id: String) async throws -> ScriptInfo {
+        try await send("GET", "/api/episodes/\(id)/script")
+    }
+
+    /// Fields: `decisions` ({id: "cut"|"keep"|"make"|"skip"}), `title`, `chapters`.
+    public func patchScript(_ id: String, fields: [String: JSONValue]) async throws -> ScriptInfo {
+        try await send("PATCH", "/api/episodes/\(id)/script", body: fields)
+    }
+
+    public func reviseScript(_ id: String, feedback: String) async throws {
+        _ = try await raw("POST", "/api/episodes/\(id)/script/revise",
+                          body: try JSONEncoder().encode(["feedback": feedback]), contentType: "application/json")
+    }
+
+    /// `full` also makes the full episode after approval (nil leaves the server's choice).
+    public func approveScript(_ id: String, full: Bool? = nil) async throws {
+        var fields: [String: JSONValue] = [:]
+        if let full { fields["full"] = .bool(full) }
+        _ = try await raw("POST", "/api/episodes/\(id)/script/approve",
+                          body: try JSONEncoder().encode(fields), contentType: "application/json")
+    }
+
+    public func renameEpisode(_ id: String, title: String) async throws {
+        _ = try await raw("PATCH", "/api/episodes/\(id)",
+                          body: try JSONEncoder().encode(["title": title]), contentType: "application/json")
+    }
+
+    public func deleteEpisode(_ id: String) async throws {
+        _ = try await raw("DELETE", "/api/episodes/\(id)", body: nil, contentType: nil)
+    }
+
+    /// mode: "clips" (pick new clips), "full" (start over) or "render" (video episodes only).
+    public func reprocess(_ id: String, mode: String) async throws {
+        _ = try await raw("POST", "/api/episodes/\(id)/reprocess",
+                          body: try JSONEncoder().encode(["mode": mode]), contentType: "application/json")
+    }
+
+    /// The transcript words; nil when the server has none yet (404).
+    public func transcript(_ id: String) async throws -> [Word]? {
+        struct R: Decodable { let words: [Word] }
+        do {
+            let r: R = try await send("GET", "/api/episodes/\(id)/transcript")
+            return r.words
+        } catch APIError.server(let status, _) where status == 404 {
+            return nil
+        }
+    }
+
+    /// Registers this phone's APNs device token (hex string).
+    public func registerPush(token: String) async throws {
+        _ = try await raw("POST", "/api/push/apns",
+                          body: try JSONEncoder().encode(["token": token]), contentType: "application/json")
+    }
+
+    public func unregisterPush(token: String) async throws {
+        let safe = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? token
+        _ = try await raw("DELETE", "/api/push/apns/\(safe)", body: nil, contentType: nil)
+    }
+
     // MARK: Transport
 
     private func send<T: Decodable>(_ method: String, _ path: String) async throws -> T {

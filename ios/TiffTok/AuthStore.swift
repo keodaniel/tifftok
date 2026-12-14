@@ -19,6 +19,9 @@ final class AuthStore: ObservableObject {
     /// The current show's host names; placeholders until the server answers.
     @Published private(set) var hosts = HostNames.placeholder
 
+    /// Shows from the server (nil when it has none yet).
+    @Published private(set) var showList: ShowList?
+
     var isSignedIn: Bool { token != nil }
 
     init() {
@@ -31,11 +34,40 @@ final class AuthStore: ObservableObject {
     }
 
     func loadHosts() async {
+        let client = makeClient()
         do {
-            hosts = try await makeClient().hostNames()
+            showList = try await client.shows()
         } catch {
             handle(error)
         }
+        if let show = show(id: nil) {
+            hosts = show.hostNames
+            return
+        }
+        do {
+            hosts = try await client.hostNames()
+        } catch {
+            handle(error)
+        }
+    }
+
+    /// The show with this id, or the default show (or the only one) when `id` is nil or unknown.
+    func show(id: String?) -> Show? {
+        guard let list = showList, !list.shows.isEmpty else { return nil }
+        if let id, let hit = list.shows.first(where: { $0.id == id }) { return hit }
+        if let def = list.defaultId, let hit = list.shows.first(where: { $0.id == def }) { return hit }
+        return list.shows.first
+    }
+
+    /// Host names for an episode's show; the default show's (or settings) when unknown.
+    func hostNames(forShow id: String?) -> HostNames {
+        show(id: id)?.hostNames ?? hosts
+    }
+
+    /// Caption and hook look for an episode's show; neutral defaults without one.
+    func captionStyle(forShow id: String?) -> CaptionStyle {
+        guard let show = show(id: id) else { return .standard }
+        return CaptionStyle(brand: show.brand)
     }
 
     func signOut() {

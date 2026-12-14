@@ -55,6 +55,16 @@ Push (Web Push, VAPID) and email when an episode is ready or fails; spec: `docs/
 
 Subscriptions are made from the web app (iPhone: from the Home Screen app, iOS 16.4+). Missing keys or binding are skipped silently.
 
+### APNs (iPhone app)
+
+The iPhone app registers its device token with `POST /api/push/apns {token}` (`DELETE /api/push/apns/:token` to remove); migration `0012_apns.sql` adds `apns_devices`. Every notification is also sent to these devices when all four are set, otherwise skipped silently:
+
+- `npx wrangler secret put APNS_KEY_P8` (contents of the `AuthKey_XXXX.p8` from Apple Developer, Keys, with APNs enabled)
+- `APNS_KEY_ID` (the key's 10-character id), `APNS_TEAM_ID`, `APNS_TOPIC` (the app's bundle id) as vars or secrets
+- `APNS_SANDBOX=1` for development/TestFlight-debug builds (uses api.sandbox.push.apple.com); leave unset for production
+
+Tokens Apple reports as dead (410, BadDeviceToken, DeviceTokenNotForTopic) are deleted.
+
 ## Full episode edit
 
 Task 07 adds columns `edit_*` on `episodes` (migration `0007_full_edit.sql`; apply it with `npx wrangler d1 migrations apply tifftok --remote` before deploying the code). User routes: `POST|GET|PATCH /api/episodes/:id/edit`, `GET .../edit/video` (Range) and `.../edit/srt`. Worker routes under `/api/worker/episodes/:id/edit/` (`stage`, `fail`, `upload`, `upload/:n`, `upload/complete`, `srt`, `done`); `/api/worker/claim` returns `{edit: {...}}` after setup previews, episodes and clip renders. R2 keys: `episodes/<id>/edit/<generation>/episode.mp4|srt`.
