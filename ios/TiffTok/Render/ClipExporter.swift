@@ -58,8 +58,7 @@ enum ClipExporter {
         case .cancelled:
             throw ClipExportError.cancelled
         default:
-            let detail = session.error?.localizedDescription ?? "unknown error"
-            throw ClipExportError.failed("The export failed (\(detail)). Try again.")
+            throw ClipExportError.failed("The export didn't finish. Make sure there's free space on your phone, then try again.")
         }
     }
 }

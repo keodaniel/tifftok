@@ -7,14 +7,52 @@ public enum APIError: Error, Equatable, LocalizedError {
     case signedOut
     case server(status: Int, message: String)
     case badResponse
+    /// The phone has no connection.
+    case offline
+    /// The server didn't answer in time.
+    case timedOut
+    /// There is a connection but the server can't be reached.
+    case unreachable
 
     public var errorDescription: String? {
         switch self {
         case .signedOut: return "Please sign in again."
         case .server(_, let message): return message
-        case .badResponse: return "Unexpected response from the server."
+        case .badResponse: return "Something unexpected came back. Try again in a moment."
+        case .offline: return "You're offline. Check your connection and try again."
+        case .timedOut: return "The server didn't answer in time. Try again."
+        case .unreachable: return "Can't reach the server right now. Try again in a moment."
         }
     }
+
+    /// The friendly case for a transport error, or nil when the URL error is something else.
+    public static func from(urlError error: URLError) -> APIError? {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
+            return .offline
+        case .timedOut:
+            return .timedOut
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+            return .unreachable
+        default:
+            return nil
+        }
+    }
+}
+
+/// Text that is safe to show to a person for any error: never an error domain or a raw code.
+public func friendlyMessage(for error: Error) -> String {
+    if let api = error as? APIError { return api.errorDescription ?? "Something went wrong. Try again." }
+    if let url = error as? URLError {
+        if let api = APIError.from(urlError: url) { return api.errorDescription ?? "Something went wrong. Try again." }
+        return "Can't reach the server right now. Try again in a moment."
+    }
+    if error is CancellationError { return "Stopped. Try again when you're ready." }
+    if let known = error as? LocalizedError, let text = known.errorDescription, !text.isEmpty,
+       !text.contains("Domain"), !text.contains("error -") {
+        return text
+    }
+    return "Something went wrong. Try again."
 }
 
 public struct CreatedEpisode: Equatable, Sendable {
@@ -252,7 +290,15 @@ public final class APIClient: @unchecked Sendable {
         for (k, v) in await auth() { req.setValue(v, forHTTPHeaderField: k) }
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         req.httpBody = body
-        let (data, resp) = try await session.data(for: req)
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch let urlError as URLError {
+            if let mapped = APIError.from(urlError: urlError) { throw mapped }
+            if urlError.code == .cancelled { throw CancellationError() }
+            throw APIError.unreachable
+        }
         guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }
         if http.statusCode == 401 || http.statusCode == 403 { throw APIError.signedOut }
         // Cloudflare Access answers an expired session with a redirect to an HTML login page.
@@ -261,7 +307,7 @@ public final class APIClient: @unchecked Sendable {
         }
         guard (200..<300).contains(http.statusCode) else {
             struct E: Decodable { let error: String }
-            let message = (try? decoder.decode(E.self, from: data))?.error ?? "Request failed (\(http.statusCode))"
+            let message = (try? decoder.decode(E.self, from: data))?.error ?? "Something went wrong on our side. Try again in a moment."
             throw APIError.server(status: http.statusCode, message: message)
         }
         return data

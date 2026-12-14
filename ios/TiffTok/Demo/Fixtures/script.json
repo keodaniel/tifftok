@@ -1,0 +1,21 @@
+{
+  "status": "proposed",
+  "script": {
+    "version": 1,
+    "status": "proposed",
+    "title": "Why we stopped planning",
+    "alternatives": ["Planning is overrated", "We quit planning"],
+    "summary": "A chat about planning.",
+    "tags": ["planning"],
+    "chapters": [{"at": 0, "title": "Intro"}, {"at": 95.5, "title": "The turn"}],
+    "tangents": [
+      {"id": "t1", "start": 10.0, "end": 40.0, "topic": "Coffee", "reason": "Off topic", "decision": "cut", "extra": 1},
+      {"id": "t2", "start": 60.0, "end": 75.0, "topic": "Weather", "reason": "Small talk", "decision": "keep"}
+    ],
+    "reels": [
+      {"id": "r1", "start": 100.0, "end": 145.5, "title": "The turn", "hook": "We quit", "score": 88, "decision": "make", "layout": "split"},
+      {"id": "r2", "start": 200.0, "end": 230.0, "title": "Second", "hook": "", "score": null, "decision": "skip"}
+    ],
+    "feedback": [{"at": "2026-12-01T10:00:00Z", "text": "shorter"}]
+  }
+}

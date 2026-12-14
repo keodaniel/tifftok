@@ -15,9 +15,9 @@ enum MediaError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .photosAccess:
-            return "TiffTok needs access to your videos. Allow it in Settings > TiffTok > Photos, then try again."
+            return "\(AppInfo.name) needs access to your videos. Allow it in Settings > \(AppInfo.name) > Photos, then try again."
         case .assetMissing:
-            return "TiffTok couldn't open that video. If it lives in iCloud, make sure you're online and try again."
+            return "\(AppInfo.name) couldn't open that video. If it lives in iCloud, make sure you're online and try again."
         case .noAudio:
             return "This video has no sound, so there is nothing to upload."
         case .noVideo:
@@ -25,7 +25,7 @@ enum MediaError: LocalizedError {
         case .fileGone:
             return "The prepared audio is gone. Pick the video again."
         case .readFailed:
-            return "TiffTok couldn't read this video. Try again, or pick it again."
+            return "\(AppInfo.name) couldn't read this video. Try again, or pick it again."
         }
     }
 }
@@ -63,6 +63,7 @@ final class OnceFlag: @unchecked Sendable {
 
 enum VideoLoader {
     static func ensureAccess() async throws {
+        if DemoMode.isOn { return }  // no Photos prompt in demo mode
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         if status == .notDetermined {
             status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -75,11 +76,20 @@ enum VideoLoader {
     }
 
     static func creationDate(localId: String) -> Date? {
-        phAsset(localId)?.creationDate
+        if localId.hasPrefix("file://") { return nil }
+        return phAsset(localId)?.creationDate
     }
 
     /// The video as an AVAsset. Downloads it from iCloud when needed.
     static func requestAsset(localId: String) async throws -> AVAsset {
+        if localId.hasPrefix("file://") {
+            // Demo mode (and tests): a local file stands in for a Photos asset.
+            if localId == SyntheticVideo.fileURLString { _ = try await SyntheticVideo.shared.ensure() }
+            guard let url = URL(string: localId), FileManager.default.fileExists(atPath: url.path) else {
+                throw MediaError.assetMissing
+            }
+            return AVURLAsset(url: url)
+        }
         guard let asset = phAsset(localId) else { throw MediaError.assetMissing }
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true

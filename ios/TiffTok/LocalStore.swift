@@ -37,6 +37,7 @@ final class LocalStore: @unchecked Sendable {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         directory = base.appendingPathComponent("TiffTok", isDirectory: true)
+        if DemoMode.resetStore { try? FileManager.default.removeItem(at: directory) }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: fileURL),
            let loaded = try? JSONDecoder().decode(Snapshot.self, from: data) {
@@ -50,6 +51,8 @@ final class LocalStore: @unchecked Sendable {
     }
 
     func assetId(forEpisode id: String) -> String? {
+        // Demo mode: the seeded audio episodes play the synthetic video.
+        if DemoMode.isOn && DemoStore.audioWithVideo.contains(id) { return SyntheticVideo.fileURLString }
         lock.lock(); defer { lock.unlock() }
         return snapshot.assets[id]
     }

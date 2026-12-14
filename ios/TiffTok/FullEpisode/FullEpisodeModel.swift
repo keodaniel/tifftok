@@ -360,7 +360,7 @@ final class FullEpisodeModel: ObservableObject {
             videoReady = true
             scheduleRebuild()
         } catch {
-            videoError = error.localizedDescription
+            videoError = friendlyMessage(for: error)
         }
     }
 
@@ -395,7 +395,7 @@ final class FullEpisodeModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            videoError = error.localizedDescription
+            videoError = friendlyMessage(for: error)
         }
     }
 
@@ -428,7 +428,7 @@ final class FullEpisodeModel: ObservableObject {
             try descriptionText.write(to: textURL, atomically: true, encoding: .utf8)
             share = ExportShare(urls: [video, srtURL, textURL])
         } catch {
-            message = error.localizedDescription
+            message = friendlyMessage(for: error)
         }
     }
 }

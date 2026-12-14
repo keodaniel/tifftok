@@ -25,11 +25,12 @@ final class AuthStore: ObservableObject {
     var isSignedIn: Bool { token != nil }
 
     init() {
-        token = KeychainStore.read(Self.account)
+        // Demo mode starts signed in with a fake token; the real Keychain is never touched.
+        token = DemoMode.isOn ? "demo-token" : KeychainStore.read(Self.account)
     }
 
     func signIn(token: String) {
-        KeychainStore.write(Self.account, value: token)
+        if !DemoMode.isOn { KeychainStore.write(Self.account, value: token) }
         self.token = token
     }
 
@@ -71,7 +72,7 @@ final class AuthStore: ObservableObject {
     }
 
     func signOut() {
-        KeychainStore.delete(Self.account)
+        if !DemoMode.isOn { KeychainStore.delete(Self.account) }
         token = nil
     }
 
@@ -80,9 +81,17 @@ final class AuthStore: ObservableObject {
         return ["Cookie": "CF_Authorization=\(token)"]
     }
 
+    /// In demo mode every API call is answered by `DemoServer` instead of the network.
+    private static let demoSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [DemoServer.self]
+        return URLSession(configuration: config)
+    }()
+
     /// Client whose auth header is read at request time, so a fresh sign-in is picked up.
     func makeClient() -> APIClient {
-        APIClient(baseURL: Self.baseURL) { [weak self] in
+        let session: URLSession = DemoMode.isOn ? Self.demoSession : .shared
+        return APIClient(baseURL: Self.baseURL, session: session) { [weak self] in
             await self?.headers() ?? [:]
         }
     }

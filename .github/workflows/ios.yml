@@ -41,4 +41,146 @@ jobs:
           xcodegen generate
           xcodebuild -project TiffTok.xcodeproj -scheme TiffTok \
             -destination 'generic/platform=iOS Simulator' -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO build | tail -50
+            CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -150; tail -30 build.log; exit 1; }
+          tail -20 build.log
+
+  ui-tests:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode 26
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest/Contents/Developer"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          pick = None
+          for runtime in sorted(data):
+              if "iOS" not in runtime:
+                  continue
+              for d in data[runtime]:
+                  if d.get("isAvailable", True) and d["name"].startswith("iPhone"):
+                      pick = d["udid"]
+                      name = d["name"]
+          print(pick or "")
+          ')
+          echo "Using simulator $UDID"
+          test -n "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" || true
+
+      - name: Generate the project
+        run: cd ios && xcodegen generate
+
+      - name: Run unit and UI tests
+        run: |
+          set -o pipefail
+          cd ios
+          rm -rf "$RUNNER_TEMP/R.xcresult"
+          xcodebuild test -project TiffTok.xcodeproj -scheme TiffTok \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -resultBundlePath "$RUNNER_TEMP/R.xcresult" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "Test Case|Test Suite|PERF|error:|\*\* TEST" || true
+          # tee ran inside a pipe; the real status comes from the log
+          if grep -q "\*\* TEST FAILED \*\*" "$RUNNER_TEMP/xcodebuild.log"; then exit 1; fi
+          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Export screenshots and numbers
+        if: always()
+        run: |
+          mkdir -p shots/named
+          if [ -d "$RUNNER_TEMP/R.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/R.xcresult" --output-path shots || true
+            xcrun xcresulttool get test-results metrics --path "$RUNNER_TEMP/R.xcresult" > shots/metrics.json 2> shots/metrics.err || true
+          fi
+          python3 - <<'PY' || true
+          import json, os, shutil
+          base = "shots"
+          manifest = os.path.join(base, "manifest.json")
+          if not os.path.exists(manifest):
+              raise SystemExit("no manifest")
+          rows = json.load(open(manifest))
+          for entry in rows:
+              for a in entry.get("attachments", []):
+                  src = os.path.join(base, a.get("exportedFileName", ""))
+                  name = a.get("suggestedHumanReadableName") or a.get("exportedFileName", "")
+                  if os.path.isfile(src):
+                      shutil.copy(src, os.path.join(base, "named", name.replace("/", "_")))
+          PY
+          ls shots/named | head -100
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots
+          path: |
+            shots
+            ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: warn
+
+      - name: Summary (PERF lines and screenshot names)
+        if: always()
+        run: |
+          {
+            echo "### PERF numbers (simulator, not a phone)"
+            echo '```'
+            { grep -h "^PERF " "$RUNNER_TEMP/xcodebuild.log" 2>/dev/null || true
+              grep -rh "^PERF " shots 2>/dev/null || true; } | sort -u
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY" || true
+          import json
+          try:
+              data = json.load(open("shots/metrics.json"))
+          except Exception:
+              raise SystemExit
+          print("### Launch metric (XCTApplicationLaunchMetric)")
+          print("```")
+          def walk(node):
+              if isinstance(node, dict):
+                  m = node.get("measurements")
+                  if isinstance(m, list) and m and all(isinstance(x, (int, float)) for x in m):
+                      name = node.get("displayName") or node.get("identifier") or "metric"
+                      unit = node.get("unitOfMeasurement", "")
+                      print("PERF xcmetric %s mean=%.3f %s runs=%d" % (name.replace(" ", "_"), sum(m) / len(m), unit, len(m)))
+                  for v in node.values():
+                      walk(v)
+              elif isinstance(node, list):
+                  for v in node:
+                      walk(v)
+          walk(data)
+          print("```")
+          PY
+          {
+            echo "### Screenshots (artifact ios-screenshots)"
+            echo '```'
+            ls shots/named 2>/dev/null | grep -Ei "\.(png|jpe?g|heic)$" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Screenshots as text (fallback when artifacts can't be downloaded)
+        if: always()
+        run: |
+          mkdir -p small
+          for f in shots/named/*; do
+            case "$f" in
+              *.png|*.PNG|*.jpg|*.jpeg|*.heic|*.HEIC) ;;
+              *) continue ;;
+            esac
+            base=$(basename "$f")
+            stem="${base%.*}"
+            sips -s format jpeg -s formatOptions 60 -Z 900 "$f" --out "small/$stem.jpg" >/dev/null 2>&1 || continue
+            printf 'SHOT %s %s\n' "$stem" "$(base64 -i "small/$stem.jpg" | tr -d '\n')"
+          done
