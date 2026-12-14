@@ -103,8 +103,14 @@ class DemoUITestCase: XCTestCase {
     func chooseFromEpisodeMenu(_ item: String) {
         XCTAssertTrue(waitFor("episodeMenu", timeout: 30), "episode menu missing")
         element("episodeMenu").tap()
-        let button = app.buttons[item]
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "menu item \(item) missing")
+        // The screen can have its own button with the same label (a failed episode shows Delete),
+        // so skip the screen's own buttons and tap the menu's copy.
+        let matches = app.buttons.matching(NSPredicate(format: "label == %@", item))
+        XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 10), "menu item \(item) missing")
+        let all = matches.allElementsBoundByIndex
+        let screenButtons: Set<String> = ["failedDelete", "failedRetry"]
+        let menuItems = all.filter { !screenButtons.contains($0.identifier) }
+        let button = menuItems.last(where: { $0.isHittable }) ?? menuItems.last ?? matches.firstMatch
         button.tap()
     }
 
