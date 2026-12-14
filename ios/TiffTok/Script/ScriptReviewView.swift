@@ -39,6 +39,7 @@ struct ScriptReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(id: episodeId, auth: auth) }
         .onDisappear { model.stopPolling() }
+        .measuresEditTime(.script, episodeId: episodeId)
         .sheet(isPresented: $showFeedback) { feedbackSheet }
         .confirmationDialog("Approve this script?", isPresented: $confirmApprove, titleVisibility: .visible) {
             Button("Approve") { Task { await approve() } }
@@ -232,7 +233,7 @@ struct ScriptReviewView: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             if model.canEdit {
-                Button { showFeedback = true } label: {
+                Button { if !auth.blockedByReadOnly() { showFeedback = true } } label: {
                     Label("Ask for changes", systemImage: "text.bubble")
                         .font(.subheadline.weight(.semibold))
                         .padding(.vertical, 14).padding(.horizontal, 14)
@@ -240,7 +241,7 @@ struct ScriptReviewView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("scriptFeedback")
-                Button { confirmApprove = true } label: {
+                Button { if !auth.blockedByReadOnly() { confirmApprove = true } } label: {
                     if model.busy { ProgressView() } else { Label("Approve", systemImage: "checkmark.circle.fill") }
                 }
                 .buttonStyle(PrimaryButtonStyle())

@@ -38,11 +38,13 @@ The site answers 403 "Access is not configured" to everyone until the next step.
 1. Zero Trust → Access → Applications → Add → Self-hosted, on the Worker's hostname (`tifftok.<subdomain>.workers.dev`, or a custom domain such as `clips.tanktiff.com`).
 2. Policy 1, **Allow**: emails of Tiff and you (one-time PIN).
 3. Policy 2, **Service Auth**: a service token for the OptiPlex (Access → Service credentials → create). Its client id/secret go in `server/.env` as `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`.
-4. Copy the application's AUD tag and set the vars in `wrangler.jsonc`: `ACCESS_TEAM_DOMAIN` = `https://<team>.cloudflareaccess.com`, `ACCESS_AUD` = the tag. Deploy again.
+4. Copy the application's AUD tag. Put it and the team domain in your private deploy env file, not in `wrangler.jsonc` (the repo is public): `cp .deploy.env.example ~/.config/tifftok/deploy.env`, then set `ACCESS_TEAM_DOMAIN` = `https://<team>.cloudflareaccess.com` and `ACCESS_AUD` = the tag, plus the alert addresses. Deploy again with `./scripts/deploy.sh`.
 
 ## Later deploys
 
-`cd web && npm run build && cd ../worker && npx wrangler deploy`. New migrations: `npx wrangler d1 migrations apply tifftok --remote`.
+`cd web && npm run build && cd ../worker && ./scripts/deploy.sh`. New migrations first: `npx wrangler d1 migrations apply tifftok --remote`.
+
+**Never run a bare `npx wrangler deploy` on the live Worker.** `wrangler.jsonc` leaves `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and the alert addresses empty (they are private), and `scripts/deploy.sh` passes them with `--var` from `~/.config/tifftok/deploy.env`. A bare deploy would blank them, and every request would get 403 "Access is not configured" until the next proper deploy.
 
 ## Notifications
 
@@ -83,3 +85,23 @@ node scripts/import-show.mjs ../shows/p2p.json --id default --remote
 ```
 
 Routes: `GET|POST /api/shows`, `GET|PATCH|DELETE /api/shows/:id`, `PUT /api/settings/default_show`. `GET|PUT /api/settings` stay as a view of the default show's left/right host names for older clients. Every worker job from `/api/worker/claim` carries `show`. Setup status `needs_tiff` is now `needs_review` (an old OptiPlex worker's `needs_tiff` is still accepted).
+
+## App Review account
+
+Apple's reviewers need to sign in without Tiff's Google/email login. They use an Access **service token**, and the Worker treats that token as a read-only reviewer who can only see one sample episode (task 20, item 1b).
+
+1. Zero Trust dashboard, Access, Service Auth, Create Service Token. Copy the **Client ID** and **Client Secret** (the secret is shown once). These are the "Code ID" and "Code" the app asks for under "Sign in with a review code".
+2. Open the Access application for `clips.tanktiff.com`, Policies, Add a policy: action **Service Auth**, include the token you just made. (A Service Auth policy is separate from the Allow policy for people.)
+3. Tell the Worker who the reviewer is and which episode they may see:
+   ```bash
+   npx wrangler secret put REVIEW_CLIENT_ID    # the token's Client ID, e.g. abc123.access (or put it in wrangler.jsonc vars)
+   npx wrangler secret put REVIEW_EPISODE_ID   # the sample episode's id (or a var)
+   ```
+   With `REVIEW_CLIENT_ID` unset there are no reviewers. Any other service token behaves as before (an editor).
+4. Apply the migration before deploying the code (adds `edit_seconds` and `capcut_minutes`): `npx wrangler d1 migrations apply tifftok --remote`, then deploy from a clean `develop` worktree.
+
+The reviewer can only `GET`: the episode list (filtered to the sample), `/api/episodes/<sample>/...`, the sample's clip `video`/`poster`, `/api/shows`, `/api/settings` and `/api/me`. Every write gets 403 `This demo account can't change anything.`; other episodes and routes get 404. The rule is applied once in the fetch dispatch, so new routes are closed to reviewers by default. `GET /api/me` returns `{role: "editor"|"reviewer", read_only}`.
+
+## Edit time
+
+Migration `0015_edit_time.sql`. `POST /api/episodes/:id/edit-time {screen, seconds}` adds `seconds` (0 to 3600 per call) to that screen's total; screens: `script`, `clips`, `clip_editor`, `full_episode`, `export`, `setup`. `PATCH /api/episodes/:id` also takes `capcut_minutes` (1 to 1440). Episodes return `edit_seconds` (object) and `capcut_minutes`.

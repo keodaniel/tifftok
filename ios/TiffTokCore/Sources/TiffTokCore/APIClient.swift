@@ -205,6 +205,34 @@ public final class APIClient: @unchecked Sendable {
         }
     }
 
+    // MARK: Review account, edit time
+
+    /// GET /api/me: who the server thinks this is. An older server without the route means an editor.
+    public func me() async throws -> Me {
+        do {
+            let me: Me = try await send("GET", "/api/me")
+            return me
+        } catch APIError.server(let status, _) where status == 404 {
+            return Me(role: "editor", readOnly: false)
+        }
+    }
+
+    /// Adds active seconds spent on one screen of an episode (0 < seconds <= 3600 per call).
+    public func addEditTime(_ id: String, screen: EditScreen, seconds: Double) async throws {
+        struct Body: Encodable { let screen: String; let seconds: Double }
+        _ = try await raw("POST", "/api/episodes/\(id)/edit-time",
+                          body: try JSONEncoder().encode(Body(screen: screen.rawValue, seconds: seconds)),
+                          contentType: "application/json")
+    }
+
+    /// Saves how long the user says the episode would have taken before (1 to 1440 minutes).
+    public func setCapcutMinutes(_ id: String, minutes: Int) async throws {
+        struct Body: Encodable { let capcut_minutes: Int }
+        _ = try await raw("PATCH", "/api/episodes/\(id)",
+                          body: try JSONEncoder().encode(Body(capcut_minutes: minutes)),
+                          contentType: "application/json")
+    }
+
     // MARK: Script review, episode menu, push
 
     /// GET /api/episodes/:id/script.
@@ -300,7 +328,15 @@ public final class APIClient: @unchecked Sendable {
             throw APIError.unreachable
         }
         guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }
-        if http.statusCode == 401 || http.statusCode == 403 { throw APIError.signedOut }
+        if http.statusCode == 401 { throw APIError.signedOut }
+        if http.statusCode == 403 {
+            // The review account's refused writes answer 403 with a JSON message; Access's own 403 is HTML.
+            struct E: Decodable { let error: String }
+            if let e = try? decoder.decode(E.self, from: data) {
+                throw APIError.server(status: 403, message: e.error)
+            }
+            throw APIError.signedOut
+        }
         // Cloudflare Access answers an expired session with a redirect to an HTML login page.
         if let type = http.value(forHTTPHeaderField: "Content-Type"), type.contains("text/html"), http.statusCode < 300 {
             throw APIError.signedOut

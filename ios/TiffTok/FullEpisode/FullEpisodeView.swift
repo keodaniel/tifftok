@@ -52,9 +52,15 @@ struct FullEpisodeView: View {
         }
         .task { await model.load(auth: auth) }
         .task { await model.loadVideo() }
-        .sheet(item: $model.share) { item in
+        .sheet(item: $model.share, onDismiss: { model.shareClosed() }) { item in
             FilesShareSheet(urls: item.urls).presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $model.askCapcut) {
+            CapcutQuestionSheet { minutes in
+                Task { await model.answerCapcut(minutes: minutes, auth: auth) }
+            }
+        }
+        .measuresEditTime(.fullEpisode, episodeId: episodeId)
     }
 
     // MARK: Pieces
@@ -94,22 +100,73 @@ struct FullEpisodeView: View {
         }
     }
 
+    private var podcastArtist: String {
+        auth.show(id: showId)?.name ?? AppInfo.name
+    }
+
+    private var podcastTarget: Double {
+        auth.show(id: showId)?.loudnessTarget ?? LoudnessMath.podcastDefaultLufs
+    }
+
     @ViewBuilder private var exportBlock: some View {
-        if model.built != nil {
-            VStack(alignment: .leading, spacing: 8) {
-                Button {
-                    Task { await model.export() }
-                } label: {
-                    Label(model.exporting ? "Exporting" : "Export 1080p video, subtitles and description",
-                          systemImage: "square.and.arrow.up")
+        if model.canExportPodcast || model.built != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                if model.canExportPodcast {
+                    Button {
+                        model.startPodcastExport(auth: auth, artist: podcastArtist, targetLufs: podcastTarget)
+                    } label: {
+                        Label(model.podcastExporting ? "Exporting audio" : "Export for podcast apps",
+                              systemImage: "waveform")
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(model.podcastExporting || model.exporting)
+                    .accessibilityIdentifier("exportPodcast")
+                    if model.podcastExporting {
+                        ProgressView(value: model.podcastProgress).tint(Theme.highlight)
+                        HStack {
+                            Text("Exporting \(Int(model.podcastProgress * 100))%")
+                                .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                                .accessibilityIdentifier("exportPodcastProgress")
+                            Spacer(minLength: 0)
+                            Button("Cancel") { model.cancelPodcast() }
+                                .font(.subheadline.weight(.semibold))
+                                .accessibilityIdentifier("exportPodcastCancel")
+                        }
+                    } else if model.lastPodcast != nil {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                            Text("Audio exported. The show notes are on your clipboard.")
+                                .font(.footnote)
+                            Spacer(minLength: 0)
+                            Button("Share again") { model.sharePodcastAgain() }
+                                .font(.footnote.weight(.semibold))
+                                .accessibilityIdentifier("exportPodcastShareAgain")
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("exportPodcastDone")
+                    } else {
+                        Text("Audio only (.m4a) with your chapters, title and loudness set for podcast apps. The show notes are copied too.")
+                            .font(.caption).foregroundStyle(Theme.secondaryText)
+                    }
                 }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.exporting || model.building)
-                .accessibilityIdentifier("exportEpisode")
-                if model.exporting {
-                    ProgressView(value: model.exportProgress)
-                    Text("Keep the app open while it renders.")
-                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                if model.built != nil {
+                    Button {
+                        Task { await model.export(auth: auth) }
+                    } label: {
+                        Label(model.exporting ? "Exporting" : "Export 1080p video, subtitles and description",
+                              systemImage: "square.and.arrow.up")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(model.exporting || model.building || model.podcastExporting)
+                    .accessibilityIdentifier("exportEpisode")
+                    if model.exporting {
+                        ProgressView(value: model.exportProgress)
+                        Text("Keep the app open while it renders.")
+                            .font(.caption).foregroundStyle(Theme.secondaryText)
+                    }
                 }
             }
         }
@@ -264,5 +321,55 @@ private struct ParagraphView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+/// One question, once per episode: how long would this have taken before? Skip is always fine.
+struct CapcutQuestionSheet: View {
+    let onAnswer: (Int?) -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var minutes: Int? {
+        guard let n = Int(text.trimmingCharacters(in: .whitespaces)), n >= 1, n <= 1440 else { return nil }
+        return n
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("How long would this episode have taken you before?")
+                .font(.title3.bold())
+                .accessibilityIdentifier("capcutQuestion")
+            Text("A rough guess in minutes is fine. It helps show how much time \(AppInfo.name) saves you.")
+                .font(.subheadline).foregroundStyle(Theme.secondaryText)
+            HStack(spacing: 10) {
+                TextField("90", text: $text)
+                    .keyboardType(.numberPad)
+                    .focused($focused)
+                    .font(.title2.monospacedDigit())
+                    .padding(12)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(maxWidth: 140)
+                    .accessibilityIdentifier("capcutMinutes")
+                Text("minutes").foregroundStyle(Theme.secondaryText)
+                Spacer(minLength: 0)
+            }
+            Button { onAnswer(minutes) } label: { Text("Save") }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(minutes == nil)
+                .opacity(minutes == nil ? 0.5 : 1)
+                .accessibilityIdentifier("capcutSave")
+            Button("Skip") { onAnswer(nil) }
+                .frame(maxWidth: .infinity)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+                .accessibilityIdentifier("capcutSkip")
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Theme.background.ignoresSafeArea())
+        .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(false)
     }
 }

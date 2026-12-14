@@ -10,12 +10,16 @@ final class EpisodeModel: ObservableObject {
     @Published var bundleNotReady = false
     /// The first load has finished (successfully or not); until then the screen shows placeholders.
     @Published var loaded = false
+    /// Seconds already sent to the server when `detail` was fetched (so the time line doesn't count them twice).
+    var sentAtLoad: Double = 0
 
     func load(id: String, auth: AuthStore) async {
         let api = auth.makeClient()
         defer { loaded = true }
         do {
+            let sentBefore: Double = EditTimer.shared.sentSeconds(episodeId: id)
             detail = try await api.episode(id)
+            sentAtLoad = sentBefore
             errorMessage = nil
         } catch is CancellationError {
             return
@@ -55,6 +59,7 @@ struct EpisodeView: View {
     @State private var confirmDelete = false
     @State private var actionError: String?
     @State private var actionBusy = false
+    @ObservedObject private var editTimer = EditTimer.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -160,6 +165,11 @@ struct EpisodeView: View {
         }
     }
 
+    private func askReprocess(_ mode: String) {
+        if auth.blockedByReadOnly() { return }
+        reprocessMode = mode
+    }
+
     private func reload() {
         Task { await model.load(id: summary.id, auth: auth) }
     }
@@ -168,6 +178,7 @@ struct EpisodeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button("Rename", systemImage: "pencil") {
+                    if auth.blockedByReadOnly() { return }
                     renameText = model.detail?.episode.title ?? summary.title
                     showRename = true
                 }
@@ -175,14 +186,16 @@ struct EpisodeView: View {
                     Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
                 }
                 Menu("Run again", systemImage: "arrow.clockwise") {
-                    Button("Pick new clips") { reprocessMode = "clips" }
-                    Button("Start over") { reprocessMode = "full" }
+                    Button("Pick new clips") { askReprocess("clips") }
+                    Button("Start over") { askReprocess("full") }
                     if !isAudio {
-                        Button("Re-render clips") { reprocessMode = "render" }
+                        Button("Re-render clips") { askReprocess("render") }
                     }
                 }
                 .disabled(sourceMissing)
-                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    if !auth.blockedByReadOnly() { confirmDelete = true }
+                }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -326,7 +339,23 @@ struct EpisodeView: View {
                     Text(formatDuration(d)).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
+            if let line = timeSpentLine {
+                Label(line, systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Theme.secondaryText)
+                    .accessibilityIdentifier("timeSpent")
+            }
         }
+    }
+
+    /// "You've spent 34 min on this episode" once the total is at least a minute.
+    private var timeSpentLine: String? {
+        guard EditTimer.enabled, !auth.readOnly, let episode = model.detail?.episode else { return nil }
+        _ = editTimer.revision
+        let server: Double = episode.totalEditSeconds
+        let sentSince: Double = max(0, editTimer.sentSeconds(episodeId: summary.id) - model.sentAtLoad)
+        let waiting: Double = editTimer.unsentSeconds(episodeId: summary.id)
+        let total: Double = server + sentSince + waiting
+        return EditTimeText.line(seconds: total)
     }
 
     /// Everything under the header: placeholders, a failure, a progress state, or the tabs.
@@ -369,14 +398,14 @@ struct EpisodeView: View {
             Text(StatusInfo.failureMessage(model.detail?.episode.error ?? summary.error))
                 .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
                 .accessibilityIdentifier("failedMessage")
-            Button { reprocessMode = "full" } label: {
+            Button { askReprocess("full") } label: {
                 Label("Try again", systemImage: "arrow.clockwise")
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(actionBusy)
             .padding(.top, 6)
             .accessibilityIdentifier("failedRetry")
-            Button("Delete", role: .destructive) { confirmDelete = true }
+            Button("Delete", role: .destructive) { if !auth.blockedByReadOnly() { confirmDelete = true } }
                 .font(.subheadline.weight(.semibold))
                 .disabled(actionBusy)
                 .accessibilityIdentifier("failedDelete")

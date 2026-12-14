@@ -44,6 +44,7 @@ struct ClipFeedView: View {
             }
         }
         .task { await model.loadVideo() }
+        .measuresEditTime(.clips, episodeId: episodeId)
         .onChange(of: serverClips) { _ in model.update(bundle: bundle, serverClips: serverClips) }
         .sheet(item: $editing) { target in
             ClipEditorView(model: model, clipId: target.id).environmentObject(auth)

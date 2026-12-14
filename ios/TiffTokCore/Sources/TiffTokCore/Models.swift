@@ -192,10 +192,22 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
     public var scriptStatus: String?
     /// The original recording was deleted from storage; finished clips are kept. Older servers omit it.
     public var sourceMissing: Bool = false
+    /// Seconds spent per screen (`script`, `clips`, ...), nil until the server has any.
+    public var editSeconds: [String: Double]?
+    /// How many minutes the same episode took before, as the user said; nil until asked.
+    public var capcutMinutes: Int?
+
+    /// Total seconds spent on this episode over all screens.
+    public var totalEditSeconds: Double {
+        guard let editSeconds else { return 0 }
+        return editSeconds.values.reduce(0, +)
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, stage, error, generation
         case sourceMissing = "source_missing"
+        case editSeconds = "edit_seconds"
+        case capcutMinutes = "capcut_minutes"
         case scriptStatus = "script_status"
         case showId = "show_id"
         case fileName = "file_name"
@@ -225,6 +237,8 @@ public struct Episode: Codable, Equatable, Identifiable, Sendable {
         showId = try c.decodeIfPresent(String.self, forKey: .showId)
         scriptStatus = try c.decodeIfPresent(String.self, forKey: .scriptStatus)
         sourceMissing = try c.decodeIfPresent(Bool.self, forKey: .sourceMissing) ?? false
+        editSeconds = try c.decodeIfPresent([String: Double].self, forKey: .editSeconds)
+        capcutMinutes = try c.decodeIfPresent(Int.self, forKey: .capcutMinutes)
     }
 }
 

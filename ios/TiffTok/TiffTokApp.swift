@@ -18,6 +18,7 @@ struct TiffTokApp: App {
 
 struct RootView: View {
     @EnvironmentObject var auth: AuthStore
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -27,6 +28,12 @@ struct RootView: View {
             } else {
                 SignInView()
             }
+        }
+        .background(TouchSpyInstaller())
+        .readOnlyToast()
+        .onAppear { EditTimer.shared.attach(auth) }
+        .onChange(of: scenePhase) { _, phase in
+            EditTimer.shared.setAppActive(phase == .active)
         }
     }
 }

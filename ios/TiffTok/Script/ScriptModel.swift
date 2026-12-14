@@ -103,6 +103,7 @@ final class ScriptModel: ObservableObject {
 
     /// Flip a tangent between cut and keep, or a reel between make and skip. Updates the screen first.
     func toggle(_ itemId: String, episodeId: String, auth: AuthStore) async {
+        if auth.blockedByReadOnly() { return }
         guard canEdit, let current = info, let doc = current.script, let before = doc.decision(of: itemId) else { return }
         let isTangent = doc.tangents.contains(where: { $0.id == itemId })
         let next: String
@@ -123,6 +124,7 @@ final class ScriptModel: ObservableObject {
     }
 
     func pickTitle(_ title: String, episodeId: String, auth: AuthStore) async {
+        if auth.blockedByReadOnly() { return }
         guard canEdit, let current = info, var doc = current.script, doc.title != title else { return }
         let old = doc.title
         doc.title = title
@@ -143,6 +145,7 @@ final class ScriptModel: ObservableObject {
 
     /// Sends feedback; the AI writes a new version. Returns true when it was accepted.
     func revise(_ feedback: String, episodeId: String, auth: AuthStore) async -> Bool {
+        if auth.blockedByReadOnly() { return false }
         let text = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         busy = true
@@ -163,6 +166,7 @@ final class ScriptModel: ObservableObject {
     }
 
     func approve(episodeId: String, auth: AuthStore) async -> Bool {
+        if auth.blockedByReadOnly() { return false }
         busy = true
         defer { busy = false }
         do {
