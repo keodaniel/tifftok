@@ -2,6 +2,7 @@ name: iOS
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"
@@ -10,6 +11,7 @@ on:
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"
+  workflow_dispatch:
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -44,7 +46,10 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -150; tail -30 build.log; exit 1; }
           tail -20 build.log
 
+  # The simulator suite takes ~40 macOS minutes (billed at 10x on a private repo), so it runs
+  # only on request: the "Run workflow" button, or a PR labelled "ui-tests".
   ui-tests:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ui-tests')
     runs-on: macos-26
     timeout-minutes: 45
     steps:

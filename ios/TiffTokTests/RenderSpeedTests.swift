@@ -223,42 +223,4 @@ final class RenderSpeedTests: XCTestCase {
         reportValue("plain_encode_x_realtime", 10 / max(wall, 0.001))
         try? FileManager.default.removeItem(at: url)
     }
-
-    /// Where does clip export time go? Exports the same 3 s with one switch flipped at a time.
-    @MainActor
-    func testClipExportVariants() async throws {
-        let (asset, info) = try await source()
-        let bundle = try demoBundle()
-        let settings = ClipSettings(start: 10, end: 13, layout: "active_speaker", hook: "Nobody asked us to", overrides: [:])
-        defer {
-            RenderTuning.outputColorSpace = true
-            RenderTuning.sourceOnly = false
-            RenderTuning.bgraSource = true
-            RenderTuning.softwareRenderer = false
-        }
-        // Earlier runs: colour space, source format and audio mix change nothing, and even
-        // "source only" (no drawing) is ~30x slower than Apple's compositor. So the cost is the
-        // Core Image GPU path in the simulator; this checks the CPU renderer against it.
-        let variants: [(String, Bool, Bool, Bool, Bool, Bool)] = [
-            // name, colour space, source only, BGRA source, audio mix, software renderer
-            ("default", true, false, true, true, false),
-            ("source_only", true, true, true, true, false),
-            ("software", true, false, true, true, true),
-            ("software_source_only", true, true, true, true, true),
-        ]
-        for v in variants {
-            RenderTuning.outputColorSpace = v.1
-            RenderTuning.sourceOnly = v.2
-            RenderTuning.bgraSource = v.3
-            RenderTuning.softwareRenderer = v.5
-            let full = try await ClipComposition.build(asset: asset, info: info, bundle: bundle, settings: settings, style: .standard)
-            let built: BuiltClip = v.4 ? full : BuiltClip(
-                composition: full.composition, videoComposition: full.videoComposition,
-                audioMix: nil, duration: full.duration)
-            let t0 = Date()
-            let url = try await ClipExporter.export(built, name: "perf-variant-\(v.0)") { _ in }
-            report("variant_\(v.0)_3s", Date().timeIntervalSince(t0))
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
 }
