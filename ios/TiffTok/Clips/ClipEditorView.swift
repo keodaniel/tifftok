@@ -120,7 +120,7 @@ struct ClipEditorView: View {
                 }
                 ReelsOverlayToggle(isOn: $showOverlay)
                     .padding(8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ProgressView()
             }

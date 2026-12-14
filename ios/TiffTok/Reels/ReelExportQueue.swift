@@ -161,7 +161,13 @@ final class ReelExportQueue: ObservableObject {
 
     /// Render, keep a copy for posting, save video and cover to the show's album, remember it.
     private func process(_ job: ReelJob) async throws -> SavedReel {
-        let built = try await build(job.settings)
+        var settings = job.settings
+        if DemoMode.isOn {
+            // The simulator renders at about 0.02x real time (a 10 s Reel takes 8 minutes in CI), so demo
+            // mode saves only the first 2 seconds. The flow is the same; only the file is shorter.
+            settings.end = min(settings.end, settings.start + 2)
+        }
+        let built = try await build(settings)
         try Task.checkCancellation()
         let at = index
         let tmp = try await ClipExporter.export(built, name: job.title) { [weak self] p in
