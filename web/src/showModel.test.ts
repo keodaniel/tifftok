@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ShowHost } from './api';
 import {
   addCategory, addHashtag, addHost, assignSeat, cleanHexInput, contrastText, draftOf, DEFAULT_SHOW, normalizeHex,
-  offCameraNames, removeCategory, removeHost, sameDraft, seatNames, toPayload, validateShow,
+  addBannedWord, addGlossaryRow, addTitleExample, glossaryToRows, offCameraNames, removeCategory, rowsToGlossary, removeHost, sameDraft, seatNames, toPayload, validateShow,
 } from './showModel';
 
 const draft = () => draftOf(DEFAULT_SHOW);
@@ -124,5 +124,60 @@ describe('payload and dirty state', () => {
     expect(sameDraft(a, b)).toBe(true);
     b.clips.count = 9;
     expect(sameDraft(a, b)).toBe(false);
+  });
+});
+
+describe('show memory fields', () => {
+  it('defaults to empty and tolerates an older API response', () => {
+    const d = draftOf({ ...DEFAULT_SHOW, ai: { about: 'x', tone: '', categories: ['a', 'other'], hashtags: [], keep: '', cut: '' } as never, glossary: undefined as never });
+    expect(d.ai.audience).toBe('');
+    expect(d.ai.banned_words).toEqual([]);
+    expect(d.glossary).toEqual([]);
+  });
+  it('adds banned words without duplicates, in any case', () => {
+    expect(addBannedWord(['Synergy'], ' synergy ').error).toMatch(/Already/);
+    expect(addBannedWord([], '  game   changer ').list).toEqual(['game changer']);
+    expect(addBannedWord([], 'x'.repeat(41)).error).toMatch(/40/);
+    expect(addBannedWord(Array.from({ length: 30 }, (_, i) => `w${i}`), 'one more').error).toMatch(/30/);
+  });
+  it('caps title examples at five rows', () => {
+    let t: string[] = [];
+    for (let i = 0; i < 8; i++) t = addTitleExample(t);
+    expect(t).toHaveLength(5);
+  });
+  it('turns glossary rows into a map, last row wins, blanks dropped', () => {
+    const rows = [
+      { heard: ' jo ', written: 'Jo' },
+      { heard: '', written: '' },
+      { heard: 'JO', written: 'Joe' },
+      { heard: 'half', written: '' },
+    ];
+    expect(rowsToGlossary(rows)).toEqual({ JO: 'Joe' });
+    expect(glossaryToRows({ a: 'B' })).toEqual([{ heard: 'a', written: 'B' }]);
+    expect(addGlossaryRow([])).toEqual([{ heard: '', written: '' }]);
+  });
+  it('validates the new fields with plain messages', () => {
+    const d = draft();
+    d.ai.audience = 'x'.repeat(501);
+    d.ai.title_examples = ['y'.repeat(101)];
+    d.glossary = [{ heard: 'a', written: '' }, { heard: '', written: 'B' }, { heard: '', written: '' }];
+    const e = validateShow(d);
+    expect(e['ai.audience']).toMatch(/500/);
+    expect(e['ai.title_examples.0']).toMatch(/100/);
+    expect(e['glossary.0.written']).toBeTruthy();
+    expect(e['glossary.1.heard']).toBeTruthy();
+    expect(e['glossary.2.heard']).toBeUndefined();
+  });
+  it('sends trimmed, filtered values', () => {
+    const d = draft();
+    d.ai.audience = ' busy parents ';
+    d.ai.title_examples = [' A title ', ' '];
+    d.ai.banned_words = [' synergy '];
+    d.glossary = [{ heard: 'acme', written: 'ACME' }, { heard: '', written: '' }];
+    const p = toPayload(d);
+    expect(p.ai.audience).toBe('busy parents');
+    expect(p.ai.title_examples).toEqual(['A title']);
+    expect(p.ai.banned_words).toEqual(['synergy']);
+    expect(p.glossary).toEqual({ acme: 'ACME' });
   });
 });

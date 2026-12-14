@@ -170,3 +170,22 @@
 .sh-save-msg { flex: 1; min-width: 0; font-weight: 600; font-size: 0.92rem; }
 .sh-save .btn { min-height: 44px; }
 @media (prefers-reduced-motion: reduce) { .sh-save, .sh-switch, .sh-switch::after { transition: none; } }
+
+/* show memory (task 22) */
+.sh-rows { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 8px; }
+.sh-row { display: flex; align-items: flex-start; gap: 4px; }
+.sh-row-main { flex: 1; min-width: 0; }
+.sh-add-row {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 4px; border: 0; background: none;
+  color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+.sh-add-row:disabled { color: var(--muted); cursor: default; }
+.sh-empty { margin: 14px 0 12px; padding: 14px; border-radius: 12px; background: var(--surface-2); color: var(--muted); font-size: 0.9rem; }
+.sh-gloss { margin-top: 14px; }
+.sh-gloss-row { background: var(--surface-2); border-radius: 14px; padding: 10px 6px 10px 10px; }
+.sh-gloss-pair { display: flex; align-items: flex-end; gap: 6px; }
+.sh-gloss-cell { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.sh-gloss-row .sh-input { background: var(--bg); min-height: 44px; padding: 8px 10px; }
+.sh-mini { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.sh-arrow { flex: none; color: var(--muted); height: 44px; display: flex; align-items: center; }
+.sh-gloss-pair .sh-icon-btn { height: 44px; width: 32px; border-radius: 12px; }

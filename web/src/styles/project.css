@@ -84,3 +84,7 @@
 .pj-show { margin: 0 0 8px; font-size: 0.85rem; color: var(--muted); }
 .pj-iphone { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 12px; color: #c9b6f2; background: linear-gradient(160deg, #2a0d52, #12051f); font-size: 0.85rem; }
 .vw-iphone { display: flex; align-items: center; justify-content: center; text-align: center; height: 100%; padding: 24px; }
+.pj-posted {
+  position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 8px; font-size: 0.75rem; font-weight: 700;
+  background: rgba(59, 165, 93, 0.92); color: #fff;
+}

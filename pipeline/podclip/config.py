@@ -111,6 +111,8 @@ class Edit:
     enabled: bool = True
     profile: str = "balanced"           # light | balanced | tight (pause table in docs/spec.md)
     chunk_seconds: float = 300.0        # video rendered in chunks of about this length
+    auto_apply: bool = True             # false: every cut is queued for review (task 18)
+    retakes: bool = True                # cut restarted sentences as kind "retake" (task 18)
 
 
 DEFAULT_CATEGORIES = ["advice", "opinion", "story", "funny", "other"]
@@ -127,6 +129,12 @@ class Show:
     keep: str = ""                       # always keep this kind of moment
     cut: str = ""                        # always cut this kind of moment
     hosts: list[dict] = field(default_factory=list)  # [{"name": ..., "seat": "left" | "right" | None}]
+    audience: str = ""                   # who listens and what they want
+    banned_words: list[str] = field(default_factory=list)   # never in titles, hooks or captions
+    title_examples: list[str] = field(default_factory=list)  # titles the show liked
+    avoid: str = ""                      # topics or phrasings to stay away from
+    glossary: dict[str, str] = field(default_factory=dict)  # heard -> written
+    posted: list[dict] = field(default_factory=list)        # [{title, start, end, this_episode}]
 
 
 @dataclass

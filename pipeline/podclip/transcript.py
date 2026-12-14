@@ -120,7 +120,9 @@ def transcribe(cfg) -> list[Word]:
     src = cfg.sources[cfg.audio]
     audio = whisperx.load_audio(str(cfg.path(src.path)))
     # Whisper drops "um"/"uh" unless the prompt shows them; the full-episode edit needs them.
-    asr_options = {"initial_prompt": t.initial_prompt} if t.initial_prompt else None
+    from .glossary import prompt_terms
+    prompt = " ".join(p for p in (t.initial_prompt, prompt_terms(getattr(getattr(cfg, "show", None), "glossary", None) or {})) if p)
+    asr_options = {"initial_prompt": prompt} if prompt else None
     model = whisperx.load_model(t.model, t.device, compute_type=t.compute_type, language=t.language,
                                 asr_options=asr_options)
     result = model.transcribe(audio, batch_size=t.batch_size)

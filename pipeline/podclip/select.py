@@ -4,8 +4,11 @@ LLM calls live in llm.py.
 """
 from __future__ import annotations
 
+import sys
+
 from . import llm, reel
-from .brief import brief, categories, display_name, people
+from .brief import brief, categories, display_name, people, posted_block
+from .memory import clean_pick, drop_posted
 from .config import DEFAULT_CATEGORIES, Config
 from .llm import _post, ask  # noqa: F401  (re-exported; tests and callers patch select.ask)
 from .transcript import Sentence, Word, sentences
@@ -137,5 +140,10 @@ def select(cfg: Config, words: list[Word]) -> list[dict]:
     sents = sentences(words)
     prompt = PROMPT.format(count=s.count, min_len=s.min_len, max_len=s.max_len,
                            instructions=s.instructions, transcript=transcript_text(sents, cfg),
-                           brief=brief(cfg), categories="|".join(categories(cfg)), people=people(cfg))
-    return snap(parse(ask(cfg, prompt)), sents, s.min_len, s.max_len, categories(cfg))
+                           brief=brief(cfg) + posted_block(cfg), categories="|".join(categories(cfg)), people=people(cfg))
+    picks = snap(parse(ask(cfg, prompt)), sents, s.min_len, s.max_len, categories(cfg))
+    picks = [clean_pick(p, cfg.show.banned_words) for p in picks]
+    picks, dropped = drop_posted(picks, cfg.show.posted)
+    for p in dropped:
+        print(f"dropped already-posted pick: {p.get('title')!r}", file=sys.stderr)
+    return picks
