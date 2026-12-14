@@ -433,7 +433,7 @@ final class DemoStore: @unchecked Sendable {
         case ("GET", "setup"):
             return DemoReply.ok([
                 "status": ep.fields["setup_status"] ?? "none", "source": "auto",
-                "setup": ep.setup ?? NSNull(), "swap_speakers": ep.swapSpeakers, "files": DemoJSON(),
+                "setup": (ep.setup as Any?) ?? NSNull(), "swap_speakers": ep.swapSpeakers, "files": DemoJSON(),
             ])
         case ("POST", "setup"):
             let action = json["action"] as? String ?? ""
@@ -448,7 +448,7 @@ final class DemoStore: @unchecked Sendable {
         case ("GET", "edit"):
             return DemoReply.ok([
                 "status": ep.fields["edit_status"] ?? "none", "stage": NSNull(), "error": NSNull(),
-                "profile": "balanced", "meta": ep.editMeta ?? NSNull(), "cuts": ep.editCuts,
+                "profile": "balanced", "meta": (ep.editMeta as Any?) ?? NSNull(), "cuts": ep.editCuts,
                 "restored": ep.restored, "video": false, "srt": false, "generation": 0,
             ])
         case ("PATCH", "edit"):

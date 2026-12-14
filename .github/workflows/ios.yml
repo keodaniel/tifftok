@@ -41,7 +41,8 @@ jobs:
           xcodegen generate
           xcodebuild -project TiffTok.xcodeproj -scheme TiffTok \
             -destination 'generic/platform=iOS Simulator' -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO build | tail -50
+            CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -150; tail -30 build.log; exit 1; }
+          tail -20 build.log
 
   ui-tests:
     runs-on: macos-26
