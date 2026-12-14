@@ -54,6 +54,21 @@ Ranked by minutes saved per day of work, with blockers first.
 
 Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land near the 50-minute target if the estimates hold. Item 2 tells us whether they do.
 
+## Status
+
+Updated 2026-12-14 (evening review run). Merged into `develop` means built, not deployed.
+
+| Item | State | Phone part |
+| --- | --- | --- |
+| 1 | Waiting: TestFlight build and the batch deploy (migrations 0013-0016) | - |
+| 1b, 2, 3 | Built in PR 25 (task 20), open | in PR 25 |
+| 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet. If Tiff edits on the phone, chunk B saves her nothing until it is |
+| 6, 10, P11 | Built in PR 28 (task 23), open | in PR 28 |
+| 8, P5, P6 | **Merged** (PR 29, task 22) | Glossary UI not built ("Always write it this way" on the phone) |
+| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** The app still renders `start..end`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
+
+**What this means for the order.** Chunks B, D and E are done on the server and web, but Tiff is meant to edit on the phone. The phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work after chunk A, before chunk F. They are remainders of items 4, 8 and 14, not new items.
+
 ## Build order: chunks
 
 Added 2026-12-14 (DK asked for one prioritized backlog, grouped). **This is the one build order for the whole product** (app, OptiPlex, Worker, web). The numbered items below and the P-items in `docs/backlog.md` (podcli review) are the detail; the chunks say what gets built together and in what order.
@@ -117,7 +132,7 @@ Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target 
 
 **Why.** The episode ships audio-only on Spotify. The full-episode tab exports a 1080p video, which is the wrong product today: she'd still have to strip the audio out in another app, and the video render takes minutes. **Approved by DK (2026-12-14)** as a phone-only export. The 2026-12-13 call not to add an audio-only path to task 07 still holds for the server pipeline, which doesn't change.
 
-**What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet).
+**What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet). *Checked 2026-12-14:* the Spotify for Creators mobile app uploads from "Podcast → + → Select a file", mono or stereo, no size limit, so saving the `.m4a` to Files first is enough ([Spotify help](https://support.spotify.com/creators/article/12584546836507)).
 
 **Saves** the video render wait plus the strip-the-audio step: about 15 min, high confidence. Also makes the whole full-episode feature usable for where the show actually publishes.
 
@@ -272,15 +287,28 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E and B joins chunk C.
+From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and is built in PR 28 (Instagram view toggle).
 
 ### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
 
-**Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show.
+**Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show. *Still needed after PR 27 (evening run):* the trust tiers in `pipeline/podclip/tighten.py` only guess a laugh from loudness in a gap ("Something quiet in the gap, maybe a laugh"), so a real laugh detector would make that rule exact.
 
-### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app)
+### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app) (built in PR 28)
 
 **Why.** Captions or the hook title under Instagram's buttons are only noticed after posting, then the Reel is fixed and posted again. **What.** A toggle on the clip player that draws the Reels UI wireframe (safe zones from the ffmpeg skill) over the video. Scoped as `docs/backlog.md` P11. **Saves** about 2 min per episode, only when a layout is off; low confidence. **Public:** yes.
+
+### C. Don't let an old app build render a Reel wrong (blocker for public, S, conf H; OptiPlex + app)
+
+Proposed 2026-12-14 evening run, after PR 26 (Reels v2) merged. Would join chunk A, or chunk G as part of item 15 if DK prefers.
+
+**Problem.** PR 26 added `skip`, `cold_open` and `pieces` to the bundle without raising its version ("additive, so the bundle version is still 1"). The phone renders Reels itself, and today's app ignores those fields: a Reel the AI trimmed comes out with the ramble back in and no cold open. Nothing tells Tiff. She'd post it, notice, and redo it. The same will happen with every later bundle change, because TestFlight and App Store users keep old builds (each TestFlight build lives 90 days on its own clock, [Apple forums](https://developer.apple.com/forums/thread/702282)). Item 15's handshake tells the app what the *server* can do. Nothing tells the server what the *app* can render.
+
+**What.**
+- OptiPlex: each clip in the bundle lists the features it needs (`needs: ["pieces"]`, `["cold_open"]`), and the bundle has `min_features`. It's still additive, so web and old readers keep working.
+- App: one list of features this build can render. A clip that needs one it can't render shows "Update TiffTok to export this Reel" with a TestFlight / App Store link, and Save all and Post skip it with a count. Never a silent wrong render.
+- One test per side: a bundle fixture with `needs: ["pieces"]` against an app that doesn't list it.
+
+**Saves** one re-export and repost per Reel that would otherwise go out wrong: a few minutes per episode for as long as the app lags the server, and protection against a public user posting a broken Reel. **Public:** blocker (public users won't all update). **Conf:** H. **Size:** S. **Where:** OptiPlex (`server/clipworker` bundle), app (`TiffTokCore` bundle decoding). **Reuses:** the plain feature-flag pattern; no library.
 
 ## Rejected
 
