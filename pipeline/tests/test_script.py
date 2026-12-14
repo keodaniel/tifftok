@@ -165,6 +165,114 @@ def test_clips_from_script_shape():
     assert S.clips_from_script({"reels": [{"id": "r1", "start": 1, "end": 30, "decision": "skip"}]}) == []
 
 
+
+# --- reels v2: skip, cold open, payoff, scores, opener ---------------------------------
+def v2(**kw):
+    return reply(tangents=[], reels=[dict({"from": 50, "to": 62, "score": 80}, **kw)])
+
+
+def test_parse_maps_skip_and_cold_open_to_gap_midpoints():
+    sc = S.parse(v2(skip=[{"from": 54, "to": 56}], cold_open={"from": 58, "to": 59, "mode": "move"},
+                    payoff="You will stop overtraining", scores={"standalone": 9, "hook": 0, "relevance": "3", "bogus": 5}),
+                 SENTS, cfg_for())
+    r = sc["reels"][0]
+    a, b = r["skip"][0]
+    assert a == round(max(SENTS[54].start - 0.3, (SENTS[53].end + SENTS[54].start) / 2), 3)
+    assert b == round(min(SENTS[56].end + 0.3, (SENTS[56].end + SENTS[57].start) / 2), 3)
+    assert SENTS[54].start - a <= reel_pad() and b - SENTS[56].end <= reel_pad()
+    assert r["cold_open"] == {"start": round(max(SENTS[58].start - 0.3, (SENTS[57].end + SENTS[58].start) / 2), 3),
+                              "end": round(min(SENTS[59].end + 0.3, (SENTS[59].end + SENTS[60].start) / 2), 3), "mode": "move"}
+    assert r["payoff"] == "You will stop overtraining"
+    assert r["scores"] == {"standalone": 5, "hook": 1, "relevance": 3}
+
+
+def reel_pad():
+    from podclip import reel
+    return reel.EDGE_PAD + 1e-9
+
+
+def test_parse_old_style_reel_has_no_new_keys():
+    r = S.parse(v2(), SENTS, cfg_for())["reels"][0]
+    assert not {"skip", "cold_open", "payoff", "scores"} & set(r)
+    # junk items are ignored, mode defaults to repeat
+    r = S.parse(v2(skip=["x", {"from": "a"}], cold_open={"from": 55, "to": 55, "mode": "weird"}), SENTS, cfg_for())["reels"][0]
+    assert "skip" not in r and r["cold_open"]["mode"] == "repeat"
+
+
+def test_validate_keeps_good_skip_and_cold_open_and_drops_bad_ones():
+    cfg = cfg_for()
+    good = S.parse(v2(skip=[{"from": 54, "to": 56}], cold_open={"from": 58, "to": 59, "mode": "repeat"}), SENTS, cfg)
+    r = S.validate(good, SENTS, DUR, cfg)["reels"][0]
+    assert len(r["skip"]) == 1 and r["cold_open"]["mode"] == "repeat" and r["start"] == SENTS[50].start
+    # bad: skip on the first sentence, skip of one short sentence, cold open inside the skip, 3 skips
+    bad = S.parse(v2(skip=[{"from": 50, "to": 51}, {"from": 55, "to": 55}, {"from": 56, "to": 57},
+                           {"from": 58, "to": 59}, {"from": 60, "to": 61}],
+                    cold_open={"from": 56, "to": 57, "mode": "repeat"}), SENTS, cfg)
+    r = S.validate(bad, SENTS, DUR, cfg)["reels"][0]
+    assert r["id"] and r["start"] == SENTS[50].start
+    assert len(r.get("skip", [])) <= 2
+    assert all(k[0] >= SENTS[50].end and k[1] <= SENTS[62].start for k in r.get("skip", []))
+    assert "cold_open" not in r
+    # a cold open at the very start is dropped, the reel stays
+    c = S.parse(v2(cold_open={"from": 50, "to": 50, "mode": "move"}), SENTS, cfg)
+    r = S.validate(c, SENTS, DUR, cfg)["reels"][0]
+    assert "cold_open" not in r and "skip" not in r
+
+
+def test_validate_70s_reel_with_15s_skip_survives_on_body_length():
+    cfg = cfg_for()                                       # max_len 60
+    sc = S.parse(v2(**{"to": 72}, skip=[{"from": 60, "to": 64}]), SENTS, cfg)
+    r = S.validate(sc, SENTS, DUR, cfg)["reels"][0]
+    from podclip import reel
+    assert r["end"] - r["start"] > 60 and reel.body_duration(r) <= 60 and len(r["skip"]) == 1
+    assert r["end"] == SENTS[72].end
+    # without the skip the same reel is trimmed to max_len
+    plain = S.validate(S.parse(v2(**{"to": 72}), SENTS, cfg), SENTS, DUR, cfg)["reels"][0]
+    assert plain["end"] - plain["start"] <= 60 and plain["end"] < SENTS[72].end
+
+
+def test_validate_too_short_body_drops_reel():
+    cfg = cfg_for()
+    sc = S.parse(v2(**{"to": 60}, skip=[{"from": 52, "to": 58}]), SENTS, cfg)   # 11 sentences ~ 33 s, minus ~18 s
+    assert S.validate(sc, SENTS, DUR, cfg)["reels"] == []
+
+
+def opener_sents(first="So"):
+    ws = make_words()
+    ws[5 * 50] = Word(ws[5 * 50].start, ws[5 * 50].end, first, ws[5 * 50].speaker)
+    return ws, sentences(ws)
+
+
+def test_validate_widens_start_when_reel_opens_badly():
+    cfg = cfg_for()
+    ws, ss = opener_sents("So")
+    r = S.validate(S.parse(v2(), ss, cfg), ss, ws[-1].end, cfg)["reels"][0]
+    assert r["start"] == ss[49].start and r["end"] == ss[62].end
+    # no room: leave the start alone
+    cfg = cfg_for(max_len=ss[62].end - ss[50].start + 1)
+    r = S.validate(S.parse(v2(), ss, cfg), ss, ws[-1].end, cfg)["reels"][0]
+    assert r["start"] == ss[50].start
+    # a fine opener is left alone
+    ws, ss = opener_sents("Stop")
+    assert S.validate(S.parse(v2(), ss, cfg_for()), ss, ws[-1].end, cfg_for())["reels"][0]["start"] == ss[50].start
+
+
+def test_clips_from_script_carries_v2_fields():
+    cfg = cfg_for()
+    sc = S.validate(S.parse(v2(**{"to": 66}, skip=[{"from": 54, "to": 56}], cold_open={"from": 58, "to": 59, "mode": "move"},
+                               payoff="P", scores={"hook": 4}), SENTS, cfg), SENTS, DUR, cfg)
+    c = S.clips_from_script(sc)[0]
+    r = sc["reels"][0]
+    assert c["skip"] == r["skip"] and c["cold_open"] == r["cold_open"] and c["payoff"] == "P" and c["scores"] == {"hook": 4}
+    assert c["start"] == round(r["start"] - 0.15, 3) and c["end"] == round(r["end"] + 0.35, 3)
+
+
+def test_prompt_has_reels_v2_rules():
+    p = S.build_prompt(SENTS, cfg_for(), None)
+    for s in ('"skip"', '"cold_open"', '"payoff"', '"scores"', "points back", "question that prompted", "spread"):
+        assert s in p
+
+
 # --- tighten ---------------------------------------------------------------------------
 def test_tighten_tangent_cut_and_restore():
     ws = make_words(40)
