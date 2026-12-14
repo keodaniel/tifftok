@@ -15,6 +15,8 @@ struct ScriptReviewView: View {
     @State private var showFeedback = false
     @State private var feedback = ""
     @State private var confirmApprove = false
+    @State private var editing = false
+    @StateObject private var noPlayback = EditorPlayback(player: nil)
 
     init(episodeId: String, bundleWords: [Word]?, onFinished: @escaping () -> Void = {}) {
         self.episodeId = episodeId
@@ -41,6 +43,7 @@ struct ScriptReviewView: View {
         .onDisappear { model.stopPolling() }
         .measuresEditTime(.script, episodeId: episodeId)
         .sheet(isPresented: $showFeedback) { feedbackSheet }
+        .fullScreenCover(isPresented: $editing) { editorScreen.environmentObject(auth) }
         .confirmationDialog("Approve this script?", isPresented: $confirmApprove, titleVisibility: .visible) {
             Button("Approve") { Task { await approve() } }
             Button("Cancel", role: .cancel) {}
@@ -133,27 +136,69 @@ struct ScriptReviewView: View {
     }
 
     private func transcriptSection(_ script: ScriptDoc) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Transcript").font(.headline)
-            if model.canEdit && !script.tangents.isEmpty {
-                Text("Struck-through sections will be cut. Tap one to keep it or cut it.")
-                    .font(.caption).foregroundStyle(Theme.secondaryText)
-            }
-            if model.rows.isEmpty {
-                Text(model.transcriptMissing ? "The transcript isn't available." : "Loading the transcript…")
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Transcript", systemImage: "text.alignleft").font(.headline)
+            if script.tangents.isEmpty {
+                Text("The AI didn't find anything off-topic to cut.")
                     .font(.subheadline).foregroundStyle(Theme.secondaryText)
-                ForEach(script.tangents) { t in
-                    tangentLabel(t)
-                }
             } else {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(model.rows) { row in
-                        transcriptRow(row)
-                    }
+                Text(script.tangents.count == 1 ? "The AI suggests cutting 1 off-topic section. Tap it to keep it."
+                     : "The AI suggests cutting \(script.tangents.count) off-topic sections. Tap one to keep it.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                ForEach(script.tangents) { t in tangentLabel(t) }
+            }
+            Button { editing = true } label: {
+                HStack {
+                    Image(systemName: "text.cursor")
+                    Text(model.canEdit ? "Read and edit the transcript" : "Read the transcript")
                 }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(model.document.isEmpty)
+            .opacity(model.document.isEmpty ? 0.5 : 1)
+            .accessibilityIdentifier("openScriptEditor")
+            if model.document.isEmpty {
+                Text(model.transcriptMissing ? "The transcript isn't available." : "Loading the transcript…")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    /// The script's transcript in the shared editor: struck-through sections are cut, green ones kept.
+    private var editorScreen: some View {
+        NavigationStack {
+            TranscriptEditor(
+                document: model.document,
+                styleVersion: model.styleVersion,
+                look: { model.look($0) },
+                actions: { model.actions(for: $0, episodeId: episodeId, auth: auth) },
+                playback: noPlayback,
+                undo: model.canEdit ? EditorUndo(
+                    canUndo: model.history.canUndo, canRedo: model.history.canRedo,
+                    undo: { Task { await model.undo(episodeId: episodeId, auth: auth) } },
+                    redo: { Task { await model.redo(episodeId: episodeId, auth: auth) } }) : nil,
+                onTapToken: { _ in },
+                selectionNote: { model.selectionNote(for: $0) ?? "" })
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Transcript")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { editing = false }.accessibilityIdentifier("editorDone")
+                }
+            }
+            .toolbarBackground(Theme.card, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+        }
+        .preferredColorScheme(.dark)
+        .readOnlyToast()
     }
 
     private func tangentLabel(_ t: ScriptTangent) -> some View {
@@ -172,41 +217,6 @@ struct ScriptReviewView: View {
         }
         .buttonStyle(.plain)
         .disabled(!model.canEdit)
-    }
-
-    @ViewBuilder private func transcriptRow(_ row: ScriptRow) -> some View {
-        let tangent = model.tangent(row.tangentId)
-        let cut = tangent?.isCut ?? false
-        VStack(alignment: .leading, spacing: 4) {
-            if row.startsTangent, let tangent {
-                tangentLabel(tangent)
-                if !tangent.reason.isEmpty {
-                    Text(tangent.reason).font(.caption2).foregroundStyle(Theme.secondaryText)
-                }
-            }
-            HStack(alignment: .top, spacing: 8) {
-                Text(formatDuration(row.paragraph.start))
-                    .font(.caption2.monospacedDigit()).foregroundStyle(Theme.secondaryText)
-                    .frame(width: 44, alignment: .leading)
-                Text(row.paragraph.text)
-                    .font(.subheadline)
-                    .strikethrough(cut)
-                    .foregroundStyle(cut ? Color.white.opacity(0.4) : Color.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let tangent, model.canEdit {
-                    Task { await model.toggle(tangent.id, episodeId: episodeId, auth: auth) }
-                }
-            }
-        }
-        .padding(.leading, tangent == nil ? 0 : 8)
-        .overlay(alignment: .leading) {
-            if tangent != nil {
-                Rectangle().fill(cut ? Color.red.opacity(0.6) : Theme.highlight.opacity(0.6)).frame(width: 2)
-            }
-        }
     }
 
     private func chaptersSection(_ script: ScriptDoc) -> some View {

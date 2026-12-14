@@ -108,6 +108,7 @@ final class DemoEpisode {
     var editMeta: DemoJSON?
     var editCuts: [Any] = []
     var restored: [Any] = []
+    var added: [Any] = []
     var parts = Set<Int>()
     var mouthSent = false
 
@@ -478,12 +479,15 @@ final class DemoStore: @unchecked Sendable {
             return DemoReply.ok([
                 "status": ep.fields["edit_status"] ?? "none", "stage": NSNull(), "error": NSNull(),
                 "profile": "balanced", "meta": (ep.editMeta as Any?) ?? NSNull(), "cuts": ep.editCuts,
-                "restored": ep.restored, "video": false, "srt": false, "generation": 0,
+                "restored": ep.restored, "added": ep.added, "video": false, "srt": false, "generation": 0,
             ])
         case ("PATCH", "edit"):
             if let meta = json["meta"] as? DemoJSON { ep.editMeta = meta }
             if let restored = json["restored"] as? [Any] { ep.restored = restored }
+            if let added = json["added"] as? [Any] { ep.added = added }
             return DemoReply.ok(["ok": true])
+        case ("POST", "clips"):
+            return makeClip(ep, json)
         case ("POST", "reprocess"):
             let mode = json["mode"] as? String ?? "clips"
             ep.fields["status"] = "processing"
@@ -558,6 +562,18 @@ final class DemoStore: @unchecked Sendable {
                 script[key] = items
             }
         }
+        if let add = json["add_reel"] as? DemoJSON {
+            guard ep.fields["script_status"] as? String == "proposed" else {
+                return DemoReply.failure(409, "The script is not waiting for review")
+            }
+            var reels: [Any] = script["reels"] as? [Any] ?? []
+            let reel: DemoJSON = [
+                "id": "u\(reels.count + 1)", "start": add["start"] ?? 0, "end": add["end"] ?? 0,
+                "title": add["title"] ?? "", "hook": "", "reason": "Added by you", "decision": "make", "score": NSNull(),
+            ]
+            reels.append(reel)
+            script["reels"] = reels
+        }
         if let title = json["title"] as? String { script["title"] = title }
         if let chapters = json["chapters"] as? [Any] { script["chapters"] = chapters }
         doc["script"] = script
@@ -584,6 +600,22 @@ final class DemoStore: @unchecked Sendable {
     }
 
     // MARK: Clips
+
+    /// POST /api/episodes/:id/clips: a clip made from a transcript selection (task 24).
+    private func makeClip(_ ep: DemoEpisode, _ json: DemoJSON) -> DemoReply {
+        let start: Double = (json["start_s"] as? Double) ?? Double(json["start_s"] as? Int ?? 0)
+        let end: Double = (json["end_s"] as? Double) ?? Double(json["end_s"] as? Int ?? 0)
+        guard end - start >= 5, end - start <= 120 else { return DemoReply.failure(400, "Length must be 5 to 120 seconds") }
+        let n = ep.clips.count + 1
+        let clip: DemoJSON = [
+            "id": "\(ep.id)-m\(n)", "key": "m\(n)", "start_s": start, "end_s": end,
+            "title": json["title"] ?? "", "hook": "", "caption": "", "category": "other", "score": NSNull(),
+            "layout": "active_speaker", "reason": "Made from the transcript", "decision": NSNull(),
+            "subtitle_overrides": [String: String](), "render_status": NSNull(), "version": 1, "has_poster": false,
+        ]
+        ep.clips.append(clip)
+        return DemoReply.ok(["clip": clip], status: 201)
+    }
 
     private func patchClip(_ clipId: String, _ json: DemoJSON) -> DemoReply {
         for ep in episodes {

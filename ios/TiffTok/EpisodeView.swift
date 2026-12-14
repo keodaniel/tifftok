@@ -406,7 +406,7 @@ struct EpisodeView: View {
     @ViewBuilder private var fullTab: some View {
         if isAudio, let bundle = model.bundle {
             FullEpisodeView(episodeId: summary.id, assetId: assetId, bundle: bundle, showId: showId,
-                            names: hostNames)
+                            names: hostNames, onClipsChanged: { reload() })
                 .id(summary.id)
         } else if isAudio && model.bundleNotReady {
             if needsScriptReview {

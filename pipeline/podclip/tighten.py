@@ -63,8 +63,9 @@ def _gap_rms(levels: dict, a: float, b: float) -> float | None:
 
 
 def tighten(words: list, levels: dict, profile: str = "balanced", restored=frozenset(), tangents=None,
-            vad=None, auto_apply: bool = True, retakes: bool = True) -> dict:
-    """`vad`: speech segments `[[s, e], ...]` in source seconds, or None when the voice check did not run."""
+            vad=None, auto_apply: bool = True, retakes: bool = True, added=None) -> dict:
+    """`vad`: speech segments `[[s, e], ...]` in source seconds, or None when the voice check did not run.
+    `added`: manual cuts `[{"id", "start", "end"}, ...]` from the editor; they become kind "manual" cuts."""
     if profile not in PROFILES:
         raise ValueError(f"unknown profile {profile!r}; use one of {', '.join(PROFILES)}")
     restored = set(restored)
@@ -265,13 +266,26 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
         clean.append(c)
     cuts = clean
 
-    # --- keep = complement of active cuts; merge pieces < MIN_PIECE by dropping an adjacent cut
+    # --- manual cuts from the phone's editor: ids are fixed, never merged or dropped
+    for m in sorted(added or [], key=lambda m: (m["start"], m["end"])):
+        a, b = max(0.0, float(m["start"])), min(float(m["end"]), src_dur)
+        if not b > a:
+            continue
+        inside = [w.text for w in ws if a <= (w.start + w.end) / 2 <= b]
+        cuts.append({"id": str(m["id"]), "start": round(a, 3), "end": round(b, 3), "kind": "manual",
+                     "text": " ".join(inside).strip(), "restored": False, "tier": "auto", "why": "Cut by you"})
+    cuts.sort(key=lambda c: c["start"])
+
+    # --- keep = complement of active cuts (manual ones may overlap others); merge pieces < MIN_PIECE by
+    # dropping an adjacent automatic cut
     def complement(active: list[dict]) -> list[list[float]]:
         out, t = [], 0.0
-        for c in active:
-            out.append([t, c["start"]])
-            t = c["end"]
-        out.append([t, src_dur])
+        for c in sorted(active, key=lambda c: c["start"]):
+            if c["start"] > t:
+                out.append([t, c["start"]])
+            t = max(t, c["end"])
+        if src_dur > t:
+            out.append([t, src_dur])
         return [p for p in out if p[1] - p[0] > 1e-6]
 
     while True:
@@ -280,14 +294,19 @@ def tighten(words: list, levels: dict, profile: str = "balanced", restored=froze
         t = 0.0
         for c in active:
             pieces.append([t, c["start"]])
-            t = c["end"]
+            t = max(t, c["end"])
         pieces.append([t, src_dur])
-        short = next((n for n, p in enumerate(pieces) if p[1] - p[0] < MIN_PIECE and len(pieces) > 1), None)
-        if short is None:
+        drop = None
+        for p in pieces:
+            if p[1] - p[0] >= MIN_PIECE or p[1] < p[0] or len(pieces) < 2:  # p[1] < p[0]: covered by a longer cut
+                continue
+            adj = [c for c in active if c["kind"] != "manual" and (abs(c["end"] - p[0]) < 1e-6 or abs(c["start"] - p[1]) < 1e-6)]
+            if adj:
+                drop = min(adj, key=lambda c: c["end"] - c["start"])
+                break
+        if drop is None:
             break
-        adj = [n for n in (short - 1, short) if 0 <= n < len(active)]
-        drop = min(adj, key=lambda n: active[n]["end"] - active[n]["start"])
-        cuts.remove(active[drop])
+        cuts.remove(drop)
 
     keep = E.normalise(complement([c for c in cuts if not c["restored"]]))
     return {"profile": profile, "source_duration": round(src_dur, 3),

@@ -1,13 +1,6 @@
 import SwiftUI
 import TiffTokCore
 
-/// One word of the transcript as the editor shows it.
-private struct EditorWord: Identifiable {
-    let id: Int          // index in the whole transcript
-    let word: Word
-    let clipIndex: Int?  // index within the clip's words, nil when outside the clip
-}
-
 struct ClipEditorView: View {
     @ObservedObject var model: ClipFeedModel
     let clipId: String
@@ -24,6 +17,11 @@ struct ClipEditorView: View {
     @State private var trimNote: String?
     @State private var editingIndex: Int?
     @State private var editingText = ""
+    /// The words around the clip, laid out once (task 24's shared editor).
+    @State private var document: TranscriptDocument
+    @State private var styleVersion = 0
+    @State private var history = EditHistory<ClipSettings>()
+    @StateObject private var noPlayback = EditorPlayback(player: nil)
     @AppStorage(ReelsOverlaySetting.key) private var showOverlay = false
 
     init(model: ClipFeedModel, clipId: String) {
@@ -33,6 +31,11 @@ struct ClipEditorView: View {
         _settings = State(initialValue: state?.settings
             ?? ClipSettings(start: 0, end: 0, layout: "active_speaker", hook: "", overrides: [:]))
         _caption = State(initialValue: state?.caption ?? "")
+        let start: Double = state?.settings.start ?? 0
+        let end: Double = state?.settings.end ?? 0
+        let lo: Double = max(0, start - 45)
+        let hi: Double = end + 45
+        _document = State(initialValue: TranscriptDocument(words: model.bundle.transcript, window: lo...hi))
     }
 
     private var original: ClipState? { model.clip(clipId) }
@@ -94,6 +97,7 @@ struct ClipEditorView: View {
         .preferredColorScheme(.dark)
         .readOnlyToast()
         .measuresEditTime(.clipEditor, episodeId: model.episodeId)
+        .onChange(of: settings) { _, _ in styleVersion &+= 1 }
         .task(id: settings) {
             // Rebuild the preview shortly after the last change.
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -159,63 +163,81 @@ struct ClipEditorView: View {
 
     // MARK: Words
 
-    private var editorWords: [EditorWord] {
-        let all = model.bundle.transcript
-        let lo = settings.start - 15
-        let hi = settings.end + 15
-        let inClip = CaptionLines.clipWords(all, start: settings.start, end: settings.end)
-        var index: [String: Int] = [:]
-        for (i, w) in inClip.enumerated() { index["\(w.start)-\(w.end)"] = i }
-        var out: [EditorWord] = []
-        for (i, w) in all.enumerated() where w.end >= lo && w.start <= hi {
-            out.append(EditorWord(id: i, word: w, clipIndex: index["\(w.start)-\(w.end)"]))
-        }
-        return out
-    }
-
     private var wordsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Words").font(.subheadline.weight(.semibold))
-            Text("Tap a word to start or end the clip there. Press and hold to fix its subtitle.")
+            Text("Select words to start or end the clip there, use them as the whole clip, or fix a subtitle.")
                 .font(.caption).foregroundStyle(Theme.secondaryText)
             if let trimNote {
                 Text(trimNote).font(.caption).foregroundStyle(.orange)
             }
-            FlowLayout(spacing: 6, lineSpacing: 8) {
-                ForEach(editorWords) { item in wordView(item) }
-            }
+            TranscriptEditor(
+                document: document,
+                styleVersion: styleVersion,
+                look: look,
+                actions: actions,
+                playback: noPlayback,
+                undo: EditorUndo(canUndo: history.canUndo, canRedo: history.canRedo, undo: undo, redo: redo),
+                initialToken: document.tokenAt(time: settings.start),
+                onTapToken: { _ in })
+            .frame(height: 380)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.08)))
         }
     }
 
-    private func shownText(_ item: EditorWord) -> String {
-        guard let o = settings.overrides[String(item.id)] else { return item.word.text }
-        return o
+    private func look(_ t: EditorToken) -> TokenLook {
+        let inside = t.mid >= settings.start && t.mid < settings.end
+        let key = t.wordIndex.map(String.init) ?? ""
+        let override = settings.overrides[key]
+        return TokenLook(mark: .kept, dimmed: !inside, edited: override != nil && override != "", hidden: override == "")
     }
 
-    private func wordView(_ item: EditorWord) -> some View {
-        let inside = item.clipIndex != nil
-        let hidden = settings.overrides[String(item.id)]?.isEmpty ?? false
-        let edited = settings.overrides[String(item.id)] != nil
-        let text = hidden ? item.word.text : shownText(item)
-        return Menu {
-            Button("Start here") { trimStart(item.id) }
-            Button("End here") { trimEnd(item.id) }
-            if inside {
-                Button("Edit subtitle") { beginEdit(item.id, current: shownText(item)) }
-            }
-        } label: {
-            Text(text)
-                .font(.callout)
-                .strikethrough(hidden)
-                .foregroundStyle(inside ? Color.white : Theme.secondaryText.opacity(0.7))
-                .padding(.horizontal, 6).padding(.vertical, 4)
-                .background(
-                    (edited ? Theme.highlight.opacity(0.35) : (inside ? Theme.card : Color.clear)),
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    private func actions(_ r: ClosedRange<Int>) -> [EditorAction] {
+        let words = document.words(in: r)
+        guard let first = words.first, let last = words.last,
+              let a = first.wordIndex, let b = last.wordIndex else { return [] }
+        var out: [EditorAction] = [
+            EditorAction(id: "start", title: "Start here", icon: "arrow.right.to.line") { change { trimStart(a) } },
+            EditorAction(id: "end", title: "End here", icon: "arrow.left.to.line") { change { trimEnd(b) } },
+        ]
+        let length: Double = last.end - first.start
+        if words.count > 1, length >= ClipTrim.minLength, length <= ClipTrim.maxLength {
+            out.append(EditorAction(id: "use", title: "Use as clip", icon: "crop", tint: Theme.highlight) {
+                change {
+                    settings.start = first.start
+                    settings.end = last.end
+                    trimNote = nil
+                }
+            })
         }
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            if inside { beginEdit(item.id, current: shownText(item)) }
-        })
+        if words.count == 1, first.mid >= settings.start, first.mid < settings.end {
+            out.append(EditorAction(id: "fix", title: "Fix word", icon: "character.cursor.ibeam") {
+                beginEdit(a, current: shownText(a))
+            })
+        }
+        return out
+    }
+
+    /// Runs a change to the settings so it can be undone.
+    private func change(_ body: () -> Void) {
+        let before = settings
+        body()
+        if settings != before { history.record(before) }
+    }
+
+    private func undo() {
+        if let prev = history.undo(from: settings) { settings = prev }
+    }
+
+    private func redo() {
+        if let next = history.redo(from: settings) { settings = next }
+    }
+
+    private func shownText(_ index: Int) -> String {
+        if let o = settings.overrides[String(index)] { return o }
+        let all = model.bundle.transcript
+        return index < all.count ? all[index].text : ""
     }
 
     private func trimStart(_ i: Int) {
@@ -246,6 +268,7 @@ struct ClipEditorView: View {
 
     private func commitSubtitle() {
         guard let i = editingIndex else { return }
+        history.record(settings)
         let all = model.bundle.transcript
         let trimmed = editingText.trimmingCharacters(in: .whitespaces)
         if i < all.count, trimmed == all[i].text {
@@ -257,7 +280,10 @@ struct ClipEditorView: View {
     }
 
     private func resetSubtitle() {
-        if let i = editingIndex { settings.overrides.removeValue(forKey: String(i)) }
+        if let i = editingIndex, settings.overrides[String(i)] != nil {
+            history.record(settings)
+            settings.overrides.removeValue(forKey: String(i))
+        }
         editingIndex = nil
     }
 

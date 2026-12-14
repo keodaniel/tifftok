@@ -1,0 +1,102 @@
+import XCTest
+
+/// Task 24: the one transcript editor on the full episode, the script and the clip editor.
+final class EditorTests: DemoUITestCase {
+    /// Long-presses points in the transcript until a word is selected and the action bar shows.
+    @MainActor
+    private func selectAWord(_ text: XCUIElement) -> Bool {
+        let points: [CGVector] = [
+            CGVector(dx: 0.35, dy: 0.12), CGVector(dx: 0.5, dy: 0.2), CGVector(dx: 0.3, dy: 0.3),
+            CGVector(dx: 0.6, dy: 0.4), CGVector(dx: 0.4, dy: 0.5),
+        ]
+        for p in points {
+            text.coordinate(withNormalizedOffset: p).press(forDuration: 1.1)
+            if element("selectionNote").waitForExistence(timeout: 3) { return true }
+        }
+        return false
+    }
+
+    @MainActor
+    func testFullEpisodeEditor() {
+        launch()
+        openEpisode("demo-done")
+        XCTAssertTrue(waitFor("clipEdit", timeout: 180), "the clip feed never appeared")
+        let tab = app.buttons["Full episode"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "tab missing")
+        tab.tap()
+        XCTAssertTrue(waitFor("openTranscriptEditor", timeout: 60), "no way into the editor")
+        waitForSpinnersToStop()
+        pause(1)
+        shot("20-full-episode-transcript-card")
+        tapScrolling("openTranscriptEditor")
+
+        XCTAssertTrue(waitFor("transcriptText", timeout: 30), "the editor never opened")
+        let totals = element("editorTotals")
+        XCTAssertTrue(totals.waitForExistence(timeout: 10))
+        pause(2)
+        shot("21-editor")
+
+        let text = element("transcriptText")
+        XCTAssertTrue(selectAWord(text), "selecting a word never showed the action bar")
+        pause(1)
+        shot("22-editor-selection")
+
+        let before = totals.label
+        let cut = element("editorAction-cut")
+        if cut.exists {
+            cut.tap()
+            XCTAssertTrue(waitUntil(10) { totals.label != before }, "cutting a word didn't change the total")
+            pause(1)
+            shot("23-editor-after-cut")
+            element("editorUndo").tap()
+            XCTAssertTrue(waitUntil(10) { totals.label == before }, "undo didn't bring the total back")
+        } else {
+            // The word was already cut: put it back instead.
+            XCTAssertTrue(element("editorAction-restore").exists, "neither Cut nor Put back offered")
+            element("editorAction-restore").tap()
+            XCTAssertTrue(waitUntil(10) { totals.label != before }, "putting a word back didn't change the total")
+            shot("23-editor-after-cut")
+        }
+        element("editorDone").tap()
+    }
+
+    @MainActor
+    func testScriptEditor() {
+        launch()
+        openEpisode("demo-review")
+        XCTAssertTrue(waitFor("scriptBanner", timeout: 30), "the script banner is missing")
+        element("scriptBanner").tap()
+        XCTAssertTrue(waitFor("scriptApprove", timeout: 30), "the script review never loaded")
+        tapScrolling("openScriptEditor")
+        XCTAssertTrue(waitFor("transcriptText", timeout: 30), "the editor never opened")
+        pause(2)
+        shot("24-script-editor")
+        if selectAWord(element("transcriptText")) {
+            pause(1)
+            shot("25-script-editor-selection")
+        }
+        element("editorDone").tap()
+    }
+
+    @MainActor
+    func testClipEditorWords() {
+        launch()
+        openEpisode("demo-done")
+        XCTAssertTrue(waitFor("clipEdit", timeout: 180), "the clip feed never appeared")
+        waitForSpinnersToStop()
+        element("clipEdit").tap()
+        XCTAssertTrue(waitFor("clipEditorSave", timeout: 30), "the clip editor never opened")
+        let text = element("transcriptText")
+        var tries = 0
+        while !text.isHittable && tries < 4 {
+            app.swipeUp()
+            tries += 1
+        }
+        pause(1)
+        shot("26-clip-editor-words")
+        if selectAWord(text) {
+            pause(1)
+            shot("27-clip-editor-selection")
+        }
+    }
+}

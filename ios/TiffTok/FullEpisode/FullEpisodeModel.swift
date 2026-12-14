@@ -10,26 +10,6 @@ struct ChapterRow: Identifiable, Equatable {
     var title: String
 }
 
-struct TranscriptWord: Equatable {
-    let index: Int
-    let text: String
-    let start: Double
-    /// The cut this word belongs to (filler or off-topic stretch), if any.
-    let cutId: String?
-}
-
-enum TranscriptItem {
-    case word(TranscriptWord)
-    case pause(Cut)
-}
-
-struct TranscriptParagraph: Identifiable {
-    let id: Int
-    let speaker: String?
-    let start: Double
-    var items: [TranscriptItem]
-}
-
 struct MetaDraft: Equatable {
     var title: String
     var summary: String
@@ -72,11 +52,24 @@ final class FullEpisodeModel: ObservableObject {
     let names: HostNames
 
     // Cuts and the edit
-    @Published private(set) var restored: Set<String> = [] { didSet { keep = computeKeep() } }
-    /// Keep ranges (source seconds) after the user's restores.
+    /// What the user put back and cut themselves (task 24). Every change goes through `apply`, so it can be undone.
+    @Published private(set) var decisions = EditDecisions() { didSet { decisionsChanged() } }
+    /// Keep ranges (source seconds) after the user's decisions.
     @Published private(set) var keep: [[Double]] = []
-    @Published private(set) var paragraphs: [TranscriptParagraph] = []
-    @Published private(set) var cuts: [Cut] { didSet { keep = computeKeep() } }
+    @Published private(set) var cuts: [Cut] { didSet { decisionsChanged() } }
+    /// The transcript laid out for the editor; built once per transcript and set of pauses.
+    @Published private(set) var document = TranscriptDocument(words: [])
+    /// Bumped on every change to the decisions, so the editor restyles.
+    @Published private(set) var styleVersion = 0
+    @Published private(set) var history = EditHistory<EditDecisions>()
+    private(set) var cutIndex = CutIndex(cut: [], kept: [])
+    /// Plays the edited cut for the editor; its clock runs on edited time.
+    private(set) lazy var playback: EditorPlayback = EditorPlayback(
+        player: player,
+        toSource: { [weak self] t in self.map { EditMath.editedToSource(t, keep: $0.keep) } ?? t },
+        toPlayer: { [weak self] t in self.map { EditMath.sourceToEdited(t, keep: $0.keep) } ?? t })
+    /// Keep ranges the current preview was built from (to hold the playhead on the same words after a change).
+    private var builtKeep: [[Double]] = []
     @Published var message: String?
 
     // Meta draft
@@ -118,10 +111,10 @@ final class FullEpisodeModel: ObservableObject {
         self.bundle = bundle
         self.names = names
         self.cuts = bundle.edit?.cuts ?? []
-        self.restored = Self.flaggedRestored(cuts)
-        self.keep = computeKeep()
+        self.decisions = EditDecisions(restored: Self.flaggedRestored(cuts))
+        decisionsChanged()
         applyMeta(bundle.meta)
-        rebuildParagraphs()
+        rebuildDocument()
     }
 
     private var draft: MetaDraft {
@@ -137,14 +130,10 @@ final class FullEpisodeModel: ObservableObject {
         bundle.edit?.sourceDuration ?? bundle.episode.duration ?? bundle.transcript.last?.end ?? 0
     }
 
-    private func computeKeep() -> [[Double]] {
-        let base: [[Double]] = bundle.edit?.keep ?? []
-        // Start from the keep ranges without any cut, then add the ones that are restored.
-        var trimmed: [[Double]] = base
-        for c in cuts { trimmed = Self.subtract(trimmed, from: c.start, to: c.end) }
-        var plain: [Cut] = cuts
-        for i in plain.indices { plain[i].restored = false }
-        return EditMath.applyingRestored(keep: trimmed, cuts: plain, restored: restored)
+    private func decisionsChanged() {
+        keep = decisions.keep(base: bundle.edit?.keep ?? [], suggested: cuts)
+        cutIndex = CutIndex(suggested: cuts, decisions: decisions)
+        styleVersion &+= 1
     }
 
     var editedDuration: Double { EditMath.duration(keep) }
@@ -160,19 +149,6 @@ final class FullEpisodeModel: ObservableObject {
         Set(cuts.filter { $0.restored == true }.map { $0.id })
     }
 
-    private static func subtract(_ ranges: [[Double]], from a: Double, to b: Double) -> [[Double]] {
-        var out: [[Double]] = []
-        for r in ranges {
-            if r[1] <= a || r[0] >= b {
-                out.append(r)
-                continue
-            }
-            if r[0] < a { out.append([r[0], a]) }
-            if r[1] > b { out.append([b, r[1]]) }
-        }
-        return out
-    }
-
     // MARK: Loading
 
     /// Fetches restores and meta edits from the server.
@@ -185,12 +161,14 @@ final class FullEpisodeModel: ObservableObject {
             if bundle.edit == nil, let serverCuts = state.cuts, !serverCuts.isEmpty {
                 cuts = serverCuts
             }
-            restored = Set(state.restored).union(Self.flaggedRestored(cuts))
+            if !history.canUndo {
+                decisions = EditDecisions(restored: Set(state.restored).union(Self.flaggedRestored(cuts)), added: state.added)
+            }
             if !metaDirty, let meta = state.meta, meta.title != nil || meta.summary != nil {
                 applyMeta(meta)
             }
             rawMeta = state.rawMeta
-            rebuildParagraphs()
+            rebuildDocument()
             scheduleRebuild()
         } catch is CancellationError {
             return
@@ -218,79 +196,111 @@ final class FullEpisodeModel: ObservableObject {
 
     // MARK: Transcript
 
-    private func rebuildParagraphs() {
-        let words = bundle.transcript
-        let wordCuts: [Cut] = cuts.filter { $0.kind != "pause" }.sorted { $0.start < $1.start }
-        let pauses: [Cut] = cuts.filter { $0.kind == "pause" }.sorted { $0.start < $1.start }
-        var pauseIdx = 0
-        var out: [TranscriptParagraph] = []
-        var items: [TranscriptItem] = []
-        var speaker: String?
-        var paraStart: Double = 0
-        var wordsInPara = 0
-        var prevEnd: Double = 0
-
-        func flush() {
-            if !items.isEmpty {
-                out.append(TranscriptParagraph(id: out.count, speaker: speaker, start: paraStart, items: items))
+    private func rebuildDocument() {
+        let pauses: [Cut] = cuts.filter { $0.kind == "pause" }
+        document = TranscriptDocument(words: bundle.transcript, pauses: pauses) { [names, bundle] label in
+            guard let label, !label.isEmpty else { return nil }
+            switch bundle.setup?.voices?[label] {
+            case "left": return names.left
+            case "right": return names.right
+            default: return nil
             }
-            items = []
-            wordsInPara = 0
         }
-
-        for (i, w) in words.enumerated() {
-            let text = w.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { continue }
-            let changedSpeaker: Bool = !items.isEmpty && w.speaker != speaker
-            let longRun: Bool = wordsInPara >= 90 && (prevEnd + 0.4 < w.start || wordsInPara >= 160)
-            if changedSpeaker || longRun { flush() }
-            if items.isEmpty {
-                speaker = w.speaker
-                paraStart = w.start
-            }
-            while pauseIdx < pauses.count && pauses[pauseIdx].start < w.start - 0.005 {
-                if !items.isEmpty { items.append(.pause(pauses[pauseIdx])) }
-                pauseIdx += 1
-            }
-            let mid: Double = (w.start + w.end) / 2
-            var cutId: String?
-            for c in wordCuts {
-                if c.start > mid { break }
-                if mid < c.end { cutId = c.id; break }
-            }
-            items.append(.word(TranscriptWord(index: i, text: text, start: w.start, cutId: cutId)))
-            wordsInPara += 1
-            prevEnd = w.end
-        }
-        while pauseIdx < pauses.count {
-            if !items.isEmpty { items.append(.pause(pauses[pauseIdx])) }
-            pauseIdx += 1
-        }
-        flush()
-        paragraphs = out
     }
 
-    func isCutActive(_ id: String) -> Bool { !restored.contains(id) }
+    func look(_ token: EditorToken) -> TokenLook {
+        TokenLook(mark: cutIndex.mark(token))
+    }
 
-    /// Puts a cut back, or cuts it again. Saves in the background; undoes the change when saving fails.
-    func toggle(cutId: String, auth: AuthStore) {
+    /// The editor's actions for a selection.
+    func actions(for r: ClosedRange<Int>, auth: AuthStore, makeReel: @escaping (Double, Double, String) -> Void) -> [EditorAction] {
+        guard let span = document.timeRange(r) else { return [] }
+        let marks: [TokenMark] = document.tokens[r].map { cutIndex.mark($0) }
+        var out: [EditorAction] = []
+        if marks.contains(where: { $0 != .cut }) {
+            out.append(EditorAction(id: "cut", title: "Cut", icon: "scissors", tint: Color(red: 1, green: 0.45, blue: 0.45)) { [weak self] in
+                guard let self else { return }
+                self.apply(self.decisions.cutting(start: span.start, end: span.end, suggested: self.cuts), auth: auth)
+            })
+        }
+        if marks.contains(.cut) {
+            out.append(EditorAction(id: "restore", title: "Put back", icon: "arrow.uturn.backward.circle", tint: Color(red: 0.45, green: 0.9, blue: 0.55)) { [weak self] in
+                guard let self else { return }
+                self.apply(self.decisions.restoring(start: span.start, end: span.end, suggested: self.cuts), auth: auth)
+            })
+        }
+        let length = span.end - span.start
+        if length >= ClipTrim.minLength && length <= ClipTrim.maxLength {
+            let title = String(document.plainText(r).prefix(60))
+            out.append(EditorAction(id: "reel", title: "Make a Reel", icon: "sparkles.rectangle.stack", tint: Theme.highlight) {
+                makeReel(span.start, span.end, title)
+            })
+        }
+        out.append(EditorAction(id: "play", title: "Play", icon: "play.circle") { [weak self] in
+            self?.playback.seek(source: span.start)
+            self?.player.play()
+        })
+        return out
+    }
+
+    /// Makes a clip from a stretch of the transcript; it shows up on the Clips tab.
+    func makeReel(start: Double, end: Double, title: String, auth: AuthStore) async -> Bool {
+        if auth.blockedByReadOnly() { return false }
+        do {
+            _ = try await auth.makeClient().createClip(episodeId, start: start, end: end, title: title)
+            auth.showNotice("Reel added to Clips", icon: "sparkles.rectangle.stack")
+            return true
+        } catch {
+            auth.handle(error)
+            auth.showNotice(friendlyMessage(for: error), icon: "exclamationmark.triangle.fill")
+            return false
+        }
+    }
+
+    /// Applies a change from the editor: recorded for undo, saved in the background.
+    func apply(_ next: EditDecisions, auth: AuthStore) {
         if auth.blockedByReadOnly() { return }
-        let before = restored
-        if restored.contains(cutId) { restored.remove(cutId) } else { restored.insert(cutId) }
+        guard next != decisions else { return }
+        history.record(decisions)
+        decisions = next
+        save(auth: auth)
+    }
+
+    func undo(auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        guard let prev = history.undo(from: decisions) else { return }
+        decisions = prev
+        save(auth: auth)
+    }
+
+    func redo(auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        guard let next = history.redo(from: decisions) else { return }
+        decisions = next
+        save(auth: auth)
+    }
+
+    /// Puts a cut back, or cuts it again (a tap on a pause).
+    func toggle(cutId: String, auth: AuthStore) {
+        apply(decisions.toggling(cutId), auth: auth)
+    }
+
+    /// Saves shortly after the last change; on failure the change stays on the phone and the next change retries.
+    private func save(auth: AuthStore) {
         scheduleRebuild()
-        let ids = Array(restored)
+        let snapshot = decisions
         patchTask?.cancel()
         patchTask = Task { [weak self] in
-            guard let self else { return }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, let self else { return }
             do {
-                try await auth.makeClient().patchRestored(self.episodeId, restored: ids)
+                try await auth.makeClient().patchDecisions(self.episodeId, snapshot)
+                self.message = nil
             } catch is CancellationError {
                 return
             } catch {
                 auth.handle(error)
-                self.restored = before
-                self.message = "Couldn't save that change. Check your connection and try again."
-                self.scheduleRebuild()
+                self.message = "Couldn't save your last change. It's kept on this phone; check your connection."
             }
         }
     }
@@ -398,11 +408,15 @@ final class FullEpisodeModel: ObservableObject {
             if Task.isCancelled { return }
             let position = player.currentTime()
             let wasPlaying = player.rate > 0
+            // The same moment of the source, on the new edit's clock.
+            let oldKeep = builtKeep.isEmpty ? keep : builtKeep
+            let sourceAt: Double = position.isValid ? EditMath.editedToSource(position.seconds, keep: oldKeep) : 0
+            builtKeep = keep
             built = result
             player.replaceCurrentItem(with: result.makePlayerItem())
             if position.isValid && position.seconds > 0 {
                 let limit: Double = max(0, result.duration - 0.5)
-                let target: Double = min(position.seconds, limit)
+                let target: Double = min(EditMath.sourceToEdited(sourceAt, keep: keep), limit)
                 await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
             }
             if wasPlaying { player.play() }
