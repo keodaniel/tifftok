@@ -14,10 +14,13 @@ class DemoUITestCase: XCTestCase {
     /// Starts a fresh app. `fault`: offline, server500, slow, uploadfail. `reset` wipes saved upload state.
     @MainActor
     @discardableResult
-    func launch(fault: String? = nil, reset: Bool = true) -> XCUIApplication {
+    func launch(fault: String? = nil, reset: Bool = true, largeText: Bool = false) -> XCUIApplication {
         let application = XCUIApplication()
         var args: [String] = ["-demo"]
         if reset { args.append("-demo-reset") }
+        if largeText {
+            args.append(contentsOf: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        }
         application.launchArguments = args
         if let fault { application.launchEnvironment["PODCLIP_DEMO_FAULT"] = fault }
         application.launch()
@@ -55,6 +58,14 @@ class DemoUITestCase: XCTestCase {
     @MainActor
     func waitForSpinnersToStop(_ timeout: TimeInterval = 120) {
         _ = waitUntil(timeout) { app.activityIndicators.count == 0 }
+    }
+
+    /// Waits until every clip preview on screen has been built (no "Building preview" spinner left).
+    @MainActor
+    func waitForPreviewsReady(_ timeout: TimeInterval = 180) {
+        _ = waitUntil(timeout) {
+            !self.app.staticTexts["Building preview"].exists && self.app.activityIndicators.count == 0
+        }
     }
 
     @MainActor

@@ -175,9 +175,17 @@ enum ClipFrameDrawer {
         let bgZoom = CGAffineTransform(scaleX: fillScale, y: fillScale)
         let bgPlace = CGAffineTransform(translationX: out.midX, y: out.midY)
         let bgT = bgMove.concatenating(bgZoom).concatenating(bgPlace)
-        let background = display.clampedToExtent()
-            .transformed(by: bgT)
-            .applyingGaussianBlur(sigma: 40)
+        // Blur a quarter-size copy (sigma 10 there equals sigma 40 here), then scale it back up:
+        // the same soft background for a sixteenth of the pixels.
+        let down: CGFloat = 0.25
+        let smallOut = CGRect(x: 0, y: 0, width: out.width * down, height: out.height * down)
+        let smallT = bgT.concatenating(CGAffineTransform(scaleX: down, y: down))
+        let blurredSmall = display.clampedToExtent()
+            .transformed(by: smallT)
+            .applyingGaussianBlur(sigma: 10)
+            .cropped(to: smallOut)
+        let background = blurredSmall
+            .transformed(by: CGAffineTransform(scaleX: 1 / down, y: 1 / down))
             .cropped(to: out)
         let fitScale: CGFloat = out.width / w
         let fgHeight: CGFloat = h * fitScale

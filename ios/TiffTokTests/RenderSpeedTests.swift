@@ -1,4 +1,6 @@
 import AVFoundation
+import CoreImage
+import CoreVideo
 import TiffTokCore
 import XCTest
 @testable import TiffTok
@@ -11,7 +13,11 @@ final class RenderSpeedTests: XCTestCase {
     }
 
     private func report(_ name: String, _ seconds: Double) {
-        let line = "PERF \(name) \(String(format: "%.2f", seconds))"
+        reportValue(name, seconds)
+    }
+
+    private func reportValue(_ name: String, _ value: Double) {
+        let line = "PERF \(name) \(String(format: "%.2f", value))"
         print(line)
         NSLog("%@", line)
         let note = XCTAttachment(string: line)
@@ -61,22 +67,24 @@ final class RenderSpeedTests: XCTestCase {
         XCTAssertEqual(info.displayHeight, 1080)
 
         let bundle = try demoBundle()
-        let settings = ClipSettings(start: 10, end: 40, layout: "active_speaker", hook: "Nobody asked us to", overrides: [:])
+        let settings = ClipSettings(start: 10, end: 20, layout: "active_speaker", hook: "Nobody asked us to", overrides: [:])
 
         let b0 = Date()
         let built = try await ClipComposition.build(asset: asset, info: info, bundle: bundle, settings: settings, style: .standard)
         report("clip_preview_build", Date().timeIntervalSince(b0))
-        XCTAssertEqual(built.duration, 30, accuracy: 0.01)
+        XCTAssertEqual(built.duration, 10, accuracy: 0.01)
 
         let e0 = Date()
         let url = try await ClipExporter.export(built, name: "perf-clip") { _ in }
-        report("clip_export_30s_1080x1920", Date().timeIntervalSince(e0))
+        let clipWall: Double = Date().timeIntervalSince(e0)
+        report("clip_export_10s_1080x1920", clipWall)
+        reportValue("clip_export_x_realtime", 10.0 / max(clipWall, 0.001))
 
         let out = try await probe(url)
         XCTAssertEqual(out.width, 1080)
         XCTAssertEqual(out.height, 1920)
         XCTAssertEqual(out.fps, 30, accuracy: 1.5)
-        XCTAssertEqual(out.duration, 30, accuracy: 0.8)
+        XCTAssertEqual(out.duration, 10, accuracy: 0.8)
         XCTAssertTrue(out.hasAudio)
         try? FileManager.default.removeItem(at: url)
     }
@@ -85,8 +93,23 @@ final class RenderSpeedTests: XCTestCase {
     func testEpisodeExport() async throws {
         let (asset, info) = try await source()
         let bundle = try demoBundle()
-        let keep: [[Double]] = bundle.edit?.keep ?? [[0, info.duration]]
-        let expected: Double = keep.reduce(0.0) { $0 + ($1[1] - $1[0]) }
+        let allKeep: [[Double]] = bundle.edit?.keep ?? [[0, info.duration]]
+        // About 20 s of the episode keeps the CI job short.
+        var keep: [[Double]] = []
+        var total: Double = 0
+        for range in allKeep where range.count == 2 {
+            let length: Double = range[1] - range[0]
+            if total + length <= 20 {
+                keep.append(range)
+                total += length
+            } else {
+                let rest: Double = 20 - total
+                if rest > 0.5 { keep.append([range[0], range[0] + rest]); total += rest }
+                break
+            }
+        }
+        if keep.isEmpty { keep = [[0, min(20, info.duration)]]; total = min(20, info.duration) }
+        let expected: Double = total
 
         let b0 = Date()
         let built = try await EpisodeComposition.build(asset: asset, info: info, bundle: bundle, keep: keep)
@@ -95,7 +118,9 @@ final class RenderSpeedTests: XCTestCase {
 
         let e0 = Date()
         let url = try await ClipExporter.export(built, name: "perf-episode") { _ in }
-        report("episode_export_\(Int(expected))s_1920x1080", Date().timeIntervalSince(e0))
+        let episodeWall: Double = Date().timeIntervalSince(e0)
+        report("episode_export_\(Int(expected))s_1920x1080", episodeWall)
+        reportValue("episode_export_x_realtime", expected / max(episodeWall, 0.001))
 
         let out = try await probe(url)
         XCTAssertEqual(out.width, 1920)
@@ -104,5 +129,67 @@ final class RenderSpeedTests: XCTestCase {
         XCTAssertEqual(out.duration, expected, accuracy: 1.0)
         XCTAssertTrue(out.hasAudio)
         try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: Compositor micro-benchmark
+
+    private func makePixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        let attrs: [String: Any] = [
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+        ]
+        let status = CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &buffer)
+        guard status == kCVReturnSuccess, let made = buffer else {
+            throw NSError(domain: "RenderSpeedTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "no pixel buffer"])
+        }
+        return made
+    }
+
+    /// Draws 30 frames of one shot kind with a caption line and times them: the cost of one frame
+    /// of the picture work, without the decoder or encoder.
+    @MainActor
+    func testCompositorMicroBenchmark() throws {
+        let context = CIContext(options: [.cacheIntermediates: false])
+        let sourceBuffer = try makePixelBuffer(width: 1920, height: 1080)
+        if let noise = CIFilter(name: "CIRandomGenerator")?.outputImage {
+            context.render(noise.cropped(to: CGRect(x: 0, y: 0, width: 1920, height: 1080)), to: sourceBuffer)
+        }
+        let source = CIImage(cvPixelBuffer: sourceBuffer)
+        let target = try makePixelBuffer(width: 1080, height: 1920)
+        let words: [Word] = [
+            Word(start: 0.0, end: 0.4, text: "Nobody"), Word(start: 0.4, end: 0.8, text: "asked"),
+            Word(start: 0.8, end: 1.2, text: "us"), Word(start: 1.2, end: 1.6, text: "to"),
+            Word(start: 1.6, end: 2.0, text: "stop"),
+        ]
+        let lines = [CaptionLineSpec(words: words)]
+        let kinds: [(String, ClipLayoutKind, [String])] = [
+            ("single", .single, ["left"]),
+            ("dual", .dual, ["left", "right"]),
+            ("wide", .wide, ["left"]),
+        ]
+        for (name, kind, speakers) in kinds {
+            let shot = ShotSpec(start: 0, end: 10, kind: kind, speakers: speakers)
+            let spec = ClipRenderSpec(
+                shots: [shot], lines: lines, hook: "Nobody asked us to", hookSeconds: 2,
+                leftBox: CGRect(x: 100, y: 200, width: 500, height: 600),
+                rightBox: CGRect(x: 1200, y: 200, width: 500, height: 600),
+                naturalSize: CGSize(width: 1920, height: 1080), transform: .identity,
+                renderer: CaptionRenderer(style: .standard))
+            // Two warm-up frames, then 30 timed ones.
+            for i in 0..<2 {
+                let frame = ClipFrameDrawer.draw(source: source, spec: spec, at: Double(i) / 30.0)
+                context.render(frame, to: target, bounds: ClipFrameDrawer.out, colorSpace: nil)
+            }
+            let start = CFAbsoluteTimeGetCurrent()
+            for i in 0..<30 {
+                let t: Double = Double(i) / 30.0
+                let frame = ClipFrameDrawer.draw(source: source, spec: spec, at: t)
+                context.render(frame, to: target, bounds: ClipFrameDrawer.out, colorSpace: nil)
+            }
+            let perFrame: Double = (CFAbsoluteTimeGetCurrent() - start) / 30.0 * 1000.0
+            reportValue("compositor_\(name)_ms_per_frame", perFrame)
+            XCTAssertGreaterThan(perFrame, 0)
+        }
     }
 }

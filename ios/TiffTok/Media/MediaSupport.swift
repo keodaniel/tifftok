@@ -15,9 +15,9 @@ enum MediaError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .photosAccess:
-            return "TiffTok needs access to your videos. Allow it in Settings > TiffTok > Photos, then try again."
+            return "\(AppInfo.name) needs access to your videos. Allow it in Settings > \(AppInfo.name) > Photos, then try again."
         case .assetMissing:
-            return "TiffTok couldn't open that video. If it lives in iCloud, make sure you're online and try again."
+            return "\(AppInfo.name) couldn't open that video. If it lives in iCloud, make sure you're online and try again."
         case .noAudio:
             return "This video has no sound, so there is nothing to upload."
         case .noVideo:
@@ -25,7 +25,7 @@ enum MediaError: LocalizedError {
         case .fileGone:
             return "The prepared audio is gone. Pick the video again."
         case .readFailed:
-            return "TiffTok couldn't read this video. Try again, or pick it again."
+            return "\(AppInfo.name) couldn't read this video. Try again, or pick it again."
         }
     }
 }

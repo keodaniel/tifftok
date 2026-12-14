@@ -33,6 +33,8 @@ struct Pill: View {
     var body: some View {
         Text(text)
             .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
             .background(color.opacity(0.28), in: Capsule())
@@ -66,4 +68,70 @@ func parseDate(_ iso: String?) -> Date? {
     if let d = f.date(from: iso) { return d }
     f.formatOptions = [.withInternetDateTime]
     return f.date(from: iso)
+}
+
+/// A gentle pulse for placeholder content while something loads.
+struct Pulse: ViewModifier {
+    @State private var dim = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(dim ? 0.45 : 1)
+            .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: dim)
+            .onAppear { dim = true }
+    }
+}
+
+extension View {
+    func pulsing() -> some View { modifier(Pulse()) }
+}
+
+/// Friendly full-area state for something that failed to load, with a way forward.
+struct ErrorState: View {
+    var title: String = "Something went wrong"
+    let message: String
+    var retryTitle: String = "Try again"
+    let retry: () -> Void
+    var messageIdentifier: String = "errorMessage"
+    var retryIdentifier: String = "errorRetry"
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.highlight)
+            Text(title).font(.headline).multilineTextAlignment(.center)
+            Text(message)
+                .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
+                .accessibilityIdentifier(messageIdentifier)
+            Button(action: retry) {
+                Text(retryTitle).frame(maxWidth: 220)
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .frame(maxWidth: 220)
+            .padding(.top, 6)
+            .accessibilityIdentifier(retryIdentifier)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+}
+
+/// A dismissable one-line banner for a failed refresh when content is already on screen.
+struct ErrorBanner: View {
+    let message: String
+    let dismiss: () -> Void
+    var identifier: String = "errorBanner"
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Text(message).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(identifier)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").font(.footnote.weight(.semibold))
+            }
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
 }

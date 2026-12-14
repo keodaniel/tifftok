@@ -32,11 +32,18 @@ final class ClipFeedModel: ObservableObject {
     @Published var clips: [ClipState] = []
     @Published var video: VideoState = .loading
     @Published private(set) var previews: [String: BuiltClip] = [:]
+    /// Still frames shown while a preview builds, so a card is never an empty box.
+    @Published private(set) var posters: [String: UIImage] = [:]
+    /// Clips whose preview could not be built (the card offers Try again).
+    @Published private(set) var failedPreviews: Set<String> = []
     @Published var exportingId: String?
     @Published var exportProgress: Double = 0
     @Published var share: ShareItem?
     @Published var message: String?
 
+    /// Clips whose cards are on screen: their previews are rebuilt whenever they are cleared.
+    private var wanted: Set<String> = []
+    private var building: Set<String> = []
     private var asset: AVAsset?
     private var info: VideoInfo?
     let style: CaptionStyle
@@ -83,6 +90,8 @@ final class ClipFeedModel: ObservableObject {
         if fresh != clips {
             clips = fresh
             previews.removeAll()
+            posters.removeAll()
+            rebuildWanted()
         }
     }
 
@@ -101,7 +110,7 @@ final class ClipFeedModel: ObservableObject {
             info = i
             video = .ready
         } catch {
-            video = .unavailable(error.localizedDescription)
+            video = .unavailable(friendlyMessage(for: error))
         }
     }
 
@@ -113,17 +122,46 @@ final class ClipFeedModel: ObservableObject {
     }
 
     func ensurePreview(_ id: String) async {
-        guard previews[id] == nil, let state = clip(id), case .ready = video else { return }
+        wanted.insert(id)
+        guard previews[id] == nil, !building.contains(id), let state = clip(id), case .ready = video else { return }
+        building.insert(id)
+        failedPreviews.remove(id)
+        defer { building.remove(id) }
+        if posters[id] == nil, let asset {
+            let start = state.settings.start
+            Task { [weak self] in
+                let image = await FaceScanner.still(asset: asset, at: start, maxWidth: 540)
+                if let image, self?.posters[id] == nil { self?.posters[id] = image }
+            }
+        }
         do {
             let built = try await build(state.settings)
-            if previews[id] == nil { previews[id] = built }
+            // Ignore the result when the clip was edited again while this built.
+            if previews[id] == nil, clip(id)?.settings == state.settings {
+                previews[id] = built
+            } else if previews[id] == nil {
+                building.remove(id)
+                await ensurePreview(id)
+            }
         } catch {
-            message = error.localizedDescription
+            failedPreviews.insert(id)
         }
     }
 
+    func retryPreview(_ id: String) {
+        failedPreviews.remove(id)
+        Task { await ensurePreview(id) }
+    }
+
     func dropPreview(_ id: String) {
+        wanted.remove(id)
         previews[id] = nil
+    }
+
+    private func rebuildWanted() {
+        for id in wanted {
+            Task { await self.ensurePreview(id) }
+        }
     }
 
     // MARK: Decisions
@@ -165,7 +203,7 @@ final class ClipFeedModel: ObservableObject {
             if case .server(let status, _) = error, status == 409 {
                 return "This episode is busy right now. Try saving again in a minute."
             }
-            return error.localizedDescription
+            return friendlyMessage(for: error)
         } catch {
             return "Couldn't save. Check your connection and try again."
         }
@@ -174,6 +212,10 @@ final class ClipFeedModel: ObservableObject {
             clips[i].caption = caption
         }
         previews[id] = nil
+        posters[id] = nil
+        // The card is still on screen behind the editor: bring its preview back.
+        wanted.insert(id)
+        Task { await self.ensurePreview(id) }
         return nil
     }
 
@@ -192,7 +234,7 @@ final class ClipFeedModel: ObservableObject {
             if !state.caption.isEmpty { UIPasteboard.general.string = state.caption }
             share = ShareItem(url: url, caption: state.caption)
         } catch {
-            message = error.localizedDescription
+            message = friendlyMessage(for: error)
         }
     }
 }

@@ -246,8 +246,8 @@ final class UploadCoordinator: ObservableObject {
         auth?.handle(error)
         if error is CancellationError { return "Stopped. Tap Try again to continue." }
         if let media = error as? MediaError { return media.localizedDescription }
-        if let api = error as? APIError { return api.localizedDescription }
-        if error is URLError { return "Couldn't reach TiffTok. Check your connection, then try again." }
+        if let api = error as? APIError { return friendlyMessage(for: api) }
+        if error is URLError { return friendlyMessage(for: error) }
         return "Something went wrong. Tap Try again."
     }
 

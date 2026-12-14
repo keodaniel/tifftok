@@ -44,8 +44,16 @@ struct ScriptReviewView: View {
             Button("Approve") { Task { await approve() } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(model.makeCount) Reels will be made and \(model.cutCount) sections cut from the full episode.")
+            Text(approveSummary)
         }
+    }
+
+    private var approveSummary: String {
+        let reels = model.makeCount
+        let cuts = model.cutCount
+        let reelText = reels == 1 ? "1 Reel will be made" : "\(reels) Reels will be made"
+        let cutText = cuts == 1 ? "1 section cut" : "\(cuts) sections cut"
+        return "\(reelText) and \(cutText) from the full episode."
     }
 
     @ViewBuilder private var content: some View {

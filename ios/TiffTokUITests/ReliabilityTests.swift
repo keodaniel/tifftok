@@ -32,10 +32,18 @@ final class ReliabilityTests: DemoUITestCase {
         XCTAssertTrue(waitFor("homeError", timeout: 10), "no message after a server error")
         let text = element("homeError").label
         XCTAssertTrue(text.contains("moment"), "unexpected message: \(text)")
+        // A failed load is an error state with a way forward, not the "no episodes" screen.
+        XCTAssertTrue(waitFor("homeRetry", timeout: 5), "no Try again button")
+        XCTAssertTrue(app.staticTexts["Couldn't load your episodes"].exists)
+        XCTAssertFalse(app.staticTexts["No episodes yet"].exists, "the empty state is misleading after an error")
+        shot("R12-home-error-state")
         shot("R3-server-500")
         pullToRefresh()
         pause(2)
         XCTAssertTrue(element("homeError").exists)
+        element("homeRetry").tap()
+        pause(1)
+        XCTAssertTrue(waitFor("homeError", timeout: 10))
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -44,11 +52,15 @@ final class ReliabilityTests: DemoUITestCase {
     func testSlowServer() {
         let start = Date()
         launch(fault: "slow")
+        // Placeholder cards show at once, not a blank screen.
+        let skeleton = waitFor("homeSkeleton", timeout: 5)
+        shot("R13-home-skeleton")
+        XCTAssertTrue(skeleton, "no placeholder cards while the list loads")
         pause(1)
         shot("R4-slow-first-second")
         let sawSomething = waitUntil(10) {
             self.element("episode.demo-done").exists || self.element("homeError").exists
-                || self.app.staticTexts["No episodes yet"].exists
+                || self.element("homeSkeleton").exists
         }
         let seconds = Date().timeIntervalSince(start)
         perf("slow_server_first_content", seconds)
@@ -63,11 +75,12 @@ final class ReliabilityTests: DemoUITestCase {
         launch()
         openEpisode("demo-review")
         XCTAssertTrue(waitFor("scriptBanner", timeout: 30))
-        XCTAssertTrue(waitForText("Your clips are on the way", timeout: 30), "no friendly message for a bundle that isn't ready")
+        XCTAssertTrue(waitForText("Approve the script and your clips get made", timeout: 30), "no friendly message for a bundle that isn't ready")
+        XCTAssertFalse(app.staticTexts["Your clips are on the way"].exists)
         XCTAssertFalse(element("episodeError").exists, "a not-ready bundle should not show an error")
         shot("R6-bundle-not-ready")
         app.buttons["Full episode"].tap()
-        XCTAssertTrue(waitForText("The full episode is on the way", timeout: 15))
+        XCTAssertTrue(waitForText("Approve the script first", timeout: 15))
         shot("R7-bundle-not-ready-full")
     }
 
@@ -77,13 +90,21 @@ final class ReliabilityTests: DemoUITestCase {
         launch()
         openEpisode("demo-processing")
         XCTAssertTrue(waitFor("episodeMenu", timeout: 30))
-        XCTAssertTrue(waitForText("Your clips are on the way", timeout: 30))
+        XCTAssertTrue(waitForText("Transcribing…", timeout: 30), "the episode doesn't say what it is doing")
+        XCTAssertFalse(app.staticTexts["Waiting_Review"].exists)
         shot("R8-processing")
         goBack()
         openEpisode("demo-failed")
         XCTAssertTrue(waitFor("episodeMenu", timeout: 30))
-        pause(2)
+        XCTAssertTrue(waitFor("failedRetry", timeout: 15), "a failed episode has no Try again button")
+        XCTAssertTrue(element("failedDelete").exists)
+        XCTAssertFalse(app.staticTexts["Your clips are on the way"].exists)
+        pause(1)
         shot("R9-failed")
+        shot("R14-failed-episode")
+        element("failedRetry").tap()
+        XCTAssertTrue(waitForText("Start over?", timeout: 10), "no confirmation before starting over")
+        dialogButton("Cancel")?.tap()
     }
 
     /// Uploading parts fails (server 500): a friendly message and Try again. Relaunching without the

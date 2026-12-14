@@ -1,5 +1,6 @@
 import SwiftUI
 import TiffTokCore
+import UIKit
 
 private struct EditTarget: Identifiable {
     let id: String
@@ -65,6 +66,9 @@ struct ClipFeedView: View {
                 ForEach(model.clips) { clip in
                     ClipCardView(
                         clip: clip, built: model.previews[clip.id],
+                        poster: model.posters[clip.id],
+                        previewFailed: model.failedPreviews.contains(clip.id),
+                        onRetryPreview: { model.retryPreview(clip.id) },
                         isActive: (activeId ?? model.clips.first?.id) == clip.id,
                         muted: $muted,
                         exporting: model.exportingId == clip.id,
@@ -89,6 +93,9 @@ struct ClipFeedView: View {
 struct ClipCardView: View {
     let clip: ClipState
     let built: BuiltClip?
+    var poster: UIImage?
+    var previewFailed: Bool = false
+    var onRetryPreview: () -> Void = {}
     let isActive: Bool
     @Binding var muted: Bool
     let exporting: Bool
@@ -114,7 +121,7 @@ struct ClipCardView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .onTapGesture { muted.toggle() }
             } else {
-                ProgressView()
+                placeholder
             }
             HStack(spacing: 8) {
                 if let score = clip.score {
@@ -145,6 +152,34 @@ struct ClipCardView: View {
         }
     }
 
+    /// A still frame (when there is one) with a spinner, or a retry when the preview failed.
+    private var placeholder: some View {
+        ZStack {
+            if let poster {
+                Image(uiImage: poster)
+                    .resizable()
+                    .scaledToFill()
+                    .overlay(Color.black.opacity(0.35))
+            }
+            if previewFailed {
+                VStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Couldn't build this preview").font(.footnote)
+                    Button("Try again", action: onRetryPreview)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("clipPreviewRetry")
+                }
+            } else {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text("Building preview").font(.caption).foregroundStyle(.white.opacity(0.8))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
     private var info: some View {
         VStack(spacing: 10) {
             VStack(spacing: 2) {
@@ -168,7 +203,9 @@ struct ClipCardView: View {
                 .accessibilityIdentifier("clipExport")
             }
             .font(.footnote.weight(.semibold))
-            .controlSize(.regular)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .controlSize(.small)
         }
         .padding(.horizontal, 12)
     }
@@ -176,9 +213,10 @@ struct ClipCardView: View {
     private func decisionButton(title: String, icon: String, value: String) -> some View {
         let selected = clip.decision == value
         return Button { onDecision(selected ? nil : value) } label: {
-            Label(title, systemImage: icon).frame(maxWidth: .infinity)
+            Label(title, systemImage: icon).labelStyle(.iconOnly).frame(minWidth: 28)
         }
         .buttonStyle(.bordered)
+        .accessibilityLabel(title)
         .tint(selected ? (value == "approved" ? Color.green : Color.red) : Color.white)
         .accessibilityIdentifier(value == "approved" ? "clipKeep" : "clipSkip")
     }

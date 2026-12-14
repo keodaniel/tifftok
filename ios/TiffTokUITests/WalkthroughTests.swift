@@ -46,7 +46,29 @@ final class WalkthroughTests: DemoUITestCase {
         XCTAssertTrue(waitUntil(10) { self.element("clipEditorSave").isEnabled }, "Save never turned on")
         element("clipEditorSave").tap()
         XCTAssertTrue(waitUntil(30) { !self.element("clipEditorSave").exists }, "the editor did not close after saving")
+        // The card must get its preview back (a still frame and a spinner show while it rebuilds).
+        pause(1)
+        waitForPreviewsReady()
+        XCTAssertFalse(app.staticTexts["Building preview"].exists, "the preview never came back after saving")
+        pause(1)
         shot("04b-clip-feed-after-save")
+    }
+
+    @MainActor
+    func testHomeLargeText() {
+        launch(largeText: true)
+        XCTAssertTrue(waitFor("episode.demo-done", timeout: 90), "the episode list never appeared")
+        pause(1)
+        shot("18-home-large-text")
+    }
+
+    @MainActor
+    func testEpisodeLargeText() {
+        launch(largeText: true)
+        openEpisode("demo-review")
+        XCTAssertTrue(waitFor("scriptBanner", timeout: 30), "the script banner is missing")
+        pause(1)
+        shot("19-episode-large-text")
     }
 
     @MainActor
