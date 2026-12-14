@@ -243,21 +243,7 @@ struct EpisodeView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         header
-<<<<<<< HEAD
-                        tabPicker
-                        if let message = model.errorMessage {
-                            Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
-                        }
-                        sourceNotice
-                        scriptBanner
-                        speakerCheck
-                        switch tab {
-                        case .clips: clipsGrid
-                        case .full: fullTab
-                        }
-=======
                         content
->>>>>>> origin/develop
                     }
                     .padding(16)
                 }
@@ -350,7 +336,8 @@ struct EpisodeView: View {
         } else if model.detail == nil, let message = model.errorMessage {
             ErrorState(title: "Couldn't load this episode", message: message,
                        retry: { reload() }, messageIdentifier: "episodeError", retryIdentifier: "episodeRetry")
-        } else if isFailed {
+        } else if isFailed && !sourceMissing {
+            // With the original deleted, "Try again" can't work: show the kept clips and the notice instead.
             failedState
         } else {
             tabbedContent
@@ -362,6 +349,7 @@ struct EpisodeView: View {
         if let message = model.errorMessage {
             ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
         }
+        sourceNotice
         scriptBanner
         speakerCheck
         if !model.loaded {
