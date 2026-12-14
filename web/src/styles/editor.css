@@ -21,7 +21,7 @@
 .ro-rail { position: absolute; right: 0; display: flex; flex-direction: column; align-items: center; gap: 4cqw; padding-bottom: 3cqw; }
 .ro-act { display: flex; flex-direction: column; align-items: center; gap: 0.8cqw; font-size: 3cqw; }
 .ro-act svg { width: 7cqw; height: 7cqw; }
-.ro-bottom { position: absolute; left: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.6cqw; padding: 0 0 3cqw 4cqw; }
+.ro-bottom { position: absolute; left: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.6cqw; padding: 0 0 3cqw 4cqw; }
 .ro-who { display: flex; align-items: center; gap: 2cqw; font-weight: 600; }
 .ro-avatar { width: 7.5cqw; height: 7.5cqw; border-radius: 50%; border: 0.5cqw solid currentColor; box-sizing: border-box; }
 .ro-follow { border: 0.4cqw solid currentColor; border-radius: 1.4cqw; padding: 0.4cqw 2cqw; font-size: 3cqw; }
