@@ -70,6 +70,7 @@ class Stub:
         self.setup_files = {}
         self.edit_parts = {}
         self.edit_srt = b""
+        self.edit_audio = b""
         self.mouth = None
         stub = self
 
@@ -109,6 +110,10 @@ class Stub:
                         stub.edit_parts[n] = data
                         stub.events.append(("edit_part", {"n": n, "query": self.path.split("?")[1], "size": len(data)}))
                         return self.reply(200, json.dumps({"etag": f"etag{n}"}).encode())
+                    if sub == "audio":
+                        stub.edit_audio = data
+                        stub.events.append(("edit_audio", {"ctype": self.headers.get("Content-Type")}))
+                        return self.reply(200, b'{"ok":true}')
                     if sub == "srt":
                         stub.edit_srt = data
                         stub.events.append(("edit_srt", {}))
@@ -549,7 +554,8 @@ def test_edit_job_fake_flow(stub_env, tmp_path, monkeypatch):
     assert [b["stage"] for w, b in ev if w == "edit_stage"] == [
         "downloading", "transcribing", "cutting", "rendering", "writing", "uploading"]
     assert names.index("edit_upload_start") < names.index("edit_part") < names.index("edit_complete") \
-        < names.index("edit_srt") < names.index("edit_done")
+        < names.index("edit_srt") < names.index("edit_audio") < names.index("edit_done")
+    assert next(b for w, b in ev if w == "edit_audio")["ctype"] == "audio/mp4" and len(stub.edit_audio) > 1000
     parts = [b for w, b in ev if w == "edit_part"]
     assert [p["n"] for p in parts] == list(range(1, len(parts) + 1)) and len(parts) > 1
     assert all(p["query"] == "uploadId=U1" for p in parts)
@@ -562,7 +568,7 @@ def test_edit_job_fake_flow(stub_env, tmp_path, monkeypatch):
     assert done["meta"]["title"] and len(done["meta"]["chapters"]) == 3 and done["meta"]["alternatives"]
     assert "keep" not in done["edit"] and done["edit"]["profile"] == "tight"
     cut = next(c for c in done["edit"]["cuts"] if c["id"] == rid)
-    assert cut["restored"] is True and {c["kind"] for c in done["edit"]["cuts"]} == {"pause", "filler"}
+    assert cut["restored"] is True and {c["kind"] for c in done["edit"]["cuts"]} == {"pause", "filler", "retake"}
     d = tmp_path / "data" / "ep1"
     assert json.loads((d / "work" / "edit_overrides.json").read_text()) == {"restored": [rid]}
     assert json.loads((d / "work" / "setup.json").read_text())["status"] == "confirmed"
@@ -1075,3 +1081,46 @@ def test_audio_script_feedback_revises(audio_env):
     assert [f["text"] for f in second["feedback"]] == ["more about deloads"]
     assert stub.stages().count("waiting_review") == 2
     assert not [1 for w, _ in stub.events if w in ("bundle", "done", "fail")]
+
+
+def test_fake_edit_tiers_and_retake():
+    edit = fake_edit(60, "balanced", None)
+    cuts = edit["cuts"]
+    assert edit["vad"] == {"used": False, "trimmed": 0, "dropped": 0}
+    assert all(c["tier"] in ("auto", "review") and isinstance(c["why"], str) for c in cuts)
+    retakes = [c for c in cuts if c["kind"] == "retake"]
+    assert len(retakes) == 1 and retakes[0]["tier"] == "review" and retakes[0]["why"].startswith("Sounds like a restart")
+    others = [c for c in cuts if c["kind"] != "retake"]
+    assert [c["tier"] for c in others[:3]] == ["auto", "auto", "review"]
+    assert all(c["why"] == "" for c in others if c["tier"] == "auto")
+    assert all(c["why"] for c in cuts if c["tier"] == "review")
+
+
+def test_edit_job_runs_vad_after_levels(stub_env, tmp_path, monkeypatch):
+    stub, env = stub_env
+    env = {**env, "FAKE_PIPELINE": "0"}
+    stub.queue.clear()
+    calls = []
+
+    def fake_run(stage, session, *extra, allow_exit=()):
+        calls.append(stage)
+        work = session.parent / "work"
+        work.mkdir(parents=True, exist_ok=True)
+        if stage == "transcribe":
+            worker.transcript.save(worker.fake_transcript(30), work / "transcript.json")
+        elif stage == "levels":
+            (work / "levels.json").write_text("{}")
+        elif stage == "vad":
+            (work / "vad.json").write_text("{}")
+        elif stage == "tighten":
+            worker.editlib.save(fake_edit(30, "balanced", None), work / "edit.json")
+        elif stage == "episode-render":
+            worker.fake_episode_outputs("", session.parent / "out")
+    monkeypatch.setattr(worker, "podclip_run", fake_run)
+    monkeypatch.setattr(worker, "probe", lambda p: {"duration": 30.0, "streams": [
+        {"codec_type": "video", "width": 640, "height": 360}]})
+    monkeypatch.setattr(worker, "frame_size", lambda i: (640, 360))
+    edit_job(stub)
+    assert worker.run_once(env) is True
+    assert calls.index("levels") < calls.index("vad") < calls.index("tighten")
+    assert "edit_audio" in [w for w, _ in stub.events] and len(stub.edit_audio) > 1000

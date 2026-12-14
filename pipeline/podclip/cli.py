@@ -22,7 +22,8 @@
 
 Full episode in landscape (task 07; needs transcript.json, uses a confirmed setup.json for close-ups):
   podclip levels         session.yaml   noise floor, speech level, RMS per gap -> work/levels.json
-  podclip tighten        session.yaml   fillers + pauses -> work/edit.json (--profile light|balanced|tight;
+  podclip vad            session.yaml   Silero voice check -> work/vad.json (speech segments; needs the vad extra)
+  podclip tighten        session.yaml   fillers + pauses + retakes -> work/edit.json (--profile light|balanced|tight;
                                         cut ids listed in work/edit_overrides.json {"restored": [...]} stay)
   podclip episode-plan   session.yaml   landscape shots -> work/episode/shots.json, out/episode.srt
   podclip episode-render session.yaml   audio master + changed chunks only -> out/episode.mp4
@@ -38,7 +39,7 @@ from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 
-from . import captions, config, episode, faces, probe, reel, render, shots, summarize, tighten, transcript
+from . import captions, config, episode, faces, probe, reel, render, shots, summarize, tighten, transcript, vad as vadlib
 from . import script as scriptlib
 from . import edit as editlib
 from .select import select
@@ -350,7 +351,7 @@ def cmd_check(cfg, a):
 # --- full episode (task 07) -------------------------------------------------------------
 def _ep_paths(cfg):
     w, o = cfg.work, cfg.out
-    return {"transcript": w / "transcript.json", "levels": w / "levels.json", "edit": w / "edit.json",
+    return {"transcript": w / "transcript.json", "levels": w / "levels.json", "vad": w / "vad.json", "edit": w / "edit.json",
             "overrides": w / "edit_overrides.json", "shots": w / "episode" / "shots.json",
             "chunks": w / "episode", "audio": w / "episode" / "audio.wav", "srt": o / "episode.srt",
             "script": w / "script.json", "video": o / "episode.mp4", "meta": o / "episode.json", "text": o / "episode.txt"}
@@ -359,7 +360,7 @@ def _ep_paths(cfg):
 def _need(cfg, name: str) -> Path:
     p = _ep_paths(cfg)[name]
     if not p.exists():
-        prev = {"levels": "levels", "edit": "tighten", "shots": "episode-plan"}.get(name, "transcribe")
+        prev = {"levels": "levels", "vad": "vad", "edit": "tighten", "shots": "episode-plan"}.get(name, "transcribe")
         sys.exit(f"{p} not found: run `podclip {prev}` first")
     return p
 
@@ -380,14 +381,30 @@ def cmd_levels(cfg, a):
     print(f"noise floor {lv['floor_db']:.1f} dB, speech {lv['speech_db']:.1f} dB, {len(lv['gaps'])} gaps -> {p}")
 
 
+def cmd_vad(cfg, a):
+    p = _ep_paths(cfg)["vad"]
+    try:
+        segs = vadlib.speech_segments(cfg.path(cfg.sources[cfg.audio].path))
+        out = {"model": "silero-vad", "segments": segs}
+        print(f"{len(segs)} speech segments -> {p}")
+    except vadlib.VadUnavailable as e:
+        out = {"model": None, "segments": None, "warning": str(e)}
+        print(f"warning: voice check unavailable, tighten runs without it: {e}", file=sys.stderr)
+    p.write_text(json.dumps(out, indent=1))
+
+
 def cmd_tighten(cfg, a):
     P = _ep_paths(cfg)
     words = _words(cfg)
     lv = json.loads(_need(cfg, "levels").read_text())
     profile = getattr(a, "profile", None) or cfg.edit.profile
     sc = scriptlib.load_approved(cfg)
+    segs = None
+    if P["vad"].exists():
+        segs = json.loads(P["vad"].read_text()).get("segments")
     e = tighten.tighten(words, lv, profile, editlib.load_overrides(P["overrides"]),
-                        tangents=scriptlib.cut_tangents(sc) if sc else None)
+                        tangents=scriptlib.cut_tangents(sc) if sc else None, vad=segs,
+                        auto_apply=cfg.edit.auto_apply, retakes=cfg.edit.retakes)
     editlib.save(e, P["edit"])
     kinds = defaultdict(int)
     for c in e["cuts"]:
@@ -461,10 +478,12 @@ def cmd_episode(cfg, a):
     _need(cfg, "transcript")
     if _stale(P["levels"], P["transcript"]):
         cmd_levels(cfg, a)
+    if _stale(P["vad"], P["levels"]):
+        cmd_vad(cfg, a)
     profile = getattr(a, "profile", None)
     old = editlib.load(P["edit"]).get("profile") if P["edit"].exists() else None
     sc_in = P["script"] if scriptlib.load_approved(cfg) else P["script"].with_name("script.none")
-    if _stale(P["edit"], P["levels"], P["overrides"], sc_in) or (profile and profile != old):
+    if _stale(P["edit"], P["levels"], P["vad"], P["overrides"], sc_in) or (profile and profile != old):
         cmd_tighten(cfg, a)
     setup = cfg.work / "setup.json"
     if _stale(P["shots"], P["edit"], setup) or _stale(P["srt"], P["edit"]):
@@ -496,7 +515,7 @@ def main(argv=None):
     p.add_argument("config")
     p.add_argument("--feedback", help="the reviewer's notes: revise the existing script")
     p.add_argument("--clips", action="store_true", help="write clips.json from the approved script's Reels")
-    for name in ("levels", "tighten", "episode-plan", "episode-render", "summarize", "episode"):
+    for name in ("levels", "vad", "tighten", "episode-plan", "episode-render", "summarize", "episode"):
         p = sub.add_parser(name)
         p.add_argument("config")
         if name in ("tighten", "episode"):
