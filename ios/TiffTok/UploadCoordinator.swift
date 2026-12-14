@@ -212,6 +212,7 @@ final class UploadCoordinator: ObservableObject {
             switch api {
             case .signedOut, .badResponse: return true
             case .server(let status, _): return status >= 400 && status < 500
+            case .offline, .timedOut, .unreachable: return false   // network trouble: retry
             }
         }
         return false
