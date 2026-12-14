@@ -157,3 +157,133 @@ def test_levels_on_synthetic_wav(tmp_path):
     assert r["duration"] == pytest.approx(4.0, abs=0.1)
     (g,) = r["gaps"]
     assert g["rms_db"] < -60
+
+
+# --- task 18: voice check, retakes, tiers -----------------------------------------------
+QUIET = -58.0  # rms_db of a quiet gap with floor -60
+
+
+def pause_ws(gap=2.0):
+    """Two words with a `gap` pause between them; first ends at 5.3."""
+    return [W("so", 5.0, 5.3), W("then", 5.3 + gap, 5.6 + gap)]
+
+
+def pcut(e):
+    return next(c for c in e["cuts"] if c["kind"] == "pause")
+
+
+def test_pause_trimmed_around_speech_whisper_missed():
+    ws = pause_ws(2.0)
+    base = tighten.tighten(ws, lv([(5.3, 7.3, QUIET)]), vad=[])
+    c0 = pcut(base)
+    mid = (c0["start"] + c0["end"]) / 2
+    e = tighten.tighten(ws, lv([(5.3, 7.3, QUIET)]), vad=[[mid - 0.2, mid + 0.2]])
+    c = pcut(e)
+    assert c["end"] - c["start"] < c0["end"] - c0["start"]
+    assert not (c["start"] < mid + 0.3 and c["end"] > mid - 0.3)  # clear of the speech plus padding
+    assert e["vad"] == {"used": True, "trimmed": 1, "dropped": 0}
+    assert (c["tier"], c["why"]) == ("review", "Trimmed to stay clear of speech")
+
+
+def test_pause_dropped_when_all_speech():
+    ws = pause_ws(2.0)
+    e = tighten.tighten(ws, lv([(5.3, 7.3, QUIET)]), vad=[[5.3, 7.3]])
+    assert not [c for c in e["cuts"] if c["kind"] == "pause"]
+    assert e["vad"] == {"used": True, "trimmed": 0, "dropped": 1}
+
+
+def test_filler_allowed_over_its_own_span():
+    ws = [W("so", 5.0, 5.3), W("um", 5.5, 5.8), W("then", 6.2, 6.5)]
+    e = tighten.tighten(ws, lv(), vad=[[5.5, 5.8]])
+    f = next(c for c in e["cuts"] if c["kind"] == "filler")
+    assert f["start"] <= 5.5 and f["end"] >= 5.8
+    assert e["vad"]["trimmed"] == 0 and e["vad"]["dropped"] == 0
+
+
+def test_no_vad_summary_and_reasons():
+    e = tighten.tighten(pause_ws(2.0), lv([(5.3, 7.3, QUIET)]))
+    assert e["vad"] == {"used": False, "trimmed": 0, "dropped": 0}
+    assert (pcut(e)["tier"], pcut(e)["why"]) == ("review", "Voice check couldn't run")
+    f = tighten.tighten([W("so", 5.0, 5.3), W("um", 5.6, 5.9), W("then", 6.4, 6.7)], lv())
+    c = next(c for c in f["cuts"] if c["kind"] == "filler")
+    assert (c["tier"], c["why"]) == ("review", "Voice check couldn't run")
+
+
+def test_pause_tiers():
+    ws = pause_ws(2.0)
+    e = tighten.tighten(ws, lv([(5.3, 7.3, QUIET)]), vad=[[5.0, 5.3], [7.3, 7.6]])
+    assert (pcut(e)["tier"], pcut(e)["why"]) == ("auto", "")
+    e = tighten.tighten(ws, lv([(5.3, 7.3, -52.0)]), vad=[])  # floor + 8 dB: quiet noise, not loud
+    assert (pcut(e)["tier"], pcut(e)["why"]) == ("review", "Something quiet in the gap, maybe a laugh or a breath")
+    e = tighten.tighten(pause_ws(6.0), lv([(5.3, 11.3, QUIET)]), vad=[])
+    assert (pcut(e)["tier"], pcut(e)["why"]) == ("review", "Long silence, maybe on purpose")
+
+
+def test_filler_tiers():
+    def run(word, gb=0.4, ga=0.4):
+        ws = [W("so", 5.0, 5.3), W(word, 5.3 + gb, 5.6 + gb), W("then", 5.6 + gb + ga, 5.9 + gb + ga)]
+        e = tighten.tighten(ws, lv(), vad=[])
+        return next(c for c in e["cuts"] if c["kind"] == "filler")
+    c = run("um")
+    assert (c["tier"], c["why"]) == ("auto", "")
+    assert run("um", ga=0.05)["why"] == "Tight against the next word" and run("um", ga=0.05)["tier"] == "review"
+    h = run("hmm")
+    assert (h["tier"], h["why"]) == ("review", '"hmm" can be a reaction')
+
+
+RESTART = [W(t, 10 + 0.35 * n, 10.3 + 0.35 * n)
+           for n, t in enumerate("so we went to the- we went to the market today and more words".split())]
+
+
+def test_retake_cut_is_review_with_why_and_stable_id():
+    e = tighten.tighten(RESTART, lv(), vad=[])
+    r = [c for c in e["cuts"] if c["kind"] == "retake"]
+    assert len(r) == 1 and r[0]["tier"] == "review" and r[0]["why"].startswith("Sounds like a restart")
+    assert r[0]["id"] == E.cut_id("retake", RESTART[1].start)
+    assert r[0]["start"] >= RESTART[0].end and r[0]["end"] <= RESTART[5].start
+    assert tighten.tighten(RESTART, lv(), vad=[])["cuts"][0]["id"] == r[0]["id"]
+    off = tighten.tighten(RESTART, lv(), retakes=False)
+    assert not [c for c in off["cuts"] if c["kind"] == "retake"]
+
+
+def test_retake_replaces_overlapping_pause_and_filler():
+    ws = list(RESTART)
+    # add a pause inside the abandoned attempt and a filler too
+    ws = [W("so", 10, 10.3), W("we", 10.35, 10.65), W("went", 12.0, 12.3), W("um", 12.6, 12.9),
+          W("to", 13.3, 13.6), W("the", 13.65, 13.95), W("we", 14.0, 14.3), W("went", 14.35, 14.65),
+          W("to", 14.7, 15.0), W("the", 15.05, 15.35), W("market", 15.4, 15.7), W("today", 15.75, 16.05)]
+    e = tighten.tighten(ws, lv([(10.65, 12.0, QUIET)]), vad=[])
+    r = next(c for c in e["cuts"] if c["kind"] == "retake")
+    inside = [c for c in e["cuts"] if c is not r and c["start"] < r["end"] and c["end"] > r["start"]]
+    assert inside == []
+
+
+def test_tangent_auto_and_replaces_retake():
+    t = [{"start": 9.0, "end": 20.0, "topic": "off topic", "decision": "cut"}]
+    e = tighten.tighten(RESTART, lv(duration=60), tangents=t, vad=[])
+    assert [c["kind"] for c in e["cuts"]] == ["tangent"]
+    c = e["cuts"][0]
+    assert (c["tier"], c["why"]) == ("auto", "Approved in the script review")
+
+
+def test_edge_in_speech_makes_tangent_review():
+    t = [{"start": 20.0, "end": 30.0, "topic": "x", "decision": "cut"}]
+    ws = [W("a", 19.0, 19.3), W("b", 40, 40.3)]
+    e = tighten.tighten(ws, lv(duration=60), tangents=t, vad=[[19.0, 21.0]])
+    c = e["cuts"][0]
+    assert (c["tier"], c["why"]) == ("review", "The join may clip a word")
+
+
+def test_near_loud_gap_makes_cut_review():
+    ws = [W("so", 5.0, 5.3), W("then", 7.3, 7.6), W("and", 9.0, 9.3), W("more", 11.6, 11.9)]
+    # second pause (9.3..11.6) is quiet; loud laugh gap sits just before it at 7.6..9.0
+    e = tighten.tighten(ws, lv([(5.3, 7.3, QUIET), (7.6, 9.0, -40.0), (9.3, 11.6, QUIET)]),
+                        vad=[[5.0, 5.3], [7.3, 7.6], [9.0, 9.3], [11.6, 11.9]])
+    pauses = [c for c in e["cuts"] if c["kind"] == "pause"]
+    assert pauses and all(c["tier"] == "review" and c["why"] == "Close to a laugh or reaction" for c in pauses)
+
+
+def test_auto_apply_false_all_review_but_still_applied():
+    e = tighten.tighten(pause_ws(2.0), lv([(5.3, 7.3, QUIET)]), vad=[[5.0, 5.3], [7.3, 7.6]], auto_apply=False)
+    assert pcut(e)["tier"] == "review"
+    assert e["duration"] < e["source_duration"]

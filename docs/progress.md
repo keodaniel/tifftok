@@ -2,7 +2,7 @@
 
 The one place for status. Update it when a task starts or finishes (CLAUDE.md, Workflow step 5). Spec: `docs/spec.md` (v0.3). Task specs: `docs/tasks/`.
 
-Last updated: 2026-12-13.
+Last updated: 2026-12-14.
 
 ## Now
 - **Milestone 1, prove the clips:** all seven tasks done. **Gate needs redefining:** it asks Tiff to compare clips with her CapCut versions, but there are none to compare with (DK, 2026-12-13). New gate not decided yet.
@@ -52,6 +52,7 @@ Last updated: 2026-12-13.
 | [15](tasks/15-ios-clips-on-phone.md) | iPhone M3: clips previewed, edited and exported on the phone (Swift ports of the shot planner and captions, checked against podclip golden files) | Merged (PR 15, 2026-12-13); not run on a phone yet |
 | [16](tasks/16-ios-full-episode-and-shows.md) | iPhone M4: full episode on the phone (cuts, restore, chapters, landscape export, SRT); shows (host names, branding) in the app; placeholder app name "Podclip" (not decided) | Done, PR 17 merged (2026-12-13) |
 | [17](tasks/17-ios-parity.md) | iPhone M5: script review on the phone (OptiPlex runs the script pass for audio episodes), rename/delete/Run again, APNs push (migration 0012), TestFlight workflow (waits for Apple secrets) | Built, not deployed (2026-12-13) |
+| [18](tasks/18-cut-review.md) | Faster full-episode edit (chunk B): cut review queue (hear each cut with 2 s either side, keep or restore), trust tiers (safe cuts applied, risky ones queued), retakes as a cut kind, Silero VAD safety net | Built (2026-12-14), not deployed. Needs migration 0013 on remote D1 before the Worker deploy, and the OptiPlex image rebuilt (silero-vad). iPhone queue still to do |
 | [19](tasks/19-reels-v2.md) | Reels v2: Reels that skip a ramble, cold-open hook, picking rules (from the podcli review) | Built (2026-12-14); not deployed. Needs migration 0014 on remote D1 before the Worker deploy, and the OptiPlex rebuilt. Still to do: an A/B on a real episode; the iPhone app joins `pieces` later |
 | [22](tasks/22-show-memory.md) | Show memory (chunk D): per-show name glossary applied to every transcript and offered from caption fixes ("Always write it this way"); show voice in prompts (audience, words to never use, liked titles, avoid) with banned words scrubbed; posted list so a posted Reel is never suggested again | Built (2026-12-14); not deployed. Needs migration 0016 on remote D1 BEFORE the Worker deploy (clip queries read `posted_at`), then the OptiPlex rebuilt. iPhone glossary UI is iOS item 8 (chunk A thread); iPhone "mark as posted" is chunk C |
 | [11](tasks/11-script-review.md) | Episode script: one AI pass, Tiff's review, one render | Built (2026-12-13); not deployed. Needs migration 0009 |

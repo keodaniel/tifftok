@@ -114,6 +114,8 @@ interface EpisodeRow {
   edit_meta: string | null;
   edit_cuts: string | null;
   edit_restored: string | null;
+  edit_reviewed: string | null;
+  show_id: string | null;
   edit_generation: number;
   edit_updated_at: string | null;
   edit_upload_id: string | null;
@@ -298,7 +300,7 @@ function validColdOpen(v: unknown, lo: number, hi: number, strict: boolean): { s
 
 function publicEpisode(episode: EpisodeRow) {
   const {
-    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er,
+    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er, edit_reviewed: _erv,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
     edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, ...pub
   } = episode;
@@ -1044,7 +1046,7 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
 // ---------- full episode edit (user) ----------
 
 const EDIT_PROFILES = ["light", "balanced", "tight"];
-const editKey = (id: string, gen: number, name: "episode.mp4" | "episode.srt") => `episodes/${id}/edit/${gen}/${name}`;
+const editKey = (id: string, gen: number, name: "episode.mp4" | "episode.srt" | "preview.m4a") => `episodes/${id}/edit/${gen}/${name}`;
 const editPrefix = (id: string) => `episodes/${id}/edit/`;
 const CUT_ID_RE = /^c[0-9a-f]{8}$/;
 
@@ -1104,11 +1106,14 @@ route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   let video = false;
   let srt = false;
+  let audio = false;
   if (ep.edit_status === "ready" || ep.edit_generation > 0) {
     video = !!(await env.BUCKET.head(editKey(id, ep.edit_generation, "episode.mp4")));
     srt = !!(await env.BUCKET.head(editKey(id, ep.edit_generation, "episode.srt")));
+    audio = !!(await env.BUCKET.head(editKey(id, ep.edit_generation, "preview.m4a")));
   }
   const restored = parseJson(ep.edit_restored);
+  const reviewed = parseJson(ep.edit_reviewed);
   return json({
     status: ep.edit_status,
     stage: ep.edit_stage,
@@ -1117,8 +1122,10 @@ route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
     meta: parseJson(ep.edit_meta),
     cuts: parseJson(ep.edit_cuts),
     restored: Array.isArray(restored) ? restored : [],
+    reviewed: Array.isArray(reviewed) ? reviewed : [],
     video,
     srt,
+    audio,
     generation: ep.edit_generation,
     updated_at: ep.edit_updated_at,
   });
@@ -1133,20 +1140,72 @@ route("PATCH", "/api/episodes/:id/edit", async (req, env, [id]) => {
     sets.push("edit_meta=?", "edit_meta_edited=1");
     vals.push(JSON.stringify(validMeta(b.meta)));
   }
+  const idList = (name: string, v: unknown): string[] => {
+    if (!Array.isArray(v) || v.length > 5000 || !v.every((x) => typeof x === "string" && CUT_ID_RE.test(x)))
+      throw new HttpError(400, `${name} must be an array of cut ids`);
+    return [...new Set(v as string[])];
+  };
+  const oldRestored: string[] = parseJson(ep.edit_restored) ?? [];
+  const oldReviewed: string[] = parseJson(ep.edit_reviewed) ?? [];
+  const newRestored = b.restored === undefined ? oldRestored : idList("restored", b.restored);
+  const newReviewed = b.reviewed === undefined ? oldReviewed : idList("reviewed", b.reviewed);
   if (b.restored !== undefined) {
-    const r = b.restored;
-    if (!Array.isArray(r) || r.length > 5000 || !r.every((x) => typeof x === "string" && CUT_ID_RE.test(x)))
-      throw new HttpError(400, "restored must be an array of cut ids");
     sets.push("edit_restored=?");
-    vals.push(JSON.stringify([...new Set(r as string[])]));
+    vals.push(JSON.stringify(newRestored));
   }
+  if (b.reviewed !== undefined) {
+    sets.push("edit_reviewed=?");
+    vals.push(JSON.stringify(newReviewed));
+  }
+  const stmts: D1PreparedStatement[] = [];
   if (sets.length) {
-    await env.DB.prepare(`UPDATE episodes SET ${sets.join(",")}, edit_updated_at=? WHERE id=?`).bind(...vals, now(), id).run();
+    stmts.push(env.DB.prepare(`UPDATE episodes SET ${sets.join(",")}, edit_updated_at=? WHERE id=?`).bind(...vals, now(), id));
   }
+  // One feedback row per decision change; a cut in both lists counts as restored.
+  const changed = new Set([
+    ...newRestored.filter((x) => !oldRestored.includes(x)),
+    ...newReviewed.filter((x) => !oldReviewed.includes(x)),
+  ]);
+  if (changed.size && ep.show_id) {
+    const cutList = parseJson(ep.edit_cuts)?.cuts;
+    const byId = new Map<string, any>((Array.isArray(cutList) ? cutList : []).map((c: any) => [c?.id, c]));
+    for (const cid of changed) {
+      const c = byId.get(cid);
+      if (!c) continue;
+      stmts.push(
+        env.DB.prepare(
+          "INSERT INTO cut_feedback (show_id, episode_id, cut_id, kind, tier, action, created_at) VALUES (?,?,?,?,?,?,?)",
+        ).bind(ep.show_id, id, cid, String(c.kind ?? ""), String(c.tier ?? "auto"), newRestored.includes(cid) ? "restored" : "kept", now()),
+      );
+    }
+  }
+  if (stmts.length) await env.DB.batch(stmts);
   const row = await getEpisode(env, id);
   const restored = parseJson(row.edit_restored);
-  void ep;
-  return json({ meta: parseJson(row.edit_meta), restored: Array.isArray(restored) ? restored : [] });
+  const reviewed = parseJson(row.edit_reviewed);
+  return json({
+    meta: parseJson(row.edit_meta),
+    restored: Array.isArray(restored) ? restored : [],
+    reviewed: Array.isArray(reviewed) ? reviewed : [],
+  });
+});
+
+route("GET", "/api/episodes/:id/edit/audio", async (req, env, [id]) => {
+  const ep = await getEpisode(env, id);
+  return serveObject(req, env, editKey(id, ep.edit_generation, "preview.m4a"), "audio/mp4", "private, no-cache", "Preview audio");
+});
+
+route("GET", "/api/shows/:id/cut-stats", async (_req, env, [id]) => {
+  await readShow(env, id);
+  const { results } = await env.DB.prepare(
+    "SELECT kind, tier, action, COUNT(*) AS n FROM cut_feedback WHERE show_id=? GROUP BY kind, tier, action",
+  ).bind(id).all<{ kind: string; tier: string; action: string; n: number }>();
+  const kinds: Record<string, Record<string, { kept: number; restored: number }>> = {};
+  for (const r of results) {
+    const t = ((kinds[r.kind] ??= {})[r.tier] ??= { kept: 0, restored: 0 });
+    if (r.action === "restored" || r.action === "kept") t[r.action] = r.n;
+  }
+  return json({ kinds });
 });
 
 function safeName(title: string, ext: string): string {
@@ -1960,6 +2019,15 @@ route("PUT", "/api/worker/episodes/:id/edit/srt", async (req, env, [id]) => {
   await env.BUCKET.put(editKey(id, ep.edit_generation, "episode.srt"), buf, {
     httpMetadata: { contentType: "text/plain; charset=utf-8" },
   });
+  return json({ ok: true });
+}, true);
+
+route("PUT", "/api/worker/episodes/:id/edit/audio", async (req, env, [id]) => {
+  const ep = await getEpisode(env, id);
+  const buf = await req.arrayBuffer();
+  if (!buf.byteLength) throw new HttpError(400, "Empty body");
+  if (buf.byteLength > 95 * 1024 * 1024) throw new HttpError(413, "Preview audio too large");
+  await env.BUCKET.put(editKey(id, ep.edit_generation, "preview.m4a"), buf, { httpMetadata: { contentType: "audio/mp4" } });
   return json({ ok: true });
 }, true);
 

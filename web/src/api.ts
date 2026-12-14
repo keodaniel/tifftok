@@ -220,9 +220,13 @@ export interface EditCut {
   start: number;
   end: number;
   /** 'tangent': an off-topic stretch the AI script cut (text = its reason; task 11). */
-  kind: 'filler' | 'pause' | 'tangent';
+  kind: 'filler' | 'pause' | 'retake' | 'tangent';
   text: string;
   restored: boolean;
+  /** 'auto': safe, applied and not queued. 'review': worth an ear. Missing on older edits (treated as review). */
+  tier?: 'auto' | 'review';
+  /** One plain sentence for the review card. */
+  why?: string;
 }
 
 export interface EditMeta {
@@ -249,6 +253,10 @@ export interface EditInfo {
     flags?: { at: number; why: string }[];
   } | null;
   restored: string[];
+  /** Cut ids heard and kept as cuts in the review queue. */
+  reviewed?: string[];
+  /** A preview audio file exists (source timeline). */
+  audio?: boolean;
   video: boolean;
   srt: boolean;
   generation: number;
@@ -260,11 +268,14 @@ export const getEdit = (id: string) => request<EditInfo>(`/api/episodes/${id}/ed
 export const startEdit = (id: string, profile?: EditProfile) =>
   request<{ status: 'queued' }>(`/api/episodes/${id}/edit`, json('POST', profile ? { profile } : {}));
 
-export const patchEdit = (id: string, body: { meta?: Partial<EditMeta>; restored?: string[] }) =>
+export const patchEdit = (id: string, body: { meta?: Partial<EditMeta>; restored?: string[]; reviewed?: string[] }) =>
   request<unknown>(`/api/episodes/${id}/edit`, json('PATCH', body));
 
 export const editVideoUrl = (id: string, generation?: number, download = false) =>
   `/api/episodes/${id}/edit/video?${download ? 'download=1&' : ''}v=${generation ?? 0}`;
+
+/** Preview audio on the source timeline, for the cut review queue. */
+export const editAudioUrl = (id: string, generation?: number) => `/api/episodes/${id}/edit/audio?v=${generation ?? 0}`;
 
 export const editSrtUrl = (id: string) => `/api/episodes/${id}/edit/srt`;
 
