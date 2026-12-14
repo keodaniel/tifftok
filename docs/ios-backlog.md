@@ -73,6 +73,8 @@ Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target 
 
 **Parked until Tiff asks or data says so:** 11 (host levels: ask Tiff whether she rides levels today), P10 (inset layout, a look not a time saving). Web leftovers in `docs/backlog.md` (6, 8, 14, 15, 16) only matter if she stays on the web app; 8 is covered on the phone by item 13.
 
+**Later (DK, 2026-12-14):** migrate to a fresh public repo with clean history. The repo went public with history as is, and one old commit still has DK's personal email. A history rewrite can't reach GitHub's saved PR copies, so only a new repo fully removes it. Keep this one private as the archive; open PRs, the OptiPlex checkout and the project's repo setting move to the new one.
+
 **What moves the order.** Item 2's numbers: if Reels take more of the 4 h than assumed, C and E move ahead of B. A public launch date moves G and H up, but not ahead of A.
 
 ## Items

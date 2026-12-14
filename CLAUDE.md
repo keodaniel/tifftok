@@ -32,7 +32,7 @@ podclip episode session.yaml                          # full episode in landscap
 ## Status
 Progress, milestones and the task list live in `docs/progress.md`; read it first and update it when a task starts or finishes. Current: milestone 1 (prove the clips) has all tasks done but needs a new gate (there are no CapCut versions to compare with); task 06 (speaker setup) is built and passed its real-footage check; task 07 (full episode) is built, not yet deployed or run on a real episode.
 
-**Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs the worker (`tankclip` until the task 13 rebuild, then `clipworker`). Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them.
+**Deployed** (2026-12-13): Worker + web at clips.tanktiff.com behind Cloudflare Access; the OptiPlex runs the worker (`tankclip` until the task 13 rebuild, then `clipworker`). Always deploy the Worker from a clean `develop` worktree (`git worktree add ../deploy develop`), never from a task branch, and apply new D1 migrations before deploying the code that needs them. Deploy with `worker/scripts/deploy.sh`, never a bare `wrangler deploy`: the repo is public, so the Access and alert values live in a private env file (`~/.config/tifftok/deploy.env`), and a bare deploy blanks them and locks everyone out.
 
 ## Workflow: spec, delegate, verify
 For any task bigger than a quick fix (several files, or more than about an hour of work):

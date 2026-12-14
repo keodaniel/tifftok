@@ -38,11 +38,13 @@ The site answers 403 "Access is not configured" to everyone until the next step.
 1. Zero Trust → Access → Applications → Add → Self-hosted, on the Worker's hostname (`tifftok.<subdomain>.workers.dev`, or a custom domain such as `clips.tanktiff.com`).
 2. Policy 1, **Allow**: emails of Tiff and you (one-time PIN).
 3. Policy 2, **Service Auth**: a service token for the OptiPlex (Access → Service credentials → create). Its client id/secret go in `server/.env` as `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`.
-4. Copy the application's AUD tag and set the vars in `wrangler.jsonc`: `ACCESS_TEAM_DOMAIN` = `https://<team>.cloudflareaccess.com`, `ACCESS_AUD` = the tag. Deploy again.
+4. Copy the application's AUD tag. Put it and the team domain in your private deploy env file, not in `wrangler.jsonc` (the repo is public): `cp .deploy.env.example ~/.config/tifftok/deploy.env`, then set `ACCESS_TEAM_DOMAIN` = `https://<team>.cloudflareaccess.com` and `ACCESS_AUD` = the tag, plus the alert addresses. Deploy again with `./scripts/deploy.sh`.
 
 ## Later deploys
 
-`cd web && npm run build && cd ../worker && npx wrangler deploy`. New migrations: `npx wrangler d1 migrations apply tifftok --remote`.
+`cd web && npm run build && cd ../worker && ./scripts/deploy.sh`. New migrations first: `npx wrangler d1 migrations apply tifftok --remote`.
+
+**Never run a bare `npx wrangler deploy` on the live Worker.** `wrangler.jsonc` leaves `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and the alert addresses empty (they are private), and `scripts/deploy.sh` passes them with `--var` from `~/.config/tifftok/deploy.env`. A bare deploy would blank them, and every request would get 403 "Access is not configured" until the next proper deploy.
 
 ## Notifications
 
