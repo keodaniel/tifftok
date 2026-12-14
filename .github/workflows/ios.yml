@@ -91,7 +91,7 @@ jobs:
           xcodebuild test -project TiffTok.xcodeproj -scheme TiffTok \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/R.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "Test Case|Test Suite|PERF|error:|\*\* TEST" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "Test Case|Test Suite|PERF|PODCAST_|error:|\*\* TEST" || true
           # tee ran inside a pipe; the real status comes from the log
           if grep -q "\*\* TEST FAILED \*\*" "$RUNNER_TEMP/xcodebuild.log"; then exit 1; fi
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"

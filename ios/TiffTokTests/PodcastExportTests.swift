@@ -98,4 +98,48 @@ final class PodcastExportTests: XCTestCase {
             [Chapter(at: 3, title: "A"), Chapter(at: 12, title: "B")], total: 20)
         XCTAssertEqual(marks.map { $0.start }, [0, 12])
     }
+
+    /// Which part of the m4a writer fails, if any: chapters (tx3g or QuickTime text) and metadata,
+    /// each on and off. Prints `PODCAST_VARIANT <name> ok|failed <error>`.
+    @MainActor
+    func testPodcastExportVariants() async throws {
+        let sourceURL = try await SyntheticVideo.shared.ensure()
+        let asset = AVURLAsset(url: sourceURL)
+        let info = try await VideoLoader.info(asset)
+        defer { PodcastExporter.chapterTextIsQuickTime = false }
+        let chapters = [Chapter(at: 0, title: "Opening"), Chapter(at: 3, title: "Second part")]
+        let variants: [(String, Bool, Bool, Bool)] = [
+            // name, chapters, QuickTime text, metadata
+            ("plain", false, false, false),
+            ("metadata", false, false, true),
+            ("tx3g", true, false, false),
+            ("qttext", true, true, false),
+            ("tx3g_metadata", true, false, true),
+        ]
+        var lines: [String] = []
+        for v in variants {
+            PodcastExporter.chapterTextIsQuickTime = v.2
+            let request = PodcastExportRequest(
+                keep: [[5, 11]], sourceDuration: info.duration, loudness: nil,
+                targetLufs: LoudnessMath.podcastDefaultLufs,
+                title: v.3 ? "Test episode" : "", artist: v.3 ? "Test show" : "",
+                chapters: v.1 ? chapters : [], fileName: "variant-\(v.0)")
+            var line: String
+            do {
+                let url = try await PodcastExporter.export(asset: asset, request: request) { _ in }
+                let groups = try await AVURLAsset(url: url).loadChapterMetadataGroups(bestMatchingPreferredLanguages: ["en"])
+                line = "PODCAST_VARIANT \(v.0) ok chapters=\(groups.count)"
+                try? FileManager.default.removeItem(at: url)
+            } catch {
+                line = "PODCAST_VARIANT \(v.0) failed \(error)"
+            }
+            print(line)
+            NSLog("%@", line)
+            lines.append(line)
+        }
+        let note = XCTAttachment(string: lines.joined(separator: "\n"))
+        note.name = "PODCAST_VARIANTS"
+        note.lifetime = .keepAlways
+        add(note)
+    }
 }

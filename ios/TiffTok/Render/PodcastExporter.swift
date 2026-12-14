@@ -228,15 +228,66 @@ enum PodcastExporter {
 
     // MARK: Chapter track
 
+    /// Chapter text format. MPEG-4 files (.m4a) want 3GPP timed text ("tx3g"); QuickTime text is
+    /// kept as a switch for the speed/format tests.
+    static var chapterTextIsQuickTime = false
+
     private static func textFormat() throws -> CMFormatDescription {
         var desc: CMFormatDescription?
-        let status = CMFormatDescriptionCreate(
-            allocator: kCFAllocatorDefault, mediaType: kCMMediaType_Text,
-            mediaSubType: kCMTextFormatType_QTText, extensions: nil, formatDescriptionOut: &desc)
+        let status: OSStatus
+        if chapterTextIsQuickTime {
+            status = CMFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault, mediaType: kCMMediaType_Text,
+                mediaSubType: kCMTextFormatType_QTText, extensions: nil, formatDescriptionOut: &desc)
+        } else {
+            status = CMFormatDescriptionCreate(
+                allocator: kCFAllocatorDefault, mediaType: kCMMediaType_Text,
+                mediaSubType: kCMTextFormatType_3GText, extensions: tx3gExtensions() as CFDictionary,
+                formatDescriptionOut: &desc)
+        }
         guard status == noErr, let made = desc else {
             throw PodcastExportError.failed("This phone can't write chapters.")
         }
         return made
+    }
+
+    /// The sample description a tx3g track needs: plain white text, no box, one font.
+    private static func tx3gExtensions() -> [String: Any] {
+        let black: [String: Any] = [
+            kCMTextFormatDescriptionColor_Red as String: 0,
+            kCMTextFormatDescriptionColor_Green as String: 0,
+            kCMTextFormatDescriptionColor_Blue as String: 0,
+            kCMTextFormatDescriptionColor_Alpha as String: 255,
+        ]
+        let white: [String: Any] = [
+            kCMTextFormatDescriptionColor_Red as String: 255,
+            kCMTextFormatDescriptionColor_Green as String: 255,
+            kCMTextFormatDescriptionColor_Blue as String: 255,
+            kCMTextFormatDescriptionColor_Alpha as String: 255,
+        ]
+        let box: [String: Any] = [
+            kCMTextFormatDescriptionRect_Top as String: 0,
+            kCMTextFormatDescriptionRect_Left as String: 0,
+            kCMTextFormatDescriptionRect_Bottom as String: 0,
+            kCMTextFormatDescriptionRect_Right as String: 0,
+        ]
+        let style: [String: Any] = [
+            kCMTextFormatDescriptionStyle_StartChar as String: 0,
+            kCMTextFormatDescriptionStyle_EndChar as String: 0,
+            kCMTextFormatDescriptionStyle_Font as String: 1,
+            kCMTextFormatDescriptionStyle_FontFace as String: 0,
+            kCMTextFormatDescriptionStyle_ForegroundColor as String: white,
+            kCMTextFormatDescriptionStyle_FontSize as String: 12,
+        ]
+        return [
+            kCMTextFormatDescriptionExtension_DisplayFlags as String: 0,
+            kCMTextFormatDescriptionExtension_BackgroundColor as String: black,
+            kCMTextFormatDescriptionExtension_DefaultTextBox as String: box,
+            kCMTextFormatDescriptionExtension_DefaultStyle as String: style,
+            kCMTextFormatDescriptionExtension_HorizontalJustification as String: 0,
+            kCMTextFormatDescriptionExtension_VerticalJustification as String: 0,
+            kCMTextFormatDescriptionExtension_FontTable as String: ["1": "Sans-Serif"],
+        ]
     }
 
     /// One text sample per chapter: a 16-bit length, then the UTF-8 title.
@@ -253,8 +304,11 @@ enum PodcastExporter {
             payload.append(UInt8(n >> 8))
             payload.append(UInt8(n & 0xFF))
             payload.append(text)
-            // "encd" atom: the text is UTF-8 (without it players read it as MacRoman).
-            payload.append(contentsOf: [0x00, 0x00, 0x00, 0x0C, 0x65, 0x6E, 0x63, 0x64, 0x00, 0x00, 0x01, 0x00] as [UInt8])
+            if chapterTextIsQuickTime {
+                // "encd" atom: QuickTime text is UTF-8 (without it players read it as MacRoman).
+                // tx3g text is UTF-8 already.
+                payload.append(contentsOf: [0x00, 0x00, 0x00, 0x0C, 0x65, 0x6E, 0x63, 0x64, 0x00, 0x00, 0x01, 0x00] as [UInt8])
+            }
 
             var block: CMBlockBuffer?
             var status = CMBlockBufferCreateWithMemoryBlock(
@@ -401,6 +455,8 @@ enum PodcastExporter {
             job.cancel()
         }
         if let failure {
+            NSLog("PODCAST_EXPORT_FAILED %@ | writer: %@ | reader: %@", failure,
+                  String(describing: writer.error), String(describing: reader.error))
             try? FileManager.default.removeItem(at: url)
             if failure == "cancelled" || Task.isCancelled { throw PodcastExportError.cancelled }
             throw PodcastExportError.failed("The export didn't finish. Make sure there's free space on your phone, then try again.")
