@@ -16,6 +16,7 @@ import { upsertShow, useShow } from '../shows';
 import PostedControl from './PostedControl';
 import '../styles/memory.css';
 import { LAYOUT_NAMES, mmssd } from '../format';
+import ReelsOverlay, { ReelsToggle, useReelsOverlay } from './ReelsOverlay';
 
 const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
 const LAYOUT_SHORT: Record<Layout, string> = { active_speaker: 'Active', split: 'Split', wide: 'Wide' };
@@ -41,6 +42,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sheet, setSheet] = useState<ClipWord | null>(null);
   const show = useShow(episode?.show_id);
+  const [igView, setIgView] = useReelsOverlay();
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   const [busy, setBusy] = useState(false);
   const [offer, setOffer] = useState<(GlossaryEntry & { state: 'ask' | 'saving' | 'done'; msg?: string }) | null>(null);
@@ -279,6 +281,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
           src={clipVideoUrl(clip.id, clip.version)}
           aria-label={clip.title || 'Clip video'}
         />
+        {igView && <ReelsOverlay />}
         {isRendering && (
           <div className="video-overlay" role="status">
             <span className="spinner" aria-hidden="true" />
@@ -286,6 +289,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
           </div>
         )}
       </div>}
+      {!audio && <ReelsToggle on={igView} onChange={setIgView} />}
 
       {failed && (
         <div className="card error-card ed-fail" role="alert">

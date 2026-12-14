@@ -9,3 +9,29 @@
 .trim-btn { flex: 1; min-height: 48px; font-weight: 600; }
 .trim-why { margin: 6px 0 0; }
 .spk { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Instagram view: wireframe of Reels UI over the preview. Sizes use container units so it scales with the player. */
+.ed-video { container-type: inline-size; }
+.ro { position: absolute; inset: 0; pointer-events: none; color: rgba(255, 255, 255, 0.7); font-size: 3.6cqw; line-height: 1.2; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6)); }
+.ro-shade { position: absolute; background: rgba(0, 0, 0, 0.25); }
+.ro-frame { position: absolute; border: 0.5cqw dashed rgba(255, 255, 255, 0.6); box-sizing: border-box; }
+.ro-top { position: absolute; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 4cqw; }
+.ro-title { font-weight: 700; font-size: 5.4cqw; }
+.ro-cam { width: 6.4cqw; height: 6.4cqw; }
+.ro-rail { position: absolute; right: 0; display: flex; flex-direction: column; align-items: center; gap: 4cqw; padding-bottom: 3cqw; }
+.ro-act { display: flex; flex-direction: column; align-items: center; gap: 0.8cqw; font-size: 3cqw; }
+.ro-act svg { width: 7cqw; height: 7cqw; }
+.ro-bottom { position: absolute; left: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; justify-content: flex-end; gap: 1.6cqw; padding: 0 0 3cqw 4cqw; }
+.ro-who { display: flex; align-items: center; gap: 2cqw; font-weight: 600; }
+.ro-avatar { width: 7.5cqw; height: 7.5cqw; border-radius: 50%; border: 0.5cqw solid currentColor; box-sizing: border-box; }
+.ro-follow { border: 0.4cqw solid currentColor; border-radius: 1.4cqw; padding: 0.4cqw 2cqw; font-size: 3cqw; }
+.ro-line { white-space: nowrap; overflow: hidden; }
+.ro-short { width: 60%; }
+.ro-audio { font-size: 3cqw; }
+.ro-toggle {
+  display: inline-flex; align-items: center; gap: 6px; margin: 10px auto 0; padding: 6px 14px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted);
+  font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.ro-toggle[aria-pressed='true'] { background: var(--text); border-color: var(--text); color: var(--bg); }
+.ed-video + .ro-toggle { display: flex; width: max-content; }

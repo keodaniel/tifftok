@@ -247,7 +247,8 @@ struct EpisodeView: View {
                     speakerCheck
                     ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
                                  serverClips: model.detail?.clips ?? [],
-                                 style: auth.captionStyle(forShow: showId))
+                                 style: auth.captionStyle(forShow: showId),
+                                 showName: auth.show(id: showId)?.name ?? "")
                         .id(summary.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

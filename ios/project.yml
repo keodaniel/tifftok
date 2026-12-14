@@ -51,9 +51,17 @@ targets:
           - UIInterfaceOrientationPortrait
         UIAppFonts:
           - Anton-Regular.ttf
-        NSPhotoLibraryAddUsageDescription: TiffTok saves the clips you export to your photo library when you choose Save Video.
+        NSPhotoLibraryAddUsageDescription: TiffTok saves the Reels you choose to save or post to your photo library, in an album named after your show.
         NSPhotoLibraryUsageDescription: TiffTok reads the episode video you pick so it can extract the audio and, later, render your clips on this phone.
         ITSAppUsesNonExemptEncryption: false
+        # Post to Instagram (task 23). MetaAppID: the App ID of a Meta app (developers.facebook.com);
+        # empty = Post saves to Photos and opens Instagram's library instead of its Reels composer.
+        MetaAppID: ""
+        LSApplicationQueriesSchemes:
+          - instagram
+          - instagram-reels
+        BGTaskSchedulerPermittedIdentifiers:
+          - $(PRODUCT_BUNDLE_IDENTIFIER).reels-export
         MeasureEditTime: true   # task 20: counts active edit time per screen; a public build sets it false until a privacy label exists
   TiffTokTests:
     type: bundle.unit-test

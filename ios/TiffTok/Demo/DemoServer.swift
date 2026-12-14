@@ -330,6 +330,10 @@ final class DemoStore: @unchecked Sendable {
             return patchClip(parts[2], json)
         case ("POST", "clips") where parts.count == 4 && parts[3] == "decision":
             return decide(parts[2], json)
+        case ("POST", "clips") where parts.count == 4 && parts[3] == "posted":
+            return markPosted(parts[2], json["posted_at"] ?? ISO8601DateFormatter().string(from: Date()))
+        case ("DELETE", "clips") where parts.count == 4 && parts[3] == "posted":
+            return markPosted(parts[2], NSNull())
         case ("POST", "push") where parts.count >= 3:
             return DemoReply.ok(["ok": true])
         case ("DELETE", "push"):
@@ -592,6 +596,16 @@ final class DemoStore: @unchecked Sendable {
             clip["version"] = version + 1
             ep.clips[i] = clip
             return DemoReply.ok(clip)
+        }
+        return DemoReply.failure(404, "Clip not found")
+    }
+
+    /// Task 23 / task 22: the posted date on a clip (NSNull clears it).
+    private func markPosted(_ clipId: String, _ value: Any) -> DemoReply {
+        for ep in episodes {
+            guard let i = ep.clips.firstIndex(where: { $0["id"] as? String == clipId }) else { continue }
+            ep.clips[i]["posted_at"] = value
+            return DemoReply.ok(["ok": true])
         }
         return DemoReply.failure(404, "Clip not found")
     }

@@ -174,6 +174,16 @@ public final class APIClient: @unchecked Sendable {
                           body: try JSONEncoder().encode(Body(decision: decision)), contentType: "application/json")
     }
 
+    /// Marks a Reel as posted (`postedAt` is ISO 8601), or clears it when nil.
+    public func markPosted(clipId: String, postedAt: String?) async throws {
+        if let postedAt {
+            _ = try await raw("POST", "/api/clips/\(clipId)/posted",
+                              body: try JSONEncoder().encode(["posted_at": postedAt]), contentType: "application/json")
+        } else {
+            _ = try await raw("DELETE", "/api/clips/\(clipId)/posted", body: nil, contentType: nil)
+        }
+    }
+
     /// Fields to change on the full-episode edit: meta, restored.
     public func patchEdit(_ id: String, fields: [String: JSONValue]) async throws {
         _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
