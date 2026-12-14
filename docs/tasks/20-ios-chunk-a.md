@@ -1,6 +1,6 @@
 # Task 20: chunk A, get the app onto Tiff's phone (backlog items 1b, 2, 3)
 
-DK (2026-12-14) picked chunk A from `docs/ios-backlog.md`. Item 1 (TestFlight, real episode) is ops. This task builds items 1b, 2 and 3. Migration **0013** (0011 = shows, 0012 = APNs).
+DK (2026-12-14) picked chunk A from `docs/ios-backlog.md`. Item 1 (TestFlight, real episode) is ops. This task builds items 1b, 2 and 3. Migration **0015** (0011 = shows, 0012 = APNs, 0013 = cut review, 0014 = Reels v2).
 
 ## 1b. Read-only reviewer login (Worker + app)
 Cloudflare Access sits in front of the whole hostname, so a reviewer request has to get past Access first. It uses an **Access service token**: DK creates it, plus an Access policy with action "Service Auth" that includes it. The app sends `CF-Access-Client-Id` / `CF-Access-Client-Secret` on every request. Access then forwards a `Cf-Access-Jwt-Assertion` whose payload has `common_name` = the client id and no `email`.
@@ -23,7 +23,7 @@ App:
 - No show-specific strings.
 
 ## 2. Measure the edit
-Worker (migration `0013_edit_time.sql`):
+Worker (migration `0015_edit_time.sql`):
 - Adds `edit_seconds TEXT` (a JSON object `{screen: seconds}`) and `capcut_minutes INTEGER` to `episodes`.
 - `POST /api/episodes/:id/edit-time {screen, seconds}` adds the seconds (0 < seconds ≤ 3600 per call) to that screen's total. Allowed screens: `script`, `clips`, `clip_editor`, `full_episode`, `export`, `setup`.
 - `PATCH /api/episodes/:id` also accepts `capcut_minutes` (1-1440).

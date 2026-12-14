@@ -102,4 +102,4 @@ The reviewer can only `GET`: the episode list (filtered to the sample), `/api/ep
 
 ## Edit time
 
-Migration `0013_edit_time.sql`. `POST /api/episodes/:id/edit-time {screen, seconds}` adds `seconds` (0 to 3600 per call) to that screen's total; screens: `script`, `clips`, `clip_editor`, `full_episode`, `export`, `setup`. `PATCH /api/episodes/:id` also takes `capcut_minutes` (1 to 1440). Episodes return `edit_seconds` (object) and `capcut_minutes`.
+Migration `0015_edit_time.sql`. `POST /api/episodes/:id/edit-time {screen, seconds}` adds `seconds` (0 to 3600 per call) to that screen's total; screens: `script`, `clips`, `clip_editor`, `full_episode`, `export`, `setup`. `PATCH /api/episodes/:id` also takes `capcut_minutes` (1 to 1440). Episodes return `edit_seconds` (object) and `capcut_minutes`.
