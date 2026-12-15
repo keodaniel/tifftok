@@ -50,7 +50,7 @@ jobs:
   # only on request: the "Run workflow" button, or a PR labelled "ui-tests".
   ui-tests:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ui-tests')
-    runs-on: macos-26
+    runs-on: macos-15-intel   # macos-26 (arm64) had no free runner on 2026-12-15; Intel runners did
     timeout-minutes: 90   # the suite outgrew 45 min (PRs 25 and 28 both hit it, 2026-12-14)
     steps:
       - uses: actions/checkout@v4
