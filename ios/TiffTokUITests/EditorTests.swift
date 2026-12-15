@@ -4,12 +4,12 @@ import XCTest
 final class EditorTests: DemoUITestCase {
     /// Long-presses points in the transcript until a word is selected and the action bar shows.
     @MainActor
-    private func selectAWord(_ text: XCUIElement) -> Bool {
-        let points: [CGVector] = [
+    private func selectAWord(_ text: XCUIElement, tries: Int = 5) -> Bool {
+        let all: [CGVector] = [
             CGVector(dx: 0.35, dy: 0.12), CGVector(dx: 0.5, dy: 0.2), CGVector(dx: 0.3, dy: 0.3),
             CGVector(dx: 0.6, dy: 0.4), CGVector(dx: 0.4, dy: 0.5),
         ]
-        for p in points {
+        for p in all.prefix(tries) {
             text.coordinate(withNormalizedOffset: p).press(forDuration: 1.1)
             if element("selectionNote").waitForExistence(timeout: 3) { return true }
         }
@@ -92,7 +92,8 @@ final class EditorTests: DemoUITestCase {
         }
         pause(1)
         shot("26-clip-editor-words")
-        if selectAWord(text) {
+        // The clip preview keeps playing here, which makes each accessibility query slow on CI: one try only.
+        if selectAWord(text, tries: 1) {
             pause(1)
             shot("27-clip-editor-selection")
         }
