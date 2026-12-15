@@ -56,18 +56,19 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## Status
 
-Updated 2026-12-14 (evening review run). Merged into `develop` means built, not deployed.
+Updated 2026-12-15 (morning review run). Merged into `develop` means built, not deployed.
 
 | Item | State | Phone part |
 | --- | --- | --- |
-| 1 | Waiting: TestFlight build and the batch deploy (migrations 0013-0016) | - |
-| 1b, 2, 3 | Built in PR 25 (task 20), open | in PR 25 |
-| 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet. If Tiff edits on the phone, chunk B saves her nothing until it is |
-| 6, 10, P11 | Built in PR 28 (task 23), open | in PR 28 |
+| 1 | **Blocked on DK:** the first TestFlight run (tag `ios-v0.1.0`) failed for lack of a registered device; PR 32 (open) moves to App Store-only signing, and that now stops at "Cloud signing permission error" because the App Store Connect key has the App Manager role. DK: make an **Admin** key and replace `ASC_KEY_ID` / `ASC_KEY_P8`. Apple's forums report the same error with non-Admin keys ([thread](https://developer.apple.com/forums/thread/698117)) and say an Admin key isn't always enough either ([thread](https://developer.apple.com/forums/thread/776036)). If it still fails, the fallback that needs neither cloud signing nor Admin is manual signing: an Apple Distribution certificate and an App Store provisioning profile (no devices needed) stored as GitHub secrets. Deploy of PR 28 and PR 30 (migration 0017) also pending | - |
+| 1b, 2, 3 | **Merged** (PR 25, task 20) | built |
+| 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet (no task spec; PR 30 says it will sit on the new transcript editor). If Tiff edits on the phone, chunk B saves her nothing until it is |
+| 6, 10, P11 | **Merged** (PR 28, task 23) | built. Meta's Sharing to Reels still takes only 3-60 s videos ([Meta docs](https://developers.facebook.com/docs/ios/sharing-to-reels-instagram/)), so Reels of 61-90 s take the fallback (caption copied, Instagram opens on the library) |
 | 8, P5, P6 | **Merged** (PR 29, task 22) | Glossary UI not built ("Always write it this way" on the phone) |
-| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** The app still renders `start..end`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
+| 12, 9 | Built in PR 30 (task 24), **open**; merge after PR 28 (done) | in PR 30 |
+| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
 
-**What this means for the order.** Chunks B, D and E are done on the server and web, but Tiff is meant to edit on the phone. The phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work after chunk A, before chunk F. They are remainders of items 4, 8 and 14, not new items.
+**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders.
 
 ## Build order: chunks
 
@@ -287,13 +288,13 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and is built in PR 28 (Instagram view toggle).
+From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle).
 
 ### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
 
 **Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show. *Still needed after PR 27 (evening run):* the trust tiers in `pipeline/podclip/tighten.py` only guess a laugh from loudness in a gap ("Something quiet in the gap, maybe a laugh"), so a real laugh detector would make that rule exact.
 
-### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app) (built in PR 28)
+### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app) (built: merged in PR 28)
 
 **Why.** Captions or the hook title under Instagram's buttons are only noticed after posting, then the Reel is fixed and posted again. **What.** A toggle on the clip player that draws the Reels UI wireframe (safe zones from the ffmpeg skill) over the video. Scoped as `docs/backlog.md` P11. **Saves** about 2 min per episode, only when a layout is off; low confidence. **Public:** yes.
 
