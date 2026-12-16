@@ -56,11 +56,11 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## Status
 
-Updated 2026-12-15 (morning review run). Merged into `develop` means built, not deployed.
+Updated 2026-12-16 (morning review run). Merged into `develop` means built, not deployed.
 
 | Item | State | Phone part |
 | --- | --- | --- |
-| 1 | **Blocked on DK:** the first TestFlight run (tag `ios-v0.1.0`) failed for lack of a registered device; PR 32 (open) moves to App Store-only signing, and that now stops at "Cloud signing permission error" because the App Store Connect key has the App Manager role. DK: make an **Admin** key and replace `ASC_KEY_ID` / `ASC_KEY_P8`. Apple's forums report the same error with non-Admin keys ([thread](https://developer.apple.com/forums/thread/698117)) and say an Admin key isn't always enough either ([thread](https://developer.apple.com/forums/thread/776036)). If it still fails, the fallback that needs neither cloud signing nor Admin is manual signing: an Apple Distribution certificate and an App Store provisioning profile (no devices needed) stored as GitHub secrets. Deploy of PR 28 and PR 30 (migration 0017) also pending | - |
+| 1 | **First TestFlight build uploaded** on 2026-12-15 at 12:01 PM Pacific ([run 49632830157](https://github.com/keodaniel/tifftok/actions/runs/49632830157), "Upload succeeded"), built from PR 32's branch head (598b527) on the Intel macOS runner, so the signing blocker is cleared. PR 32 is still **open**: merge it so the next tag builds the same way. Left for item 1: DK installs from TestFlight on his phone, then Tiff runs one real episode. Deploy of PR 28 and PR 30 (migration 0017) also pending. Upload warned that builds must use the iOS 27 SDK from April 2027 (see Proposed D) | - |
 | 1b, 2, 3 | **Merged** (PR 25, task 20) | built |
 | 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet (no task spec; PR 30 says it will sit on the new transcript editor). If Tiff edits on the phone, chunk B saves her nothing until it is |
 | 6, 10, P11 | **Merged** (PR 28, task 23) | built. Meta's Sharing to Reels still takes only 3-60 s videos ([Meta docs](https://developers.facebook.com/docs/ios/sharing-to-reels-instagram/)), so Reels of 61-90 s take the fallback (caption copied, Instagram opens on the library) |
@@ -68,7 +68,7 @@ Updated 2026-12-15 (morning review run). Merged into `develop` means built, not 
 | 12, 9 | Built in PR 30 (task 24), **open**; merge after PR 28 (done) | in PR 30 |
 | 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
 
-**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders.
+**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-16 morning:* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple.
 
 ## Build order: chunks
 
@@ -288,7 +288,7 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle).
+From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle). D (2026-12-16) waits for DK.
 
 ### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
 
@@ -310,6 +310,20 @@ Proposed 2026-12-14 evening run, after PR 26 (Reels v2) merged. Would join chunk
 - One test per side: a bundle fixture with `needs: ["pieces"]` against an app that doesn't list it.
 
 **Saves** one re-export and repost per Reel that would otherwise go out wrong: a few minutes per episode for as long as the app lags the server, and protection against a public user posting a broken Reel. **Public:** blocker (public users won't all update). **Conf:** H. **Size:** S. **Where:** OptiPlex (`server/clipworker` bundle), app (`TiffTokCore` bundle decoding). **Reuses:** the plain feature-flag pattern; no library.
+
+
+### D. Build with the iOS 27 SDK before April 2027 (blocker for public, S, conf H; app CI)
+
+Proposed 2026-12-16 morning run, after the first TestFlight upload. Would join chunk H (item 19, App Store readiness), or chunk A if DK wants TestFlight builds to keep flowing past March.
+
+**Problem.** The first upload passed but App Store Connect warned: "This app was built with the iOS 26.2 SDK. Starting April 2027, iOS and iPadOS apps must be built with the iOS 27 SDK or later" ([run log](https://github.com/keodaniel/tifftok/actions/runs/49632830157)). Apple announced the rule in September 2026 ([Mac Observer](https://www.macobserver.com/news/april-2027-sdk-requirement-five-platforms/)) and won't give the exact day ([Apple forums](https://developer.apple.com/forums/thread/839939)). Both workflows pin Xcode 26 on purpose: `ios-testflight.yml` (PR 32) fails with "no Xcode 26 on this runner", and `ios.yml` picks `Xcode_26*`. So from some day in April every upload, including a TestFlight fix for Tiff, is refused until CI moves, and a public release can't ship on Xcode 26 at all.
+
+**What.**
+- Both workflows pick the newest installed Xcode 27 (fall back to 26 only for the PR check job, with a warning), on a runner image that has it; keep the Intel fallback for TestFlight.
+- Build once on Xcode 27, fix what the new SDK flags (Swift 6 strictness, deprecations; the app is SwiftUI so the UIScene lifecycle rule in [this thread](https://developer.apple.com/forums/thread/813300) should already hold), run the TiffTokCore and UI tests, upload one TestFlight build.
+- Leave the deployment target where it is, so Tiff's phone doesn't need iOS 27.
+
+**Saves** no editing minutes; it keeps the phone path alive after April. **Public:** blocker. **Conf:** H (Apple's rule and our pin are both certain; only the size of the SDK fixes is unknown). **Size:** S. **Where:** app CI (`.github/workflows/`), possibly small Swift fixes. **Reuses:** nothing.
 
 ## Rejected
 
