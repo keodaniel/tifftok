@@ -56,7 +56,7 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## Status
 
-Updated 2026-12-16 (morning review run). Merged into `develop` means built, not deployed.
+Updated 2026-12-16 (evening review run). Merged into `develop` means built, not deployed.
 
 | Item | State | Phone part |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Updated 2026-12-16 (morning review run). Merged into `develop` means built, not 
 | 12, 9 | Built in PR 30 (task 24), **open**; merge after PR 28 (done) | in PR 30 |
 | 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
 
-**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-16 morning:* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple.
+**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-16 morning:* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple. *2026-12-16 evening:* nothing new: no commits on `develop`, no new commits on PRs 30 or 32, no workflow runs, no comments from DK on PR 31. No new proposals. Still waiting on: merge PR 32, DK installs the TestFlight build, deploy PR 28 + PR 30 (migration 0017).
 
 ## Build order: chunks
 
