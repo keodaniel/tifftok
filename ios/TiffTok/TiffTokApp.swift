@@ -6,6 +6,11 @@ struct TiffTokApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var auth = AuthStore()
 
+    init() {
+        PlaybackAudio.configure()
+        AppLog.info(.app, "Launched \(AppLog.versionLine)")
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -34,6 +39,11 @@ struct RootView: View {
         .onAppear { EditTimer.shared.attach(auth) }
         .onChange(of: scenePhase) { _, phase in
             EditTimer.shared.setAppActive(phase == .active)
+            switch phase {
+            case .active: AppLog.info(.app, "Open")
+            case .background: AppLog.info(.app, "In the background")
+            default: break
+            }
         }
     }
 }

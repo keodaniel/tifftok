@@ -80,8 +80,11 @@ enum VideoLoader {
         return phAsset(localId)?.creationDate
     }
 
-    /// The video as an AVAsset. Downloads it from iCloud when needed.
-    static func requestAsset(localId: String) async throws -> AVAsset {
+    /// The video as an AVAsset. Downloads it from iCloud when needed; `progress` (0...1, any thread)
+    /// is called only while iCloud is downloading, so a video already on the phone never reports any.
+    static func requestAsset(
+        localId: String, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> AVAsset {
         if localId.hasPrefix("file://") {
             // Demo mode (and tests): a local file stands in for a Photos asset.
             if localId == SyntheticVideo.fileURLString { _ = try await SyntheticVideo.shared.ensure() }
@@ -94,13 +97,20 @@ enum VideoLoader {
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .highQualityFormat
+        if let progress {
+            options.progressHandler = { value, _, _, _ in progress(min(1, max(0, value))) }
+        }
         let once = OnceFlag()
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<AVAsset, Error>) in
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
                 guard once.fire() else { return }
                 if let avAsset {
                     cont.resume(returning: avAsset)
                 } else {
+                    let error = info?[PHImageErrorKey] as? Error
+                    let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) ?? false
+                    AppLog.error(.media, "Photos returned no video (in iCloud: \(inCloud))"
+                        + (error.map { ": \($0.localizedDescription)" } ?? ""))
                     cont.resume(throwing: MediaError.assetMissing)
                 }
             }

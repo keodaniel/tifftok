@@ -2,7 +2,7 @@
 
 The one place for status. Update it when a task starts or finishes (CLAUDE.md, Workflow step 5). Spec: `docs/spec.md` (v0.3). Task specs: `docs/tasks/`.
 
-Last updated: 2026-12-14.
+Last updated: 2026-12-16.
 
 ## Now
 - **Milestone 1, prove the clips:** all seven tasks done. **Gate needs redefining:** it asks Tiff to compare clips with her CapCut versions, but there are none to compare with (DK, 2026-12-13). New gate not decided yet.
@@ -62,6 +62,7 @@ Last updated: 2026-12-14.
 | [10](tasks/10-pro-ui-2.md) | Pro UI phase 2: clip posters, rename and delete, host names (settings), trim by tapping words | Built (2026-12-13), not deployed. Needs migration 0008 on remote D1 before the Worker deploy, and the OptiPlex image rebuilt for posters |
 | [20](tasks/20-ios-chunk-a.md) | iPhone chunk A: read-only review login (Worker + app), edit-time measurement (migration 0015), Export for podcast apps (m4a with chapters) | Worker done and tested; app side written (2026-12-14), compiled only by iOS CI, not yet run |
 | [23](tasks/23-reels-out-the-door.md) | iPhone chunk C, Reels out the door: Save all kept Reels to Photos (show album, covers, background where iOS allows), Post to Instagram (Sharing to Reels with a Meta App ID, else Photos + Instagram), Mark as posted (task 22's endpoint), Instagram view overlay (iPhone and web) | Built (2026-12-14), PR 28; app compiled only by iOS CI, not yet run on a phone. No migration. DK: add a Meta App ID to `ios/project.yml` (`MetaAppID`) for the Reels composer route |
+| [25](tasks/25-testflight-fixes.md) | TestFlight build 1 fixes: preview sound with silent mode on, hook title and captions centred on the frame, iCloud download progress, "Keep TiffTok open" and screen kept awake during phone steps, step logs (Console), an expandable step list on the upload card and a Diagnostics screen with Share. Clip preview controls (G) wait for PR 30 | A to F built (2026-12-16); compiled only by iOS CI, not yet run on a phone. Next TestFlight build after merge |
 
 ## Small items (no task spec)
 - ✓ Logo clear of Instagram's covered area by default; `podclip check` warns on variable frame rate (`bb5381c`, 2026-12-13). Mock-up check against the Reels UI passed; the hook title now starts below a top-corner logo (it overlapped it). Still to do: one screenshot from a real Reel on a phone.

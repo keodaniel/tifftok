@@ -10,6 +10,8 @@ import UIKit
 final class UploadCoordinator: ObservableObject {
     enum State: Equatable {
         case idle
+        case opening
+        case downloading(Double)
         case preparingAudio(Double)
         case findingHosts(Double)
         case measuring(Double)
@@ -19,15 +21,17 @@ final class UploadCoordinator: ObservableObject {
 
         var isBusy: Bool {
             switch self {
-            case .preparingAudio, .findingHosts, .measuring, .uploading: return true
+            case .opening, .downloading, .preparingAudio, .findingHosts, .measuring, .uploading: return true
             default: return false
             }
         }
     }
 
-    enum Stage: Sendable { case audio, hosts, measuring, uploading }
+    enum Stage: Sendable { case download, audio, hosts, measuring, uploading }
 
     @Published private(set) var state: State = .idle
+    /// What ran and how long each step took, for the expandable list on the upload card (task 25).
+    @Published private(set) var steps = StepLog()
 
     private weak var auth: AuthStore?
     private var lastAssetId: String?
@@ -58,7 +62,10 @@ final class UploadCoordinator: ObservableObject {
         }
     }
 
-    func fail(_ message: String) { state = .failed(message) }
+    func fail(_ message: String) {
+        AppLog.error(.upload, "Couldn't start: \(message)")
+        state = .failed(message)
+    }
     func dismiss() { if !state.isBusy { state = .idle } }
 
     private func resume() {
@@ -72,20 +79,54 @@ final class UploadCoordinator: ObservableObject {
 
     // MARK: running
 
-    private func launch(initial: State = .preparingAudio(0), _ work: @escaping () async throws -> String) {
+    private func launch(initial: State = .opening, _ work: @escaping () async throws -> String) {
         beginBackground()
+        // The phone steps pause soon after TiffTok leaves the screen, so keep the screen on meanwhile.
+        UIApplication.shared.isIdleTimerDisabled = true
+        steps.reset()
         state = initial
+        let started = Date()
         task = Task { [weak self] in
             guard let self else { return }
             do {
                 let id = try await work()
+                self.closeStep()
+                self.steps.finish()
+                AppLog.info(.upload, "Uploaded in \(StepLog.format(Date().timeIntervalSince(started)))")
                 self.state = .done(id)
             } catch {
-                self.state = .failed(self.friendly(error))
+                let message = self.friendly(error)
+                if let current = self.steps.current {
+                    AppLog.error(.upload, "\(current.title): failed after "
+                        + "\(StepLog.format(current.duration(now: Date()))): \(Self.describe(error))")
+                } else {
+                    AppLog.error(.upload, "Failed: \(Self.describe(error))")
+                }
+                self.steps.fail(message)
+                self.state = .failed(message)
             }
             self.task = nil
             self.endBackground()
+            UIApplication.shared.isIdleTimerDisabled = false
         }
+    }
+
+    /// Starts a step in the list and the log; the step before it is logged as done.
+    private func step(_ id: String, _ title: String) {
+        closeStep()
+        steps.begin(id, title)
+        AppLog.info(.upload, "\(title): started")
+    }
+
+    private func closeStep() {
+        guard let current = steps.current else { return }
+        let detail = current.detail.map { " (\($0))" } ?? ""
+        AppLog.info(.upload, "\(current.title): done in \(StepLog.format(current.duration(now: Date())))\(detail)")
+    }
+
+    /// The error's own words for the log (the card shows the friendly message).
+    nonisolated private static func describe(_ error: Error) -> String {
+        String(String(describing: error).prefix(300))
     }
 
     private func client() throws -> APIClient {
@@ -95,9 +136,12 @@ final class UploadCoordinator: ObservableObject {
 
     private func runNew(assetId: String) async throws -> String {
         let api = try client()
+        step("open", "Opening the video")
         try await VideoLoader.ensureAccess()
-        let asset = try await VideoLoader.requestAsset(localId: assetId)
+        let asset = try await VideoLoader.requestAsset(localId: assetId, progress: sink(.download))
         let info = try await VideoLoader.info(asset)
+        AppLog.info(.media, "Video: \(StepLog.format(info.duration)), "
+            + "\(Int(info.displayWidth))x\(Int(info.displayHeight)), \(Int(info.fps.rounded())) fps")
 
         let dir = store.uploadsDirectory
         let stem = UUID().uuidString
@@ -106,17 +150,24 @@ final class UploadCoordinator: ObservableObject {
         let audioURL = dir.appendingPathComponent(audioName)
 
         state = .preparingAudio(0)
+        step("audio", "Preparing audio")
         try await AudioExtractor.extract(from: asset, to: audioURL, duration: info.duration, progress: sink(.audio))
+        let audioBytes = (try? FileManager.default.attributesOfItem(atPath: audioURL.path)[.size] as? Int) ?? 0
+        steps.note(StepLog.megabytes(audioBytes))
 
         state = .findingHosts(0)
+        step("hosts", "Finding the hosts")
         let scan = try await FaceScanner.scan(asset: asset, info: info, progress: sink(.hosts))
         let built = HostFinder.buildSetup(
             framesBoxes: scan.framesBoxes, frameWidth: info.displayWidth, frameHeight: info.displayHeight)
         let hosts = built.setup.hosts
         let leftFace = HostFinder.faceOf(box: hosts?.left?.box ?? [], face: hosts?.left?.face)
         let rightFace = HostFinder.faceOf(box: hosts?.right?.box ?? [], face: hosts?.right?.face)
+        let found = [hosts?.left, hosts?.right].compactMap { $0 }.count
+        steps.note(found == 1 ? "1 host found" : "\(found) hosts found")
 
         state = .measuring(0)
+        step("measuring", "Listening for who talks when")
         let track = try await MouthTracker.measure(
             asset: asset, info: info, leftFace: leftFace, rightFace: rightFace,
             windows: MouthWindows.pick(duration: info.duration), progress: sink(.measuring))
@@ -125,6 +176,7 @@ final class UploadCoordinator: ObservableObject {
         let size = (try? FileManager.default.attributesOfItem(atPath: audioURL.path)[.size] as? Int) ?? 0
         guard size > 0 else { throw MediaError.noAudio }
 
+        step("create", "Creating the episode")
         let created = try await api.createEpisode(
             fileName: "\(title(for: assetId)).m4a", sizeBytes: size, title: title(for: assetId),
             source: "audio",
@@ -135,6 +187,7 @@ final class UploadCoordinator: ObservableObject {
         let pending = PendingUpload(
             episodeId: created.id, assetId: assetId, audioFile: audioName, mouthFile: mouthName,
             partSize: created.partSize, partCount: created.partCount, mouthSent: false)
+        AppLog.info(.api, "Episode created: \(created.partCount) part(s) of \(StepLog.megabytes(created.partSize))")
         store.savePending(pending)
         store.setAsset(assetId, forEpisode: created.id)
         try await finishUpload(pending, api: api)
@@ -143,6 +196,7 @@ final class UploadCoordinator: ObservableObject {
 
     private func finishUpload(_ pending: PendingUpload, api: APIClient) async throws {
         state = .uploading(0)
+        step("upload", "Uploading")
         var current = pending
         let dir = store.uploadsDirectory
         let audioURL = dir.appendingPathComponent(current.audioFile)
@@ -166,17 +220,25 @@ final class UploadCoordinator: ObservableObject {
         let total = max(1, current.partCount)
         let partSize = current.partSize
         var sent = have.filter { $0 >= 1 && $0 <= total }.count
+        if sent > 0 { AppLog.info(.upload, "Resuming: \(sent) of \(total) parts already on the server") }
+        steps.note("Part \(min(sent + 1, total)) of \(total)")
         state = .uploading(Double(sent) / Double(total))
         for n in 1...total where !have.contains(n) {
             try Task.checkCancellation()
             let data = try await Task.detached(priority: .userInitiated) {
                 try Self.readPart(audioURL, number: n, partSize: partSize)
             }.value
+            steps.note("Part \(n) of \(total)")
+            let partStart = Date()
             try await retrying { try await api.uploadPart(id, n: n, data: data) }
+            AppLog.info(.api, "Part \(n) of \(total) sent (\(StepLog.megabytes(data.count))) "
+                + "in \(StepLog.format(Date().timeIntervalSince(partStart)))")
             sent += 1
             state = .uploading(Double(sent) / Double(total))
         }
+        steps.note("\(total) of \(total) parts")
         try await retrying { try await api.complete(id) }
+        AppLog.info(.api, "Upload complete")
 
         store.setAsset(current.assetId, forEpisode: id)
         store.clearPending()
@@ -201,6 +263,7 @@ final class UploadCoordinator: ObservableObject {
             } catch {
                 attempt += 1
                 if attempt >= 3 || isFinal(error) { throw error }
+                AppLog.error(.api, "Try \(attempt) failed, trying again: \(Self.describe(error))")
                 try await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
             }
         }
@@ -229,6 +292,18 @@ final class UploadCoordinator: ObservableObject {
     private func update(_ stage: Stage, _ p: Double) {
         guard state.isBusy else { return }
         switch stage {
+        case .download:
+            // iCloud only reports progress while it downloads; a late report after the video opened is dropped.
+            switch state {
+            case .opening:
+                step("icloud", "Downloading from iCloud")
+            case .downloading:
+                break
+            default:
+                return
+            }
+            steps.note("\(Int((p * 100).rounded()))%")
+            state = .downloading(p)
         case .audio: state = .preparingAudio(p)
         case .hosts: state = .findingHosts(p)
         case .measuring: state = .measuring(p)
@@ -255,6 +330,7 @@ final class UploadCoordinator: ObservableObject {
     private func beginBackground() {
         guard background == .invalid else { return }
         background = UIApplication.shared.beginBackgroundTask(withName: "TiffTokUpload") { [weak self] in
+            AppLog.info(.upload, "iOS ended background time: the steps wait until \(AppInfo.name) is open again")
             Task { @MainActor in self?.endBackground() }
         }
     }
