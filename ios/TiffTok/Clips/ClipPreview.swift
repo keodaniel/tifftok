@@ -49,7 +49,7 @@ final class ClipPreview: ObservableObject {
         }
         player.replaceCurrentItem(with: item)
         seek(to: start)
-        if play { self.play() } else { pause() }
+        if play { autoplay() } else { pause() }
     }
 
     /// Lets go of the clip (the card scrolled away or the editor closed).
@@ -68,6 +68,11 @@ final class ClipPreview: ObservableObject {
         isPlaying = true
         player.play()
         updateAudio()
+    }
+
+    /// Starts playback the app chose to start (not a tap). Demo UI tests can switch this off.
+    func autoplay() {
+        if DemoMode.noAutoplay { pause() } else { play() }
     }
 
     func pause() {

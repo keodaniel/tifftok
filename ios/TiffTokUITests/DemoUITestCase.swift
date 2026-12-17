@@ -13,10 +13,11 @@ class DemoUITestCase: XCTestCase {
 
     /// Starts a fresh app. `fault`: offline, server500, slow, uploadfail. `reset` wipes saved upload state.
     /// `signedOut` starts at the sign-in screen; `role: "reviewer"` makes the demo server answer as the read-only account.
+    /// `noAutoplay` keeps clip previews paused until tapped, so the app can go idle between queries.
     @MainActor
     @discardableResult
     func launch(fault: String? = nil, reset: Bool = true, largeText: Bool = false,
-                signedOut: Bool = false, role: String? = nil) -> XCUIApplication {
+                signedOut: Bool = false, role: String? = nil, noAutoplay: Bool = false) -> XCUIApplication {
         let application = XCUIApplication()
         var args: [String] = ["-demo"]
         if reset { args.append("-demo-reset") }
@@ -24,6 +25,7 @@ class DemoUITestCase: XCTestCase {
             args.append(contentsOf: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         }
         if signedOut { args.append("-demo-signed-out") }
+        if noAutoplay { args.append("-demo-no-autoplay") }
         application.launchArguments = args
         if let role { application.launchEnvironment["PODCLIP_DEMO_ROLE"] = role }
         if let fault { application.launchEnvironment["PODCLIP_DEMO_FAULT"] = fault }
