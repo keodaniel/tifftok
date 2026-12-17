@@ -76,6 +76,9 @@ struct ClipFeedView: View {
         }
     }
 
+    /// The editor, the post sheet or the share sheet is up over the feed.
+    private var sheetOpen: Bool { editing != nil || posting != nil || model.share != nil }
+
     private var feed: some View {
         ScrollView(.vertical, showsIndicators: false) {
             LazyVStack(spacing: 0) {
@@ -85,7 +88,9 @@ struct ClipFeedView: View {
                         poster: model.posters[clip.id],
                         previewFailed: model.failedPreviews.contains(clip.id),
                         onRetryPreview: { model.retryPreview(clip.id) },
-                        isActive: (activeId ?? model.clips.first?.id) == clip.id,
+                        // A card plays only while nothing covers the feed: with the editor or the
+                        // post sheet open, the card underneath waits paused (and silent).
+                        isActive: !sheetOpen && (activeId ?? model.clips.first?.id) == clip.id,
                         muted: $muted,
                         showOverlay: $showOverlay,
                         saving: model.queue.currentId == clip.id,

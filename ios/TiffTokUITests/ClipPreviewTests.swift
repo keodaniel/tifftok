@@ -11,20 +11,22 @@ final class ClipPreviewTests: DemoUITestCase {
         element("clipEdit").tap()
         XCTAssertTrue(waitFor("clipEditorSave", timeout: 30), "the clip editor never opened")
 
-        let play = element("clipPreviewPlay")
+        // The feed card under the editor sheet has the same controls, so look only in the editor's preview.
+        let editorPreview = app.otherElements["clipEditorPreview"]
+        let play = editorPreview.buttons["clipPreviewPlay"]
         XCTAssertTrue(play.waitForExistence(timeout: 60), "the preview controls never appeared")
         // The first preview plays by itself.
         XCTAssertTrue(waitUntil(10) { play.label == "Pause" }, "the first preview didn't play")
         play.tap()
         XCTAssertTrue(waitUntil(5) { play.label == "Play" }, "the preview didn't pause")
 
-        let sound = element("clipPreviewSound")
+        let sound = editorPreview.buttons["clipPreviewSound"]
         XCTAssertEqual(sound.label, "Turn sound on")
         sound.tap()
         XCTAssertTrue(waitUntil(5) { sound.label == "Turn sound off" }, "sound didn't turn on")
         sound.tap()
 
-        let scrub = app.sliders["clipPreviewScrub"]
+        let scrub = editorPreview.sliders["clipPreviewScrub"]
         XCTAssertTrue(scrub.exists, "no scrub bar")
         scrub.adjust(toNormalizedSliderPosition: 0.5)
         XCTAssertEqual(play.label, "Play", "scrubbing while paused started playback")
