@@ -56,19 +56,19 @@ Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land n
 
 ## Status
 
-Updated 2026-12-16 (11 AM Pacific review run). Merged into `develop` means built, not deployed.
+Updated 2026-12-17 (11 AM Pacific review run). Merged into `develop` means built, not deployed.
 
 | Item | State | Phone part |
 | --- | --- | --- |
-| 1 | **First TestFlight build uploaded** on 2026-12-15 at 12:01 PM Pacific ([run 49632830157](https://github.com/keodaniel/tifftok/actions/runs/49632830157), "Upload succeeded"), built from PR 32's branch head (598b527) on the Intel macOS runner, so the signing blocker is cleared. PR 32 is still **open**: merge it so the next tag builds the same way. Left for item 1: DK installs from TestFlight on his phone, then Tiff runs one real episode. Deploy of PR 28 and PR 30 (migration 0017) also pending. Upload warned that builds must use the iOS 27 SDK from April 2027 (see Proposed D) | - |
+| 1 | **DK ran TestFlight build 1 on his phone (2026-12-16/17):** export worked; what got in the way became task 25 (PRs 33, 35, 37: preview sound, centring, iCloud progress and Try again, step list, Diagnostics) and task 26 (PR 34: chapter cuts, Start/End here, pre-show trims), plus Google sign-in through the system sheet (PR 36, needs a Worker deploy before the next build). All merged 2026-12-17, none on a phone yet. Left: the next TestFlight build, then Tiff runs one real episode. *Earlier:* first TestFlight build uploaded on 2026-12-15 at 12:01 PM Pacific ([run 49632830157](https://github.com/keodaniel/tifftok/actions/runs/49632830157), "Upload succeeded"), built from PR 32's branch head (598b527) on the Intel macOS runner, so the signing blocker is cleared. PR 32 is still **open**: merge it so the next tag builds the same way. Left for item 1: DK installs from TestFlight on his phone, then Tiff runs one real episode. Deploy of PR 28 and PR 30 (migration 0017) also pending. Upload warned that builds must use the iOS 27 SDK from April 2027 (see Proposed D) | - |
 | 1b, 2, 3 | **Merged** (PR 25, task 20) | built |
 | 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet (no task spec; PR 30 says it will sit on the new transcript editor). If Tiff edits on the phone, chunk B saves her nothing until it is |
 | 6, 10, P11 | **Merged** (PR 28, task 23) | built. Meta's Sharing to Reels still takes only 3-60 s videos ([Meta docs](https://developers.facebook.com/docs/ios/sharing-to-reels-instagram/)), so Reels of 61-90 s take the fallback (caption copied, Instagram opens on the library) |
 | 8, P5, P6 | **Merged** (PR 29, task 22) | Glossary UI not built ("Always write it this way" on the phone) |
-| 12, 9 | Built in PR 30 (task 24), **open**; merge after PR 28 (done) | in PR 30 |
-| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C) |
+| 12, 9 | **Merged** (PR 30, task 24, 2026-12-17), not deployed (migration 0017) | built |
+| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C). Rechecked 2026-12-17 on `develop`: still true |
 
-**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-15 evening (8 PM Pacific; labelled by UTC date before):* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple. *2026-12-16, 11 AM Pacific:* nothing new: no commits on `develop`, no new commits on PRs 30 or 32, no workflow runs, no comments from DK on PR 31. No new proposals. Still waiting on: merge PR 32, DK installs the TestFlight build, deploy PR 28 + PR 30 (migration 0017).
+**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-15 evening (8 PM Pacific; labelled by UTC date before):* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple. *2026-12-16, 11 AM Pacific:* nothing new: no commits on `develop`, no new commits on PRs 30 or 32, no workflow runs, no comments from DK on PR 31. No new proposals. Still waiting on: merge PR 32, DK installs the TestFlight build, deploy PR 28 + PR 30 (migration 0017). *2026-12-17, 11 AM Pacific:* DK's first run of TestFlight build 1 produced PRs 30 and 33-37, all merged; no comments from DK on PR 31. One new proposal (E): task 25 found that the phone's upload steps pause 30 s after Tiff leaves the app and start over if iOS closes it, so today she has to hold the app open through the iCloud download, face scan and upload. Still waiting on: merge PR 32, deploy the Worker (PR 36's sign-in route, migration 0017) and rebuild the OptiPlex (PRs 26-30, 34), then TestFlight build 2. Next app work is still the phone cut review queue (item 4's remainder; no task spec yet).
 
 ## Build order: chunks
 
@@ -288,7 +288,7 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle). D (2026-12-16) waits for DK.
+From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle). D (2026-12-16) and E (2026-12-17) wait for DK.
 
 ### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
 
@@ -324,6 +324,20 @@ Proposed 2026-12-16 morning run, after the first TestFlight upload. Would join c
 - Leave the deployment target where it is, so Tiff's phone doesn't need iOS 27.
 
 **Saves** no editing minutes; it keeps the phone path alive after April. **Public:** blocker. **Conf:** H (Apple's rule and our pin are both certain; only the size of the SDK fixes is unknown). **Size:** S. **Where:** app CI (`.github/workflows/`), possibly small Swift fixes. **Reuses:** nothing.
+
+### E. An upload Tiff can walk away from (saves ~10 min, M, conf M; app, small OptiPlex change)
+
+Proposed 2026-12-17 morning run, after task 25 (TestFlight build 1 fixes). Would join chunk A.
+
+**Problem.** Task 25 (fix D, PR 33) measured how the phone half of an upload behaves: Opening the video, Downloading from iCloud, Preparing audio, Finding the hosts, Listening and Uploading get about 30 s after Tiff leaves the app, then pause, and if iOS closes the app before the episode exists they start over. So PR 33 asks "Keep TiffTok open until it says Uploaded" and keeps the screen awake, and lists `BGContinuedProcessingTask` for these steps as out of scope. For a 1-hour 4K episode stored in iCloud (Optimize iPhone Storage), the download alone is many gigabytes, so Tiff sits with the phone unlocked for roughly 10-20 minutes before the OptiPlex can start, and an incoming call or a switch to Instagram costs her a restart. The OptiPlex's 20-40 min transcription also can't begin until the face scan is done, because everything uploads at the end.
+
+**What.**
+- App: run the upload steps inside a `BGContinuedProcessingTask` (iOS 26; the app already registers one for Reel export, task 23), so leaving the app shows the system's progress Live Activity with Cancel instead of pausing ([Apple docs](https://developer.apple.com/tutorials/data/documentation/backgroundtasks/bgcontinuedprocessingtask.md)). On iOS 17-25 keep today's "Keep TiffTok open". Each step saves its output (downloaded original's Photos id, `source.m4a`, upload part numbers) so a stop resumes from the last finished step, not from zero.
+- App: upload the audio and create the episode as soon as Preparing audio ends, before Finding the hosts. Tiff can leave once she sees "Audio uploaded, the server has started". The face scan continues in the background task on the CPU (iPhones have no background GPU, see `reels-out` notes) or, if iOS stops it, when she next opens the app.
+- OptiPlex: voice matching (`audio_voices` in `server/clipworker/worker.py`) already falls back when no mouth track exists; make it wait a bounded time (for example until diarization ends) for a late mouth track before falling back. No Worker change: `PUT /api/episodes/:id/mouth` already takes the track separately.
+- Considered and not used: Photos' `PHBackgroundResourceUploadExtension` (iOS 26.1) uploads whole originals, and developers report it skips iCloud-optimized assets and doesn't run when iCloud Photos is on ([forum](https://developer.apple.com/forums/thread/819034), [forum](https://developer.apple.com/forums/thread/822256)). We only send audio, so it doesn't fit.
+
+**Saves** about 10 min of Tiff holding the phone per episode (the Import row of the time table), plus a restart whenever she leaves early, and the server starts transcription earlier, which cuts the wait by the length of the face scan. **Public:** yes (any user with iCloud Photos). **Conf:** M: the API is new and some developers report tasks ending early in the background ([forum](https://developer.apple.com/forums/thread/804919)), which is why each step must resume on its own. **Size:** M. **Where:** app (`UploadCoordinator`), small OptiPlex change. **Reuses:** task 23's `BGContinuedProcessingTask` setup; no library.
 
 ## Rejected
 
