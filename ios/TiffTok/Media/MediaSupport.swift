@@ -142,6 +142,63 @@ enum VideoLoader {
             return AVURLAsset(url: url)
         }
         guard let asset = phAsset(localId) else { throw MediaError.assetMissing }
+        // Task 27: a copy this phone already downloaded, then the full original if Photos has it
+        // on the phone, then a direct download of the file from iCloud. Photos' own request below
+        // stays as the fallback (slow-motion videos, or a direct download that failed).
+        if let file = ICloudOriginal.cached(asset) {
+            AppLog.info(.media, "Using the original downloaded earlier")
+            return AVURLAsset(url: file)
+        }
+        if let local = await localOriginal(asset) { return local }
+        try Task.checkCancellation()
+        if let resource = ICloudOriginal.resource(for: asset) {
+            do {
+                AppLog.info(.media, "The original is in iCloud; downloading it")
+                let file = try await ICloudOriginal.download(asset, resource: resource, progress: progress)
+                return AVURLAsset(url: file)
+            } catch let error as CancellationError {
+                throw error
+            } catch {
+                AppLog.error(.media, "Direct iCloud download failed, asking Photos instead: "
+                    + String(String(describing: error).prefix(200)))
+            }
+        }
+        return try await photosRequest(asset, progress: progress)
+    }
+
+    /// The full-quality video when Photos holds it on the phone; nil when it would need iCloud.
+    /// A smaller copy kept by Optimize iPhone Storage doesn't count, because uploads and exports
+    /// need the full picture.
+    private static func localOriginal(_ asset: PHAsset) async -> AVAsset? {
+        let options = PHVideoRequestOptions()
+        options.isNetworkAccessAllowed = false
+        options.deliveryMode = .highQualityFormat
+        let once = OnceFlag()
+        let found: AVAsset? = await withCheckedContinuation { (cont: CheckedContinuation<AVAsset?, Never>) in
+            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+                guard once.fire() else { return }
+                cont.resume(returning: avAsset)
+            }
+        }
+        guard let found else { return nil }
+        guard asset.pixelWidth > 0, asset.pixelHeight > 0,
+              let track = try? await found.loadTracks(withMediaType: .video).first,
+              let loaded = try? await track.load(.naturalSize, .preferredTransform)
+        else { return found }
+        let shown = CGRect(origin: .zero, size: loaded.0).applying(loaded.1)
+        let long = max(abs(shown.width), abs(shown.height))
+        let want = CGFloat(max(asset.pixelWidth, asset.pixelHeight))
+        if long + 2 < want {
+            AppLog.info(.media, "Photos has only a smaller copy on the phone (\(Int(long)) of \(Int(want)) px)")
+            return nil
+        }
+        return found
+    }
+
+    /// Photos' own request, downloading from iCloud when needed (the path before task 27).
+    private static func photosRequest(
+        _ asset: PHAsset, progress: (@Sendable (Double) -> Void)?
+    ) async throws -> AVAsset {
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .highQualityFormat
