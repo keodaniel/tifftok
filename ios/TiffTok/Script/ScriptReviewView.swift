@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import TiffTokCore
 
@@ -7,6 +8,8 @@ struct ScriptReviewView: View {
     let episodeId: String
     /// Transcript words from the edit bundle when the phone already has it; fetched otherwise.
     let bundleWords: [Word]?
+    /// The original video in Photos, when it is on this phone; Script review plays stretches of it.
+    let assetId: String?
     var onFinished: () -> Void = {}
 
     @EnvironmentObject var auth: AuthStore
@@ -17,12 +20,26 @@ struct ScriptReviewView: View {
     @State private var confirmApprove = false
     @State private var editing = false
     @StateObject private var noPlayback = EditorPlayback(player: nil)
+    @StateObject private var preview: ScriptPreview
 
-    init(episodeId: String, bundleWords: [Word]?, onFinished: @escaping () -> Void = {}) {
+    init(episodeId: String, bundleWords: [Word]?, assetId: String? = nil, onFinished: @escaping () -> Void = {}) {
         self.episodeId = episodeId
         self.bundleWords = bundleWords
+        self.assetId = assetId
         self.onFinished = onFinished
         _model = StateObject(wrappedValue: ScriptModel(words: bundleWords))
+        _preview = StateObject(wrappedValue: ScriptPreview(assetId: assetId))
+    }
+
+    /// Restarts opening the original when something first asks for it, and on Try again.
+    private var previewLoadKey: String { "\(preview.wanted)-\(preview.attempt)" }
+
+    private func play(_ id: String, _ label: String, _ start: Double, _ end: Double) {
+        preview.play(.init(id: id, label: label, start: start, end: end))
+    }
+
+    private func isPlaying(_ id: String) -> Bool {
+        preview.current?.id == id && preview.isPlaying
     }
 
     var body: some View {
@@ -40,7 +57,11 @@ struct ScriptReviewView: View {
         .navigationTitle("Review the script")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(id: episodeId, auth: auth) }
-        .onDisappear { model.stopPolling() }
+        .task(id: previewLoadKey) { await preview.load() }
+        .onDisappear {
+            model.stopPolling()
+            preview.stop()
+        }
         .measuresEditTime(.script, episodeId: episodeId)
         .sheet(isPresented: $showFeedback) { feedbackSheet }
         .fullScreenCover(isPresented: $editing) { editorScreen.environmentObject(auth) }
@@ -106,7 +127,7 @@ struct ScriptReviewView: View {
                     reelsSection(script)
                     transcriptSection(script)
                     chaptersSection(script)
-                    Color.clear.frame(height: 90)
+                    Color.clear.frame(height: preview.current == nil ? 90 : 300)
                 }
                 .padding(16)
             }
@@ -155,9 +176,21 @@ struct ScriptReviewView: View {
             Text("Reels (\(model.makeCount) of \(script.reels.count))").font(.headline)
             if script.reels.isEmpty {
                 Text("The AI didn't propose any Reels.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+            } else if preview.canPlay {
+                Text("Tap play to hear a Reel from the original video.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+            } else {
+                Text("The original video isn't on this phone, so Reels can't be played here.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
             ForEach(script.reels) { reel in
-                ScriptReelCard(reel: reel, enabled: true) {
+                ScriptReelCard(
+                    reel: reel, enabled: true,
+                    playing: isPlaying(reel.id),
+                    onPlay: preview.canPlay ? {
+                        play(reel.id, reel.title.isEmpty ? "Untitled Reel" : reel.title, reel.start, reel.end)
+                    } : nil
+                ) {
                     Task { await model.toggle(reel.id, episodeId: episodeId, auth: auth) }
                 }
             }
@@ -177,7 +210,11 @@ struct ScriptReviewView: View {
                     .font(.caption).foregroundStyle(Theme.secondaryText)
                 ForEach(sure) { t in tangentLabel(t) }
             }
-            Button { editing = true } label: {
+            Button {
+                preview.close()
+                preview.prepare()
+                editing = true
+            } label: {
                 HStack {
                     Image(systemName: "text.cursor")
                     Text(model.canEdit ? "Read and edit the transcript" : "Read the transcript")
@@ -204,18 +241,21 @@ struct ScriptReviewView: View {
     /// The script's transcript in the shared editor: struck-through sections are cut, green ones kept.
     private var editorScreen: some View {
         NavigationStack {
+            VStack(spacing: 0) {
+            editorVideo
             TranscriptEditor(
                 document: model.document,
                 styleVersion: model.styleVersion,
                 look: { model.look($0) },
                 actions: { model.actions(for: $0, episodeId: episodeId, auth: auth) },
-                playback: noPlayback,
+                playback: preview.canPlay ? preview.playback : noPlayback,
                 undo: model.canEdit ? EditorUndo(
                     canUndo: model.history.canUndo, canRedo: model.history.canRedo,
                     undo: { Task { await model.undo(episodeId: episodeId, auth: auth) } },
                     redo: { Task { await model.redo(episodeId: episodeId, auth: auth) } }) : nil,
-                onTapToken: { _ in },
+                onTapToken: preview.canPlay ? nil : { _ in },
                 selectionNote: { model.selectionNote(for: $0) ?? "" })
+            }
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Transcript")
             .navigationBarTitleDisplayMode(.inline)
@@ -229,6 +269,31 @@ struct ScriptReviewView: View {
         }
         .preferredColorScheme(.dark)
         .readOnlyToast()
+    }
+
+    /// The original video over the transcript editor: a tap on a word plays from there.
+    @ViewBuilder private var editorVideo: some View {
+        if preview.canPlay {
+            if let message = preview.errorMessage {
+                HStack {
+                    Text(message).font(.caption).foregroundStyle(.orange)
+                    Spacer(minLength: 0)
+                    Button("Try again") { preview.retry() }.font(.caption.weight(.semibold))
+                }
+                .padding(12)
+                .background(Theme.card)
+            } else if preview.ready {
+                VideoPlayer(player: preview.player)
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .frame(maxHeight: 210)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black)
+            } else {
+                OpeningVideoView(status: preview.opening) { preview.retry() }
+                    .frame(maxWidth: .infinity, minHeight: 150)
+                    .background(Color.black)
+            }
+        }
     }
 
     /// Off-topic stretches in the middle that are the producer's call (task 26): side chat, inside jokes,
@@ -260,6 +325,10 @@ struct ScriptReviewView: View {
                 Text(t.label).font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
                 Text(formatDuration(t.end - t.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                if preview.canPlay {
+                    ScriptPlayButton(playing: isPlaying(t.id)) { play(t.id, t.label, t.start, t.end) }
+                        .accessibilityIdentifier("callPlay-\(t.id)")
+                }
             }
             if let kind = t.flagText {
                 Text(t.unsure ? "\(kind), the AI isn't sure" : kind).font(.caption.weight(.semibold)).foregroundStyle(.orange)
@@ -295,6 +364,11 @@ struct ScriptReviewView: View {
     }
 
     private func tangentLabel(_ t: ScriptTangent) -> some View {
+        HStack(spacing: 4) {
+        if preview.canPlay {
+            ScriptPlayButton(playing: isPlaying(t.id)) { play(t.id, t.label, t.start, t.end) }
+                .accessibilityIdentifier("tangentPlay-\(t.id)")
+        }
         Button {
             Task { await model.toggle(t.id, episodeId: episodeId, auth: auth) }
         } label: {
@@ -310,6 +384,7 @@ struct ScriptReviewView: View {
         }
         .buttonStyle(.plain)
         .disabled(!model.canEdit)
+        }
     }
 
     private func chaptersSection(_ script: ScriptDoc) -> some View {
@@ -335,6 +410,7 @@ struct ScriptReviewView: View {
 
     private var actionBar: some View {
         VStack(alignment: .leading, spacing: 10) {
+            ScriptMiniPlayer(preview: preview)
             if model.canEdit, model.script?.aiStepFailed == true {
                 Label("The AI step didn't finish, so nothing is proposed yet. Tap Approve to try it again or go on without it.",
                       systemImage: "exclamationmark.triangle.fill")
@@ -422,6 +498,9 @@ struct ScriptReviewView: View {
 struct ScriptReelCard: View {
     let reel: ScriptReel
     let enabled: Bool
+    var playing = false
+    /// Plays the Reel's stretch of the original; nil when the original isn't on this phone.
+    var onPlay: (() -> Void)?
     let onToggle: () -> Void
 
     var body: some View {
@@ -438,6 +517,10 @@ struct ScriptReelCard: View {
                         .font(.caption2).foregroundStyle(Theme.secondaryText)
                 }
                 Spacer(minLength: 8)
+                if let onPlay {
+                    ScriptPlayButton(playing: playing, action: onPlay)
+                        .accessibilityIdentifier("reelPlay-\(reel.id)")
+                }
                 if let score = reel.score {
                     Text("\(Int(score))")
                         .font(.caption.weight(.bold))
