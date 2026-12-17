@@ -36,7 +36,7 @@ enum ISODate {
 }
 
 enum VideoState {
-    case loading
+    case loading(OpeningStatus)
     case ready
     case unavailable(String)
 }
@@ -48,7 +48,9 @@ final class ClipFeedModel: ObservableObject {
     private(set) var bundle: EditBundle
 
     @Published var clips: [ClipState] = []
-    @Published var video: VideoState = .loading
+    @Published var video: VideoState = .loading(.opening)
+    /// Bumped by Try again; the screen's task restarts on it, cancelling the stuck request.
+    @Published private(set) var videoAttempt = 0
     @Published private(set) var previews: [String: BuiltClip] = [:]
     /// Still frames shown while a preview builds, so a card is never an empty box.
     @Published private(set) var posters: [String: UIImage] = [:]
@@ -127,17 +129,30 @@ final class ClipFeedModel: ObservableObject {
 
     func loadVideo() async {
         if case .ready = video { return }
-        video = .loading
+        let attempt = videoAttempt
+        video = .loading(.opening)
         do {
-            try await VideoLoader.ensureAccess()
-            let a = try await VideoLoader.requestAsset(localId: assetId)
-            let i = try await VideoLoader.info(a)
+            let (a, i) = try await OriginalVideo.open(localId: assetId) { [weak self] status in
+                guard let self, self.videoAttempt == attempt, case .loading = self.video else { return }
+                self.video = .loading(status)
+            }
+            guard videoAttempt == attempt else { return }
             asset = a
             info = i
             video = .ready
         } catch {
+            // Try again (or leaving the screen) cancels this attempt; the next one owns the state.
+            if error is CancellationError || Task.isCancelled || videoAttempt != attempt { return }
             video = .unavailable(friendlyMessage(for: error))
         }
+    }
+
+    /// Try again: drops the current request and asks Photos afresh.
+    func retryVideo() {
+        if case .ready = video { return }
+        AppLog.info(.media, "Try again on opening the original video")
+        video = .loading(.opening)
+        videoAttempt += 1
     }
 
     // MARK: Previews

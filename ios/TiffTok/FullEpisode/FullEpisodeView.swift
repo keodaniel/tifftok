@@ -56,7 +56,7 @@ struct FullEpisodeView: View {
             }
         }
         .task { await model.load(auth: auth) }
-        .task { await model.loadVideo() }
+        .task(id: model.videoAttempt) { await model.loadVideo() }
         .sheet(item: $model.share, onDismiss: { model.shareClosed() }) { item in
             FilesShareSheet(urls: item.urls).presentationDetents([.medium, .large])
         }
@@ -100,11 +100,23 @@ struct FullEpisodeView: View {
             EmptyState(icon: "iphone.slash", title: "The original video isn't on this phone",
                        message: "The preview and export use the video you picked when you uploaded this episode. You can still read and edit the transcript, title and chapters here.")
         } else if let error = model.videoError, model.built == nil {
-            EmptyState(icon: "video.slash", title: "Can't open the original video", message: error)
-        } else if !model.videoReady || model.built == nil {
+            VStack(spacing: 0) {
+                EmptyState(icon: "video.slash",
+                           title: model.videoReady ? "Can't build the preview" : "Can't open the original video",
+                           message: error)
+                Button("Try again") { model.retryVideo() }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("videoRetry")
+            }
+        } else if !model.videoReady {
+            // A minimum height, not 16:9, so the stalled message and Try again always fit.
+            OpeningVideoView(status: model.opening) { model.retryVideo() }
+                .frame(maxWidth: .infinity, minHeight: 200)
+                .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if model.built == nil {
             VStack(spacing: 8) {
                 ProgressView()
-                Text(model.videoReady ? "Building the preview" : "Opening the original video")
+                Text("Building the preview")
                     .font(.footnote).foregroundStyle(Theme.secondaryText)
             }
             .frame(maxWidth: .infinity)
