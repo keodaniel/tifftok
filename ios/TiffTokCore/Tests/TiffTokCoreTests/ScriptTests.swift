@@ -36,6 +36,29 @@ final class ScriptDecodingTests: XCTestCase {
         XCTAssertEqual(s.script?.title, "")
     }
 
+    func testDecodesTangentFlagsAndEdges() throws {
+        let json = #"""
+        {"status":"proposed","script":{"title":"T","tangents":[
+          {"id":"t0","start":0,"end":42,"topic":"Wes's shoelace","edge":"start","flag":"pre_show","ask":false,"decision":"cut"},
+          {"id":"t1","start":300,"end":330,"topic":"Lunch","flag":"side_chat","ask":true,"decision":"cut"},
+          {"id":"t2","start":500,"end":520,"topic":"Gym ad","flag":"plug","ask":true,"unsure":true,"decision":"keep"},
+          {"id":"t3","start":900,"end":930}],"reels":[]}}
+        """#
+        let t = try XCTUnwrap(try JSONDecoder().decode(ScriptInfo.self, from: Data(json.utf8)).script).tangents
+        XCTAssertEqual(t[0].edge, "start")
+        XCTAssertFalse(t[0].ask)
+        XCTAssertEqual(t[0].label, "Before the show starts: Wes's shoelace")
+        XCTAssertNil(t[0].flagText)
+        XCTAssertTrue(t[1].ask)
+        XCTAssertEqual(t[1].flagText, "Side chat")
+        XCTAssertEqual(t[1].label, "Lunch")
+        XCTAssertTrue(t[2].unsure)
+        XCTAssertFalse(t[2].isCut)
+        XCTAssertNil(t[3].flag)
+        XCTAssertFalse(t[3].ask)
+        XCTAssertNil(t[3].edge)
+    }
+
     func testSettingDecision() throws {
         let script = try XCTUnwrap(try readScriptFixture().script)
         let changed = script.setting("t1", to: "keep").setting("r2", to: "make")

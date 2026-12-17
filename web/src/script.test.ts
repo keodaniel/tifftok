@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Word } from './api';
 import {
   approveText, buildBlocks, collapseStretch, countScript, expanderText, layoutItems, nextItemId,
-  paragraphsFromWords, speakerNames, summaryLines, withDecision, type Script,
+  paragraphsFromWords, speakerNames, summaryLines, tangentKind, withDecision, type Script,
 } from './script';
 
 const w = (s: number, e: number, t: string, spk: string | null = 'SPEAKER_00'): Word => [s, e, t, spk];
@@ -119,5 +119,16 @@ describe('speakerNames', () => {
   it('falls back to Speaker N', () => {
     const n = speakerNames(undefined, 0, ['SPEAKER_01', 'SPEAKER_00']);
     expect([n('SPEAKER_00'), n('SPEAKER_01')]).toEqual(['Speaker 1', 'Speaker 2']);
+  });
+});
+
+describe('tangentKind (task 26)', () => {
+  const base = { id: 't1', start: 0, end: 30, topic: 'x', reason: '', decision: 'cut' as const };
+  it('names the trims, the producer calls and plain cuts', () => {
+    expect(tangentKind({ ...base, edge: 'start' })).toBe('Before the show starts');
+    expect(tangentKind({ ...base, edge: 'end' })).toBe('After the show ends');
+    expect(tangentKind({ ...base, ask: true })).toBe('Your call: keep this?');
+    expect(tangentKind({ ...base, ask: true, unsure: true })).toContain('isn’t sure');
+    expect(tangentKind(base)).toBe('Off-topic');
   });
 });

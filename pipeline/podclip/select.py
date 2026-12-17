@@ -25,6 +25,8 @@ Choose the {count} best moments for Instagram Reels. Each clip must:
 Clips must not overlap. Picking rules:
 - if the moment is an answer, start on the question that prompted it (unless the question rambles on past about 8 seconds);
 - never open on a word that points back before the cut (so, and, but, that, it, they, yeah, exactly, which is why);
+- never open or close on small talk, greetings, sign-offs, production talk ("is it recording?"), a side remark
+  or a bare reaction ("yeah", "right", laughter), and never pick pre-show or post-show chatter;
 - spread the picks over the whole episode rather than clustering them.
 {instructions}
 

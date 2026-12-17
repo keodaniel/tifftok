@@ -51,7 +51,8 @@ def test_prompt_has_indices_names_and_rules():
     p = S.build_prompt(SENTS, cfg_for(), {"SPEAKER_00": "Wes", "SPEAKER_01": "Tiff"})
     assert "[0] [0:00] Wes: s0w0 s0w1" in p
     assert "[150] [7:45] Tiff:" in p
-    assert "tangents" in p and "never in the first or last 30" in p and "25-60 seconds" in p
+    assert "tangents" in p and "opening" in p and "closing" in p and "25-60 seconds" in p
+    assert "never in the first or last" not in p and "side_chat" in p and "pre-show chatter" in p
     assert "PREVIOUS SCRIPT" not in p
     assert "SPEAKER_00" not in p
     # unnamed label falls back to the raw label
@@ -81,18 +82,19 @@ def test_parse_maps_indices_to_times_and_ids():
 
 def test_validate_rules_and_defaults():
     cfg = cfg_for()
-    tangents = [{"from": 20, "to": 30}, {"from": 40, "to": 42},        # second: 3 sentences < 20 s
-                {"from": 1, "to": 15},                                   # inside the first 30 s? starts 3.1 s
+    tangents = [{"from": 20, "to": 30}, {"from": 40, "to": 41},        # second: 2 sentences < 10 s
+                {"from": 1, "to": 15},                                   # near the start is fine now
                 {"from": 25, "to": 35},                                  # overlaps the first tangent
-                {"from": len(SENTS) - 12, "to": len(SENTS) - 1}]         # inside the last 30 s
+                {"from": len(SENTS) - 12, "to": len(SENTS) - 1}]         # so is near the end
     reels = [{"from": 50, "to": 65, "score": 90}, {"from": 60, "to": 75, "score": 50},   # overlaps the first
-             {"from": 22, "to": 38, "score": 99},                                         # inside a tangent
+             {"from": 22, "to": 38, "score": 99},                      # starts in a tangent: shrunk below 25 s
              {"from": 100, "to": 102, "score": 80},                                       # too short
              {"from": 140, "to": 190, "score": 60},                                       # too long: trimmed
              {"from": 80, "to": 95, "score": 30}]
     sc = S.validate(S.parse(reply(tangents=tangents, reels=reels), SENTS, cfg), SENTS, DUR, cfg)
-    assert [t["start"] for t in sc["tangents"]] == [SENTS[20].start]
+    assert [t["start"] for t in sc["tangents"]] == [SENTS[1].start, SENTS[20].start, SENTS[-12].start]
     assert all(t["decision"] == "cut" for t in sc["tangents"])
+    assert all(t["flag"] == "side_chat" and t["ask"] for t in sc["tangents"])     # no flag given: ask
     starts = [r["start"] for r in sc["reels"]]
     assert starts == sorted(starts)
     assert SENTS[50].start in starts and SENTS[60].start not in starts and SENTS[22].start not in starts
@@ -397,3 +399,90 @@ def test_script_prompt_has_brief_custom_categories_and_host_names():
     sc = S.parse(reply(), SENTS, cfg)
     assert {r["category"] for r in sc["reels"]} <= {"tip", "rant", "other"}
     assert "ABOUT THE SHOW" not in S.build_prompt(SENTS, cfg_for(), None) and "the hosts talk" in S.build_prompt(SENTS, cfg_for(), None)
+
+
+# --- task 26: opening/closing trims, flagged tangents, Reels off small talk ---------------
+def test_opening_and_closing_become_edge_trims_cut_without_asking():
+    cfg = cfg_for()
+    r = reply(tangents=[], opening={"at": 6, "topic": "Wes's shoelace"}, closing={"at": len(SENTS) - 4, "topic": "wrap-up"},
+              chapters=[{"from": 0, "title": "Intro"}, {"from": 6, "title": "Welcome"}, {"from": 60, "title": "Plateaus"},
+                        {"from": 120, "title": "Deloads"}])
+    sc = S.validate(S.parse(r, SENTS, cfg), SENTS, DUR, cfg)
+    first, last = sc["tangents"][0], sc["tangents"][-1]
+    assert first["edge"] == "start" and first["start"] == 0.0 and first["end"] == SENTS[5].end
+    assert first["flag"] == "pre_show" and first["ask"] is False and first["decision"] == "cut"
+    assert first["topic"] == "Wes's shoelace"
+    assert last["edge"] == "end" and last["start"] == SENTS[-3].start and last["end"] == round(DUR, 3)
+    assert last["flag"] == "post_show" and last["decision"] == "cut"
+    # the edited episode starts at the welcome, and its first chapter is Welcome, not the pre-show Intro
+    lv = {"duration": DUR + 1, "floor_db": -60.0, "speech_db": -30.0, "gaps": []}
+    e = tighten.tighten(WORDS, lv, tangents=S.cut_tangents(sc))
+    tc = [c for c in e["cuts"] if c["kind"] == "tangent"]
+    assert tc[0]["start"] == 0.0 and tc[0]["end"] >= SENTS[5].end and tc[-1]["end"] >= DUR - 0.01
+    meta = summarize.from_script(sc, WORDS, e)
+    assert meta["chapters"][0] == {"at": 0.0, "title": "Welcome"}
+
+
+def test_edge_trims_null_out_of_range_or_too_long_are_dropped():
+    cfg = cfg_for()
+    for kw in ({"opening": None, "closing": None}, {"opening": {"at": 0}, "closing": {"at": len(SENTS) - 1}},
+               {"opening": {"at": 1}},                                 # one sentence: 2.4 s < 3 s
+               {"opening": {"at": len(SENTS) // 2}}):                  # half the recording: a model error
+        sc = S.validate(S.parse(reply(tangents=[], **kw), SENTS, cfg), SENTS, DUR, cfg)
+        assert not any(t.get("edge") for t in sc["tangents"]), kw
+    sc = S.validate(S.parse(reply(tangents=[], opening=8), SENTS, cfg), SENTS, DUR, cfg)   # a bare index works too
+    assert sc["tangents"][0]["edge"] == "start"
+
+
+def test_middle_tangent_flags_decide_ask_and_default():
+    cfg = cfg_for()
+    tangents = [{"from": 20, "to": 25, "flag": "logistics"}, {"from": 30, "to": 35, "flag": "Side chat"},
+                {"from": 40, "to": 45, "flag": "plug", "unsure": True}, {"from": 50, "to": 55, "flag": "restart"},
+                {"from": 60, "to": 65, "flag": "weird"}, {"from": 70, "to": 75, "flag": "private"},
+                {"from": 80, "to": 81, "flag": "logistics"}]           # 2 sentences < 10 s: dropped
+    sc = S.validate(S.parse(reply(tangents=tangents, reels=[]), SENTS, cfg), SENTS, DUR, cfg)
+    got = [(t["flag"], t["ask"], t["decision"]) for t in sc["tangents"]]
+    assert got == [("logistics", False, "cut"), ("side_chat", True, "cut"), ("plug", True, "keep"),
+                   ("restart", False, "cut"), ("side_chat", True, "cut"), ("private", True, "cut")]
+    assert sc["tangents"][2]["unsure"] is True
+
+
+def test_middle_tangent_overlapping_an_edge_trim_is_dropped():
+    cfg = cfg_for()
+    r = reply(tangents=[{"from": 3, "to": 12, "flag": "side_chat"}, {"from": 20, "to": 30}], opening={"at": 8})
+    sc = S.validate(S.parse(r, SENTS, cfg), SENTS, DUR, cfg)
+    assert [(t.get("edge"), t["start"]) for t in sc["tangents"]] == [("start", 0.0), (None, SENTS[20].start)]
+
+
+def test_reel_overlapping_a_tangent_edge_is_shrunk_not_dropped():
+    cfg = cfg_for()
+    r = reply(tangents=[{"from": 20, "to": 25}], reels=[{"from": 22, "to": 40, "score": 90},
+                                                       {"from": 60, "to": 75, "score": 80},
+                                                       {"from": 90, "to": 110, "score": 70}])
+    sc = S.validate(S.parse(r, SENTS, cfg), SENTS, DUR, cfg)
+    starts = [x["start"] for x in sc["reels"]]
+    assert SENTS[26].start in starts                       # moved off the tangent
+    sc2 = S.validate(S.parse(reply(tangents=[{"from": 95, "to": 100}], reels=[{"from": 90, "to": 110, "score": 70}]),
+                             SENTS, cfg), SENTS, DUR, cfg)
+    assert sc2["reels"] == []                              # a tangent inside the Reel still drops it
+
+
+def test_reel_does_not_start_or_end_on_a_bare_reaction():
+    sents = sentences(make_words())
+    sents[50].text, sents[51].text, sents[64].text, sents[65].text = "Yeah.", "Haha right.", "Okay, okay.", "Mm."
+    cfg = cfg_for()
+    sc = S.validate(S.parse(reply(tangents=[], reels=[{"from": 50, "to": 65, "score": 90}]), sents, cfg), sents, DUR, cfg)
+    assert sc["reels"][0]["start"] == sents[52].start and sc["reels"][0]["end"] == sents[63].end
+    assert S.is_backchannel("Right, right.") and S.is_backchannel("I know.") and not S.is_backchannel("No.")
+    assert not S.is_backchannel("Yeah, deloads saved my squat.") and not S.is_backchannel("")
+
+
+def test_revise_prompt_mentions_kept_trims():
+    cfg = cfg_for()
+    prev = S.validate(S.parse(reply(opening={"at": 6}), SENTS, cfg), SENTS, DUR, cfg)
+    prev["tangents"][0]["decision"] = "keep"
+    p = S.build_prompt(SENTS, cfg, previous=prev, feedback="keep the intro")
+    assert "tangent [0-5]" in p and ": keep" in p and "opening or closing trim they chose to keep" in p
+    new = S.validate(S.parse(reply(opening={"at": 6}), SENTS, cfg), SENTS, DUR, cfg)
+    S.revise_ids(new, prev)
+    assert new["tangents"][0]["edge"] == "start" and new["tangents"][0]["decision"] == "keep"

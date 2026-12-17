@@ -11,10 +11,42 @@ public struct ScriptTangent: Codable, Equatable, Identifiable, Sendable {
     public var reason: String
     /// "cut" or "keep".
     public var decision: String
+    /// Why it is off-topic (task 26): logistics, restart, side_chat, inside_joke, private, plug, heated,
+    /// or pre_show / post_show for the opening and closing trims. Nil on older scripts.
+    public var flag: String?
+    /// The producer's call: the review lists these first, as a question.
+    public var ask: Bool
+    /// "start" or "end" for the trims before the show starts and after it ends; nil for a middle stretch.
+    public var edge: String?
+    /// The AI wasn't sure it is off-topic (these default to keep).
+    public var unsure: Bool
 
     public var isCut: Bool { decision == "cut" }
 
-    enum CodingKeys: String, CodingKey { case id, start, end, topic, reason, decision }
+    /// What the row calls it: the trims get a plain name, a middle stretch its topic.
+    public var label: String {
+        switch edge {
+        case "start": return topic.isEmpty ? "Before the show starts" : "Before the show starts: \(topic)"
+        case "end": return topic.isEmpty ? "After the show ends" : "After the show ends: \(topic)"
+        default: return topic
+        }
+    }
+
+    /// The kind of off-topic talk in a few words, for the "Your call" question.
+    public var flagText: String? {
+        switch flag {
+        case "logistics": return "Production talk"
+        case "restart": return "A restart"
+        case "side_chat": return "Side chat"
+        case "inside_joke": return "An inside joke"
+        case "private": return "Something private"
+        case "plug": return "A plug"
+        case "heated": return "A heated moment"
+        default: return nil
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case id, start, end, topic, reason, decision, flag, ask, edge, unsure }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -24,6 +56,10 @@ public struct ScriptTangent: Codable, Equatable, Identifiable, Sendable {
         topic = (try? c.decode(String.self, forKey: .topic)) ?? ""
         reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
         decision = (try? c.decode(String.self, forKey: .decision)) ?? "cut"
+        flag = try? c.decode(String.self, forKey: .flag)
+        ask = (try? c.decode(Bool.self, forKey: .ask)) ?? false
+        edge = try? c.decode(String.self, forKey: .edge)
+        unsure = (try? c.decode(Bool.self, forKey: .unsure)) ?? false
     }
 }
 
@@ -71,6 +107,12 @@ public struct ScriptDoc: Codable, Equatable, Sendable {
     public var warning: String?
 
     enum CodingKeys: String, CodingKey { case title, alternatives, summary, chapters, tangents, reels, status, warning }
+
+    /// True when the AI step failed and left the placeholder script: a warning, no Reels and nothing to cut.
+    /// Approving it would make no Reels and cut nothing, so the review asks before going on.
+    public var aiStepFailed: Bool {
+        !(warning ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && reels.isEmpty && tangents.isEmpty
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
