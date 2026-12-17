@@ -45,6 +45,10 @@ targets:
       path: TiffTok/Info.plist
       properties:
         CFBundleDisplayName: TiffTok   # home-screen name for this deployment (DK, 2026-12-14); the only place the name is set
+        # XcodeGen writes a literal "1" here by default, so every TestFlight upload was build 1 and App Store
+        # Connect refused the second one. The TestFlight workflow sets CURRENT_PROJECT_VERSION to its run number.
+        # The version stays XcodeGen's "1.0" (what build 1 was uploaded as), so the version doesn't go backwards.
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ServerURL: https://clips.tanktiff.com
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
