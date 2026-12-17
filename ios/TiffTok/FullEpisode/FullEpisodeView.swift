@@ -404,6 +404,12 @@ struct FullEpisodeEditorScreen: View {
                         let t = model.document.tokens[i]
                         // A tap on a pause cuts it or puts it back; a tap on a word jumps there.
                         if let id = t.cutId { model.toggle(cutId: id, auth: auth) } else { model.playback.seek(source: t.start) }
+                    },
+                    // A tap on a struck-through word selects it, so Put back is one tap away
+                    // (playing from a cut word would only start at the next kept one).
+                    selectOnTap: { i in
+                        let t = model.document.tokens[i]
+                        return t.kind == .word && t.cutId == nil && model.look(t).mark == .cut
                     })
             }
             .background(Theme.background.ignoresSafeArea())

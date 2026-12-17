@@ -88,7 +88,7 @@ struct ClipEditorView: View {
                         .accessibilityIdentifier("clipEditorSave")
                 }
             }
-            .alert("Subtitle text", isPresented: Binding(
+            .alert("Caption for this word", isPresented: Binding(
                 get: { editingIndex != nil }, set: { if !$0 { editingIndex = nil } })
             ) {
                 TextField("Word", text: $editingText)
@@ -96,7 +96,7 @@ struct ClipEditorView: View {
                 Button("Reset") { resetSubtitle() }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Leave it empty to hide this word from the captions.")
+                Text("Changes how the word reads in the clip's captions; the timing stays. Leave it empty to hide the word.")
             }
         }
         .preferredColorScheme(.dark)
@@ -190,7 +190,7 @@ struct ClipEditorView: View {
     private var wordsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Words").font(.subheadline.weight(.semibold))
-            Text("Select words to start or end the clip there, use them as the whole clip, or fix a subtitle.")
+            Text("Tap a word to change its caption or start or end the clip there. Press and drag to select more words and use them as the whole clip.")
                 .font(.caption).foregroundStyle(Theme.secondaryText)
             if let trimNote {
                 Text(trimNote).font(.caption).foregroundStyle(.orange)
@@ -203,7 +203,8 @@ struct ClipEditorView: View {
                 playback: noPlayback,
                 undo: EditorUndo(canUndo: history.canUndo, canRedo: history.canRedo, undo: undo, redo: redo),
                 initialToken: document.tokenAt(time: settings.start),
-                onTapToken: { _ in })
+                onTapToken: { _ in },
+                selectOnTap: { _ in true })
             .frame(height: 380)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.08)))
@@ -236,7 +237,7 @@ struct ClipEditorView: View {
             })
         }
         if words.count == 1, first.mid >= settings.start, first.mid < settings.end {
-            out.append(EditorAction(id: "fix", title: "Fix word", icon: "character.cursor.ibeam") {
+            out.append(EditorAction(id: "fix", title: "Edit caption", icon: "captions.bubble") {
                 beginEdit(a, current: shownText(a))
             })
         }
