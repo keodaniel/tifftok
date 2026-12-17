@@ -37,11 +37,17 @@ struct ClipFeedView: View {
     var body: some View {
         Group {
             switch model.video {
-            case .loading:
-                ProgressView("Opening the original video").frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .loading(let status):
+                OpeningVideoView(status: status) { model.retryVideo() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
-                EmptyState(icon: "video.slash", title: "Can't open the original video", message: message)
-                    .frame(maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    EmptyState(icon: "video.slash", title: "Can't open the original video", message: message)
+                    Button("Try again") { model.retryVideo() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("videoRetry")
+                }
+                .frame(maxHeight: .infinity)
             case .ready:
                 VStack(spacing: 0) {
                     ReelsSaveBar(model: model)
@@ -49,7 +55,7 @@ struct ClipFeedView: View {
                 }
             }
         }
-        .task { await model.loadVideo() }
+        .task(id: model.videoAttempt) { await model.loadVideo() }
         .measuresEditTime(.clips, episodeId: episodeId)
         .onChange(of: serverClips) { _ in model.update(bundle: bundle, serverClips: serverClips) }
         .sheet(item: $editing) { target in

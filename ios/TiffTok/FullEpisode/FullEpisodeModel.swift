@@ -91,6 +91,10 @@ final class FullEpisodeModel: ObservableObject {
     // Preview and export
     @Published private(set) var videoReady = false
     @Published private(set) var videoError: String?
+    /// What the preview shows until the original video is open (task 25, fix H).
+    @Published private(set) var opening: OpeningStatus = .opening
+    /// Bumped by Try again; the screen's task restarts on it, cancelling the stuck request.
+    @Published private(set) var videoAttempt = 0
     @Published private(set) var building = false
     @Published private(set) var built: BuiltClip?
     @Published var exporting = false
@@ -503,17 +507,38 @@ final class FullEpisodeModel: ObservableObject {
 
     func loadVideo() async {
         guard let assetId, asset == nil else { return }
+        let attempt = videoAttempt
+        videoError = nil
+        opening = .opening
         do {
-            try await VideoLoader.ensureAccess()
-            let a = try await VideoLoader.requestAsset(localId: assetId)
-            let i = try await VideoLoader.info(a)
+            let (a, i) = try await OriginalVideo.open(localId: assetId) { [weak self] status in
+                guard let self, self.videoAttempt == attempt, !self.videoReady else { return }
+                self.opening = status
+            }
+            guard videoAttempt == attempt else { return }
             asset = a
             info = i
             videoReady = true
             scheduleRebuild()
         } catch {
+            // Try again (or leaving the screen) cancels this attempt; the next one owns the state.
+            if error is CancellationError || Task.isCancelled || videoAttempt != attempt { return }
             videoError = friendlyMessage(for: error)
         }
+    }
+
+    /// Try again: drops the current request and asks Photos afresh. Once the video is open,
+    /// it rebuilds the preview instead.
+    func retryVideo() {
+        if videoReady {
+            videoError = nil
+            scheduleRebuild()
+            return
+        }
+        AppLog.info(.media, "Try again on opening the original video")
+        videoError = nil
+        opening = .opening
+        videoAttempt += 1
     }
 
     func scheduleRebuild() {

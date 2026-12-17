@@ -17,6 +17,7 @@ The next TestFlight build plays preview sound like any media app, places the tit
 | E | Step logs you can filter in Console | S | new `Diagnostics/AppLog.swift`, call sites |
 | F | Expandable step list on the upload card, and a Diagnostics screen with Share | M | new `TiffTokCore/StepLog.swift` (+ tests), `Diagnostics/StepListView.swift`, `Diagnostics/DiagnosticsView.swift`, `HomeView.swift` |
 | G | Clip preview controls: sound, pause, scrub, pause after edits | S-M | `Clips/ClipPlayerView.swift`, `Clips/ClipEditorView.swift`, `Clips/ClipFeedView.swift` |
+| H | iCloud progress and Try again on the Clips and Full episode screens | S | new `Media/OriginalVideo.swift`, new `TiffTokCore/DownloadWatch.swift` (+ tests), `Media/MediaSupport.swift`, `Clips/ClipFeed*.swift`, `FullEpisode/FullEpisode*.swift` |
 
 ### A. Sound
 - Cause: no `AVAudioSession` category is set anywhere, so iOS uses `.soloAmbient`, which obeys the silent switch. Spotify and video apps set `.playback`.
@@ -31,8 +32,13 @@ The next TestFlight build plays preview sound like any media app, places the tit
 ### C. iCloud download
 - Cause: `VideoLoader.requestAsset` sets `isNetworkAccessAllowed = true` but no `progressHandler`, and `UploadCoordinator.launch` shows "Preparing audio 0%" before the download starts. `docs/ios.md` already says this download shows progress.
 - Change: new states `UploadCoordinator.State.opening` ("Opening the video", spinner) and `.downloading(Double)`, fed by `PHVideoRequestOptions.progressHandler`; the card reads "Downloading from iCloud 40%". Only shown when iCloud actually reports progress, so a video already on the phone goes straight to Preparing audio. When Photos can't hand over the video, the log records Photos' error and whether it was in iCloud.
-- Later: the same progress when a clip or episode export has to fetch the original (`ClipFeedModel`, `FullEpisodeModel`). `FullEpisodeModel` is rewritten by PR 30, so this waits with G.
+- Later, built as H (2026-12-17): the same progress on the Clips and Full episode screens, which open the original from Photos.
 - Accept: on the phone, a video with Optimize iPhone Storage on shows the download line, and the step list shows "Downloading from iCloud" with its time.
+
+### H. Stuck on "Opening the original video" (DK, 2026-12-17)
+- Seen: on Build 1, over 5G, the Clips tab sat on "Opening the original video" with no end. Both screens open the original from Photos; the app keeps only its Photos id, and the OptiPlex only ever had the audio. With Optimize iPhone Storage on, Photos has to download the original from iCloud first, and when Photos may use only Wi-Fi it can wait there with no error. The request had no progress, no timeout and no way to retry.
+- Change: both screens show "Downloading the original from iCloud" with a percentage while Photos reports progress. After 30 s with no new progress (`DownloadWatch`, TiffTokCore) they show "Still waiting for iCloud", how much arrived, the Wi-Fi or cellular-data hint and a Try again button (`videoRetry`). Try again cancels the Photos request (`PhotosVideoRequest`) and asks again; progress that resumes on its own clears the message. "Can't open the original video" also gets Try again. The Diagnostics log records the download, a stall and each retry.
+- Accept: `DownloadWatchTests`. On the phone, an episode whose original is only in iCloud shows the percentage on Wi-Fi, and on cellular with Photos limited to Wi-Fi shows the stalled message after about 30 s; Try again after joining Wi-Fi opens it.
 
 ### D. Keep open
 - Fact: phone steps (download, Preparing audio, Finding the hosts, Listening, Uploading) get about 30 s via `beginBackgroundTask` after the app leaves the screen, then pause. If iOS closes the app before the episode is created, they start over.
