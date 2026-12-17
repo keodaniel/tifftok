@@ -54,6 +54,22 @@ Ranked by minutes saved per day of work, with blockers first.
 
 Items 3 to 12 add up to about 180 of the 240 assumed minutes, which would land near the 50-minute target if the estimates hold. Item 2 tells us whether they do.
 
+## Status
+
+Updated 2026-12-17 (11 AM Pacific review run). Merged into `develop` means built, not deployed.
+
+| Item | State | Phone part |
+| --- | --- | --- |
+| 1 | **DK ran TestFlight build 1 on his phone (2026-12-16/17):** export worked; what got in the way became task 25 (PRs 33, 35, 37: preview sound, centring, iCloud progress and Try again, step list, Diagnostics) and task 26 (PR 34: chapter cuts, Start/End here, pre-show trims), plus Google sign-in through the system sheet (PR 36, needs a Worker deploy before the next build). All merged 2026-12-17, none on a phone yet. Left: the next TestFlight build, then Tiff runs one real episode. *Earlier:* first TestFlight build uploaded on 2026-12-15 at 12:01 PM Pacific ([run 49632830157](https://github.com/keodaniel/tifftok/actions/runs/49632830157), "Upload succeeded"), built from PR 32's branch head (598b527) on the Intel macOS runner, so the signing blocker is cleared. PR 32 is still **open**: merge it so the next tag builds the same way. Left for item 1: DK installs from TestFlight on his phone, then Tiff runs one real episode. Deploy of PR 28 and PR 30 (migration 0017) also pending. Upload warned that builds must use the iOS 27 SDK from April 2027 (see Proposed D) | - |
+| 1b, 2, 3 | **Merged** (PR 25, task 20) | built |
+| 4, 5, 7, P9 | **Merged** (PR 27, task 18): queue on the web, tiers and retakes on the OptiPlex | **Not built.** The bundle's cuts carry `tier` and `why`, but the app has no queue yet (no task spec; PR 30 says it will sit on the new transcript editor). If Tiff edits on the phone, chunk B saves her nothing until it is |
+| 6, 10, P11 | **Merged** (PR 28, task 23) | built. Meta's Sharing to Reels still takes only 3-60 s videos ([Meta docs](https://developers.facebook.com/docs/ios/sharing-to-reels-instagram/)), so Reels of 61-90 s take the fallback (caption copied, Instagram opens on the library) |
+| 8, P5, P6 | **Merged** (PR 29, task 22) | Glossary UI not built ("Always write it this way" on the phone) |
+| 12, 9 | **Merged** (PR 30, task 24, 2026-12-17), not deployed (migration 0017) | built |
+| 14, P1-P3 | **Merged** (PR 26, task 19) | **Not built.** Checked 2026-12-15 on `develop` and PR 30: the app's clip model and compositor still don't read `pieces`, `skip` or `cold_open`, so a Reel with a skipped ramble or a cold open comes out of the phone with the ramble in and no cold open (see Proposed C). Rechecked 2026-12-17 on `develop`: still true |
+
+**What this means for the order.** Chunks B to E are merged and F is in review, but Tiff is meant to edit on the phone and none of it reaches her until item 1 is unblocked. After that, the phone halves (cut review queue, `pieces` rendering, glossary prompt) are the next app work, before anything in chunk G. They are remainders of items 4, 8 and 14, not new items. **No new proposals this run:** nothing since the last run (PRs 24, 25, 28 merged; PRs 30, 32 open; no comments from DK on PR 31) points to new time savings beyond these remainders. *2026-12-15 evening (8 PM Pacific; labelled by UTC date before):* no new commits on `develop` and no comments from DK on PR 31; the one new fact is the first TestFlight upload and its SDK warning, which gives proposal D. Item 1 now waits on DK installing the build, not on Apple. *2026-12-16, 11 AM Pacific:* nothing new: no commits on `develop`, no new commits on PRs 30 or 32, no workflow runs, no comments from DK on PR 31. No new proposals. Still waiting on: merge PR 32, DK installs the TestFlight build, deploy PR 28 + PR 30 (migration 0017). *2026-12-17, 11 AM Pacific:* DK's first run of TestFlight build 1 produced PRs 30 and 33-37, all merged; no comments from DK on PR 31. One new proposal (E): task 25 found that the phone's upload steps pause 30 s after Tiff leaves the app and start over if iOS closes it, so today she has to hold the app open through the iCloud download, face scan and upload. Still waiting on: merge PR 32, deploy the Worker (PR 36's sign-in route, migration 0017) and rebuild the OptiPlex (PRs 26-30, 34), then TestFlight build 2. Next app work is still the phone cut review queue (item 4's remainder; no task spec yet).
+
 ## Build order: chunks
 
 Added 2026-12-14 (DK asked for one prioritized backlog, grouped). **This is the one build order for the whole product** (app, OptiPlex, Worker, web). The numbered items below and the P-items in `docs/backlog.md` (podcli review) are the detail; the chunks say what gets built together and in what order.
@@ -119,7 +135,7 @@ Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target 
 
 **Why.** The episode ships audio-only on Spotify. The full-episode tab exports a 1080p video, which is the wrong product today: she'd still have to strip the audio out in another app, and the video render takes minutes. **Approved by DK (2026-12-14)** as a phone-only export. The 2026-12-13 call not to add an audio-only path to task 07 still holds for the server pipeline, which doesn't change.
 
-**What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet).
+**What.** On the Full episode tab, "Export for podcast apps": the edited keep ranges (`AVMutableComposition`, already built in `EpisodeComposition`) exported audio-only as AAC `.m4a` (`AVAssetExportPresetAppleM4A`), with the loudness gain applied (-14 LUFS, per-show setting; many podcast hosts ask for -16), chapters embedded as M4A chapter markers, title and summary copied to the clipboard as show notes. Takes seconds instead of minutes. The share sheet then goes to Files or the Spotify for Creators app (check whether it accepts uploads from the share sheet). *Checked 2026-12-14:* the Spotify for Creators mobile app uploads from "Podcast → + → Select a file", mono or stereo, no size limit, so saving the `.m4a` to Files first is enough ([Spotify help](https://support.spotify.com/creators/article/12584546836507)).
 
 **Saves** the video render wait plus the strip-the-audio step: about 15 min, high confidence. Also makes the whole full-episode feature usable for where the show actually publishes.
 
@@ -274,15 +290,56 @@ A scheduled task ("iPhone backlog review", approved by DK 2026-12-14) runs daily
 
 ## Proposed
 
-From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E and B joins chunk C.
+From the podcli review (2026-12-14). Waiting for DK. (The earlier 2026-12-14 proposal became item 1b.) If accepted, A joins chunk E. B was taken into chunk C and merged in PR 28 (Instagram view toggle). D (2026-12-16) and E (2026-12-17) wait for DK.
 
 ### A. Laughter and reaction signal (saves ~5 min, M, conf M; OptiPlex)
 
-**Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show.
+**Why.** Funny moments are the Reels most often missed from the transcript alone, and item 5's trust tiers need to know where laughs are to keep cuts away from them. **What.** YAMNet (Apache-2.0) via `onnxruntime` on the OptiPlex, once per episode; laugh times go to the script prompt and give a small score boost; a clip built on a laugh starts up to 8 s earlier, on the setup. Nothing new on the phone. Scoped as `docs/backlog.md` P4. **Saves** fewer missed funny Reels (feeds item 9's "scrub for the moment" case) and safer silent cuts in item 5: about 5 min. **Public:** yes, any show. *Still needed after PR 27 (evening run):* the trust tiers in `pipeline/podclip/tighten.py` only guess a laugh from loudness in a gap ("Something quiet in the gap, maybe a laugh"), so a real laugh detector would make that rule exact.
 
-### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app)
+### B. Instagram overlay on the clip preview (saves ~2 min, S, conf L; app) (built: merged in PR 28)
 
 **Why.** Captions or the hook title under Instagram's buttons are only noticed after posting, then the Reel is fixed and posted again. **What.** A toggle on the clip player that draws the Reels UI wireframe (safe zones from the ffmpeg skill) over the video. Scoped as `docs/backlog.md` P11. **Saves** about 2 min per episode, only when a layout is off; low confidence. **Public:** yes.
+
+### C. Don't let an old app build render a Reel wrong (blocker for public, S, conf H; OptiPlex + app)
+
+Proposed 2026-12-14 evening run, after PR 26 (Reels v2) merged. Would join chunk A, or chunk G as part of item 15 if DK prefers.
+
+**Problem.** PR 26 added `skip`, `cold_open` and `pieces` to the bundle without raising its version ("additive, so the bundle version is still 1"). The phone renders Reels itself, and today's app ignores those fields: a Reel the AI trimmed comes out with the ramble back in and no cold open. Nothing tells Tiff. She'd post it, notice, and redo it. The same will happen with every later bundle change, because TestFlight and App Store users keep old builds (each TestFlight build lives 90 days on its own clock, [Apple forums](https://developer.apple.com/forums/thread/702282)). Item 15's handshake tells the app what the *server* can do. Nothing tells the server what the *app* can render.
+
+**What.**
+- OptiPlex: each clip in the bundle lists the features it needs (`needs: ["pieces"]`, `["cold_open"]`), and the bundle has `min_features`. It's still additive, so web and old readers keep working.
+- App: one list of features this build can render. A clip that needs one it can't render shows "Update TiffTok to export this Reel" with a TestFlight / App Store link, and Save all and Post skip it with a count. Never a silent wrong render.
+- One test per side: a bundle fixture with `needs: ["pieces"]` against an app that doesn't list it.
+
+**Saves** one re-export and repost per Reel that would otherwise go out wrong: a few minutes per episode for as long as the app lags the server, and protection against a public user posting a broken Reel. **Public:** blocker (public users won't all update). **Conf:** H. **Size:** S. **Where:** OptiPlex (`server/clipworker` bundle), app (`TiffTokCore` bundle decoding). **Reuses:** the plain feature-flag pattern; no library.
+
+
+### D. Build with the iOS 27 SDK before April 2027 (blocker for public, S, conf H; app CI)
+
+Proposed 2026-12-16 morning run, after the first TestFlight upload. Would join chunk H (item 19, App Store readiness), or chunk A if DK wants TestFlight builds to keep flowing past March.
+
+**Problem.** The first upload passed but App Store Connect warned: "This app was built with the iOS 26.2 SDK. Starting April 2027, iOS and iPadOS apps must be built with the iOS 27 SDK or later" ([run log](https://github.com/keodaniel/tifftok/actions/runs/49632830157)). Apple announced the rule in September 2026 ([Mac Observer](https://www.macobserver.com/news/april-2027-sdk-requirement-five-platforms/)) and won't give the exact day ([Apple forums](https://developer.apple.com/forums/thread/839939)). Both workflows pin Xcode 26 on purpose: `ios-testflight.yml` (PR 32) fails with "no Xcode 26 on this runner", and `ios.yml` picks `Xcode_26*`. So from some day in April every upload, including a TestFlight fix for Tiff, is refused until CI moves, and a public release can't ship on Xcode 26 at all.
+
+**What.**
+- Both workflows pick the newest installed Xcode 27 (fall back to 26 only for the PR check job, with a warning), on a runner image that has it; keep the Intel fallback for TestFlight.
+- Build once on Xcode 27, fix what the new SDK flags (Swift 6 strictness, deprecations; the app is SwiftUI so the UIScene lifecycle rule in [this thread](https://developer.apple.com/forums/thread/813300) should already hold), run the TiffTokCore and UI tests, upload one TestFlight build.
+- Leave the deployment target where it is, so Tiff's phone doesn't need iOS 27.
+
+**Saves** no editing minutes; it keeps the phone path alive after April. **Public:** blocker. **Conf:** H (Apple's rule and our pin are both certain; only the size of the SDK fixes is unknown). **Size:** S. **Where:** app CI (`.github/workflows/`), possibly small Swift fixes. **Reuses:** nothing.
+
+### E. An upload Tiff can walk away from (saves ~10 min, M, conf M; app, small OptiPlex change)
+
+Proposed 2026-12-17 morning run, after task 25 (TestFlight build 1 fixes). Would join chunk A.
+
+**Problem.** Task 25 (fix D, PR 33) measured how the phone half of an upload behaves: Opening the video, Downloading from iCloud, Preparing audio, Finding the hosts, Listening and Uploading get about 30 s after Tiff leaves the app, then pause, and if iOS closes the app before the episode exists they start over. So PR 33 asks "Keep TiffTok open until it says Uploaded" and keeps the screen awake, and lists `BGContinuedProcessingTask` for these steps as out of scope. For a 1-hour 4K episode stored in iCloud (Optimize iPhone Storage), the download alone is many gigabytes, so Tiff sits with the phone unlocked for roughly 10-20 minutes before the OptiPlex can start, and an incoming call or a switch to Instagram costs her a restart. The OptiPlex's 20-40 min transcription also can't begin until the face scan is done, because everything uploads at the end.
+
+**What.**
+- App: run the upload steps inside a `BGContinuedProcessingTask` (iOS 26; the app already registers one for Reel export, task 23), so leaving the app shows the system's progress Live Activity with Cancel instead of pausing ([Apple docs](https://developer.apple.com/tutorials/data/documentation/backgroundtasks/bgcontinuedprocessingtask.md)). On iOS 17-25 keep today's "Keep TiffTok open". Each step saves its output (downloaded original's Photos id, `source.m4a`, upload part numbers) so a stop resumes from the last finished step, not from zero.
+- App: upload the audio and create the episode as soon as Preparing audio ends, before Finding the hosts. Tiff can leave once she sees "Audio uploaded, the server has started". The face scan continues in the background task on the CPU (iPhones have no background GPU, see `reels-out` notes) or, if iOS stops it, when she next opens the app.
+- OptiPlex: voice matching (`audio_voices` in `server/clipworker/worker.py`) already falls back when no mouth track exists; make it wait a bounded time (for example until diarization ends) for a late mouth track before falling back. No Worker change: `PUT /api/episodes/:id/mouth` already takes the track separately.
+- Considered and not used: Photos' `PHBackgroundResourceUploadExtension` (iOS 26.1) uploads whole originals, and developers report it skips iCloud-optimized assets and doesn't run when iCloud Photos is on ([forum](https://developer.apple.com/forums/thread/819034), [forum](https://developer.apple.com/forums/thread/822256)). We only send audio, so it doesn't fit.
+
+**Saves** about 10 min of Tiff holding the phone per episode (the Import row of the time table), plus a restart whenever she leaves early, and the server starts transcription earlier, which cuts the wait by the length of the face scan. **Public:** yes (any user with iCloud Photos). **Conf:** M: the API is new and some developers report tasks ending early in the background ([forum](https://developer.apple.com/forums/thread/804919)), which is why each step must resume on its own. **Size:** M. **Where:** app (`UploadCoordinator`), small OptiPlex change. **Reuses:** task 23's `BGContinuedProcessingTask` setup; no library.
 
 ## Rejected
 
