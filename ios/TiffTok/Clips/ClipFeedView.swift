@@ -136,7 +136,7 @@ struct ClipCardView: View {
         }
         .padding(.vertical, 8)
         .onChange(of: built?.id, initial: true) { _, _ in showBuilt() }
-        .onChange(of: isActive) { _, active in if active { preview.play() } else { preview.pause() } }
+        .onChange(of: isActive) { _, active in if active { preview.autoplay() } else { preview.pause() } }
         .onAppear { showBuilt() }
         .onDisappear { preview.stop() }
     }

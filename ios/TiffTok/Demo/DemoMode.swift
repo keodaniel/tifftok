@@ -40,6 +40,14 @@ extension DemoMode {
         return ProcessInfo.processInfo.arguments.contains("-demo-signed-out")
     }()
 
+    /// Clip previews wait paused instead of starting by themselves (`-demo-no-autoplay`).
+    /// UI tests on transcript screens use it: a looping video keeps the app from ever going idle,
+    /// so every accessibility query waits and the tests crawl on CI.
+    static let noAutoplay: Bool = {
+        guard isOn else { return false }
+        return ProcessInfo.processInfo.arguments.contains("-demo-no-autoplay")
+    }()
+
     /// `PODCLIP_DEMO_ROLE=reviewer`: the server answers as the read-only review account.
     static let isReviewer: Bool = {
         guard isOn else { return false }
