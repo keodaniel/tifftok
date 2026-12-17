@@ -200,6 +200,29 @@ public final class APIClient: @unchecked Sendable {
         try await patchEdit(id, fields: ["restored": .array(ids)])
     }
 
+    /// Saves the full-episode decisions in one request: restored cut ids and the user's own cuts.
+    public func patchDecisions(_ id: String, _ d: EditDecisions) async throws {
+        let ids: [JSONValue] = d.restored.sorted().map { JSONValue.string($0) }
+        let added: [JSONValue] = d.added.map { m in
+            JSONValue.object(["id": .string(m.id), "start": .number(m.start), "end": .number(m.end)])
+        }
+        try await patchEdit(id, fields: ["restored": .array(ids), "added": .array(added)])
+    }
+
+    /// Makes a clip from a stretch of the transcript (task 24, "Make a Reel").
+    public func createClip(_ episodeId: String, start: Double, end: Double, title: String) async throws -> Clip {
+        struct Out: Decodable { let clip: Clip }
+        let body: [String: JSONValue] = ["start_s": .number(start), "end_s": .number(end), "title": .string(title)]
+        let out: Out = try await send("POST", "/api/episodes/\(episodeId)/clips", body: body)
+        return out.clip
+    }
+
+    /// Adds a Reel to a proposed script (made when the script is approved).
+    public func addScriptReel(_ episodeId: String, start: Double, end: Double, title: String) async throws -> ScriptInfo {
+        let reel: JSONValue = .object(["start": .number(start), "end": .number(end), "title": .string(title)])
+        return try await patchScript(episodeId, fields: ["add_reel": reel])
+    }
+
     /// Saves the edited title, summary, chapters. `base` is the stored meta object so other keys survive.
     public func patchMeta(_ id: String, meta: EpisodeMeta, base: [String: JSONValue]? = nil) async throws {
         try await patchEdit(id, fields: ["meta": JSONValue.metaObject(meta, base: base)])

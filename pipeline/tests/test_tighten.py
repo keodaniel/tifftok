@@ -287,3 +287,37 @@ def test_auto_apply_false_all_review_but_still_applied():
     e = tighten.tighten(pause_ws(2.0), lv([(5.3, 7.3, QUIET)]), vad=[[5.0, 5.3], [7.3, 7.6]], auto_apply=False)
     assert pcut(e)["tier"] == "review"
     assert e["duration"] < e["source_duration"]
+
+
+def test_manual_cuts_leave_keep_with_fixed_ids():
+    ws = talk([("alpha", 0), ("beta", 0.05), ("gamma", 0.05), ("delta", 0.05), ("eps", 4.0), ("zeta", 0.05)], t=3.0)
+    base = tighten.tighten(ws, lv())
+    added = [{"id": "mzzzz", "start": 3.3, "end": 4.0}, {"id": "maaaa", "start": 20.0, "end": 30.0}]
+    e = tighten.tighten(ws, lv(), added=added)
+    ids = [c["id"] for c in e["cuts"]]
+    assert {"mzzzz", "maaaa"} <= set(ids)
+    assert {i for i in ids if i[0] == "c"} <= {c["id"] for c in base["cuts"]}  # automatic ids never change
+    m = next(c for c in e["cuts"] if c["id"] == "mzzzz")
+    assert m["kind"] == "manual" and m["restored"] is False and m["text"] == "beta gamma"
+    assert e["cuts"] == sorted(e["cuts"], key=lambda c: c["start"])
+    assert all(b <= 20.0 or a >= 30.0 for a, b in e["keep"])
+    assert all(b <= 3.3 or a >= 4.0 for a, b in e["keep"])
+    assert e["duration"] < base["duration"] - 5.0
+
+
+def test_manual_cut_overlapping_auto_cut_keeps_ranges_sane():
+    ws = talk([("alpha", 0), ("beta", 0.05), ("gamma", 4.0), ("delta", 0.05)], t=3.0)
+    auto = tighten.tighten(ws, lv())["cuts"][0]
+    e = tighten.tighten(ws, lv(), added=[{"id": "moverlap", "start": auto["start"] - 1, "end": auto["end"] + 1}])
+    assert all(a < b for a, b in e["keep"])
+    assert all(e["keep"][i][1] <= e["keep"][i + 1][0] for i in range(len(e["keep"]) - 1))
+    assert all(b <= auto["start"] - 1 + 1e-6 or a >= auto["end"] + 1 - 1e-6 for a, b in e["keep"])
+
+
+def test_overrides_file_with_and_without_added(tmp_path):
+    p = tmp_path / "edit_overrides.json"
+    assert E.load_added(p) == [] and E.load_overrides(p) == set()
+    p.write_text('{"restored": ["c1"]}')
+    assert E.load_added(p) == [] and E.load_overrides(p) == {"c1"}
+    E.save_overrides(["c1"], p, [{"id": "mabcd", "start": 1, "end": 2.5}])
+    assert E.load_added(p) == [{"id": "mabcd", "start": 1.0, "end": 2.5}] and E.load_overrides(p) == {"c1"}

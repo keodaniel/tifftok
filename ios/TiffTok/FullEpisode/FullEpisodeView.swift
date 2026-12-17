@@ -19,16 +19,21 @@ struct FullEpisodeView: View {
     let assetId: String?
     let bundle: EditBundle
     let showId: String?
+    /// Called after "Make a Reel", so the Clips tab picks up the new clip.
+    var onClipsChanged: () -> Void = {}
 
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model: FullEpisodeModel
     @State private var copied = false
+    @State private var editing = false
 
-    init(episodeId: String, assetId: String?, bundle: EditBundle, showId: String?, names: HostNames) {
+    init(episodeId: String, assetId: String?, bundle: EditBundle, showId: String?, names: HostNames,
+         onClipsChanged: @escaping () -> Void = {}) {
         self.episodeId = episodeId
         self.assetId = assetId
         self.bundle = bundle
         self.showId = showId
+        self.onClipsChanged = onClipsChanged
         _model = StateObject(wrappedValue: FullEpisodeModel(
             episodeId: episodeId, assetId: assetId, bundle: bundle, names: names))
     }
@@ -41,10 +46,10 @@ struct FullEpisodeView: View {
             } else {
                 totals
                 preview
+                transcriptCard
                 exportBlock
                 metaCard
                 chaptersCard
-                transcript
             }
             if let message = model.message {
                 Text(message).font(.footnote).foregroundStyle(Theme.secondaryText)
@@ -61,6 +66,14 @@ struct FullEpisodeView: View {
             }
         }
         .measuresEditTime(.fullEpisode, episodeId: episodeId)
+        .fullScreenCover(isPresented: $editing) {
+            FullEpisodeEditorScreen(model: model, hasVideo: assetId != nil) { start, end, title in
+                Task {
+                    if await model.makeReel(start: start, end: end, title: title, auth: auth) { onClipsChanged() }
+                }
+            }
+            .environmentObject(auth)
+        }
     }
 
     // MARK: Pieces
@@ -252,75 +265,110 @@ struct FullEpisodeView: View {
         .card()
     }
 
-    private var transcript: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Transcript").font(.subheadline.weight(.semibold))
-            Text("Struck-through words are cut. Tap one to put it back; tap a word to jump there in the preview.")
-                .font(.caption).foregroundStyle(Theme.secondaryText)
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ForEach(model.paragraphs) { p in
-                    ParagraphView(paragraph: p, model: model)
+    /// The way into the editor: the first lines of the transcript and one big button.
+    private var transcriptCard: some View {
+        Button { editing = true } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("Transcript", systemImage: "text.alignleft").font(.headline)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Theme.secondaryText)
                 }
+                Text(previewText)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.white.opacity(0.82))
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Text("Edit it like a document: select words to cut them, put cuts back, or make a Reel.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                HStack {
+                    Image(systemName: "pencil.line")
+                    Text("Edit transcript")
+                }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("openTranscriptEditor")
+    }
+
+    private var previewText: String {
+        let words = model.document.tokens.prefix(60).filter { $0.kind == .word }.map(\.text)
+        return words.isEmpty ? "The transcript appears here once it's ready." : words.joined(separator: " ")
     }
 }
 
-private struct ParagraphView: View {
-    let paragraph: TranscriptParagraph
+/// The full episode's transcript editor, full screen: the preview on top, the totals, the text.
+struct FullEpisodeEditorScreen: View {
     @ObservedObject var model: FullEpisodeModel
+    let hasVideo: Bool
+    let makeReel: (Double, Double, String) -> Void
+
     @EnvironmentObject var auth: AuthStore
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if let name = model.speakerName(paragraph.speaker) {
-                    Text(name).font(.caption.weight(.bold)).foregroundStyle(Theme.highlight)
+        NavigationStack {
+            VStack(spacing: 0) {
+                if hasVideo, model.built != nil {
+                    VideoPlayer(player: model.player)
+                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        .frame(maxHeight: 210)
+                        .frame(maxWidth: .infinity)
+                        .background(Color.black)
                 }
-                Text(clockText(EditMath.sourceToEdited(paragraph.start, keep: model.keep)))
-                    .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                HStack(spacing: 8) {
+                    Image(systemName: "scissors").foregroundStyle(Theme.highlight)
+                    Text(model.totalsLine)
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .accessibilityIdentifier("editorTotals")
+                    Spacer(minLength: 0)
+                    if model.building { ProgressView().controlSize(.small) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.card)
+                if let message = model.message {
+                    Text(message)
+                        .font(.caption).foregroundStyle(.orange)
+                        .padding(.horizontal, 16).padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                TranscriptEditor(
+                    document: model.document,
+                    styleVersion: model.styleVersion,
+                    look: { model.look($0) },
+                    actions: { model.actions(for: $0, auth: auth, makeReel: makeReel) },
+                    playback: model.playback,
+                    undo: EditorUndo(
+                        canUndo: model.history.canUndo, canRedo: model.history.canRedo,
+                        undo: { model.undo(auth: auth) }, redo: { model.redo(auth: auth) }),
+                    onTapToken: { i in
+                        let t = model.document.tokens[i]
+                        // A tap on a pause cuts it or puts it back; a tap on a word jumps there.
+                        if let id = t.cutId { model.toggle(cutId: id, auth: auth) } else { model.playback.seek(source: t.start) }
+                    })
             }
-            FlowLayout(spacing: 4, lineSpacing: 6) {
-                ForEach(Array(paragraph.items.enumerated()), id: \.offset) { _, item in
-                    itemView(item)
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Transcript")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("editorDone")
                 }
             }
+            .toolbarBackground(Theme.card, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private func itemView(_ item: TranscriptItem) -> some View {
-        switch item {
-        case .word(let w):
-            if let cutId = w.cutId {
-                let active: Bool = model.isCutActive(cutId)
-                Button { model.toggle(cutId: cutId, auth: auth) } label: {
-                    Text(w.text)
-                        .font(.system(size: 16))
-                        .strikethrough(active)
-                        .foregroundStyle(active ? Color.white.opacity(0.35) : Color.white)
-                        .padding(.horizontal, 3)
-                        .background(active ? Color.red.opacity(0.14) : Color.green.opacity(0.18),
-                                    in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            } else {
-                Text(w.text)
-                    .font(.system(size: 16))
-                    .onTapGesture { model.seek(sourceSeconds: w.start) }
-            }
-        case .pause(let cut):
-            let active: Bool = model.isCutActive(cut.id)
-            let label: String = String(format: "\u{23F8} %.1f s", cut.end - cut.start)
-            Button { model.toggle(cutId: cut.id, auth: auth) } label: {
-                Text(label)
-                    .font(.caption2.monospacedDigit())
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(active ? Theme.purple.opacity(0.35) : Color.green.opacity(0.25), in: Capsule())
-                    .opacity(active ? 1 : 0.8)
-            }
-            .buttonStyle(.plain)
-        }
+        .preferredColorScheme(.dark)
+        // Edit time keeps counting on the Full episode tab underneath, which stays on screen.
+        .readOnlyToast()
     }
 }
 

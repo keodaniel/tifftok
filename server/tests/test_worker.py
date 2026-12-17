@@ -571,7 +571,7 @@ def test_edit_job_fake_flow(stub_env, tmp_path, monkeypatch):
     cut = next(c for c in done["edit"]["cuts"] if c["id"] == rid)
     assert cut["restored"] is True and {c["kind"] for c in done["edit"]["cuts"]} == {"pause", "filler", "retake"}
     d = tmp_path / "data" / "ep1"
-    assert json.loads((d / "work" / "edit_overrides.json").read_text()) == {"restored": [rid]}
+    assert json.loads((d / "work" / "edit_overrides.json").read_text()) == {"restored": [rid], "added": []}
     assert json.loads((d / "work" / "setup.json").read_text())["status"] == "confirmed"
     import yaml
     assert yaml.safe_load((d / "session.yaml").read_text())["edit"] == {"profile": "tight"}
@@ -1139,6 +1139,27 @@ def test_clip_job_refreshes_glossary_from_the_show(stub_env, tmp_path):
     assert worker.run_once(env) is True
     assert transcript.load(d / "transcript.json")[0].text == "Written"
     assert transcript.load(d / "transcript.raw.json")[0].text == first
+
+
+def test_fake_edit_manual_cuts_leave_keep():
+    base = fake_edit(60, "balanced", None)
+    added = [{"id": "mabcd", "start": 20.0, "end": 24.0}]
+    edit = fake_edit(60, "balanced", None, None, added)
+    m = next(c for c in edit["cuts"] if c["id"] == "mabcd")
+    assert m["kind"] == "manual" and m["restored"] is False and (m["start"], m["end"]) == (20.0, 24.0)
+    assert edit["duration"] < base["duration"]
+    assert all(b <= 20.0 or a >= 24.0 for a, b in edit["keep"])
+
+
+def test_write_overrides_covers_added(tmp_path):
+    work = tmp_path
+    assert worker.write_overrides_if_changed(work, ["c1"], [{"id": "mabcd", "start": 1, "end": 2}]) is True
+    assert json.loads((work / "edit_overrides.json").read_text()) == {
+        "restored": ["c1"], "added": [{"id": "mabcd", "start": 1, "end": 2}]}
+    assert worker.write_overrides_if_changed(work, ["c1"], [{"id": "mabcd", "start": 1, "end": 2}]) is False
+    assert worker.write_overrides_if_changed(work, ["c1"], [{"id": "mabcd", "start": 1, "end": 3}]) is True
+    assert worker.write_overrides_if_changed(work, ["c1"], None) is True
+    assert worker.write_overrides_if_changed(work, ["c1"]) is False
 
 
 def test_fake_edit_tiers_and_retake():

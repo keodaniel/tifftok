@@ -1112,7 +1112,7 @@ def process_clip(api: Api, clip: dict, env):
     print(f"[{eid}] re-rendered {key}", flush=True)
 
 
-def fake_edit(duration: float, profile: str, restored, tangents=None) -> dict:
+def fake_edit(duration: float, profile: str, restored, tangents=None, added=None) -> dict:
     """Synthetic edit.json: a pause and a filler cut every ~10 s, honouring `restored`, plus a "tangent"
     cut for each tangent the script cuts (fillers and pauses inside it are dropped)."""
     restored = set(restored or [])
@@ -1144,12 +1144,16 @@ def fake_edit(duration: float, profile: str, restored, tangents=None) -> dict:
             c["why"] = "Long silence, maybe on purpose" if c["kind"] == "pause" else "Tight against the next word"
         else:
             c["tier"], c["why"] = "auto", ""
+    for m in added or []:
+        cuts.append({"id": m["id"], "start": round(m["start"], 3), "end": round(min(m["end"], duration), 3),
+                     "kind": "manual", "text": "", "tier": "auto", "why": "Cut by you"})
+    cuts.sort(key=lambda c: c["start"])
     keep, hidden, pos = [], [], 0.0
     for c in cuts:
-        c["restored"] = c["id"] in restored
-        if c["restored"]:
+        c["restored"] = c["kind"] != "manual" and c["id"] in restored
+        if c["restored"] or c["end"] <= pos:
             continue
-        keep.append([pos, c["start"]])
+        keep.append([pos, max(pos, c["start"])])
         pos = c["end"]
         if c["kind"] == "filler":
             hidden.append({"start": c["start"], "end": c["end"], "text": "um"})
@@ -1181,17 +1185,19 @@ def fake_episode_outputs(title: str, out: Path):
     (out / "episode.json").write_text(json.dumps(meta, indent=1))
 
 
-def write_overrides_if_changed(work: Path, restored) -> bool:
+def write_overrides_if_changed(work: Path, restored, added=None) -> bool:
     """Write work/edit_overrides.json only when its content differs, so mtimes don't force re-runs."""
     p = work / "edit_overrides.json"
     want = sorted({str(x) for x in (restored or [])})
+    want_added = [{"id": str(m["id"]), "start": m["start"], "end": m["end"]} for m in (added or [])]
     if p.exists():
         try:
-            if sorted(json.loads(p.read_text()).get("restored", [])) == want:
+            have = json.loads(p.read_text())
+            if sorted(have.get("restored", [])) == want and have.get("added", []) == want_added:
                 return False
         except ValueError:
             pass
-    editlib.save_overrides(want, p)
+    editlib.save_overrides(want, p, want_added)
     return True
 
 
@@ -1242,7 +1248,7 @@ def process_edit(api: Api, job: dict, env):
             podclip_run("transcribe", session)
     refresh_glossary(work, cfg)
 
-    write_overrides_if_changed(work, job.get("restored"))
+    write_overrides_if_changed(work, job.get("restored"), job.get("added"))
     script = job.get("script")
     if isinstance(script, dict) and script.get("status") == "approved":
         write_script_if_changed(work, script)  # tighten reads approved tangents from it
@@ -1250,7 +1256,7 @@ def process_edit(api: Api, job: dict, env):
     api.edit_stage(eid, "cutting")
     if fake:
         editlib.save(fake_edit(info["duration"], profile, job.get("restored"),
-                               (job.get("script") or {}).get("tangents")), work / "edit.json")
+                               (job.get("script") or {}).get("tangents"), job.get("added")), work / "edit.json")
     else:
         if not (work / "levels.json").exists():
             podclip_run("levels", session)

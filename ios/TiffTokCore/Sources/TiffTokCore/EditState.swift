@@ -8,12 +8,15 @@ public struct EditState: Decodable, Equatable, Sendable {
     public var rawMeta: [String: JSONValue]?
     public var cuts: [Cut]?
     public var restored: [String]
+    /// Cuts the user made by selecting words (task 24); empty on older servers.
+    public var added: [ManualCut]
 
-    enum CodingKeys: String, CodingKey { case status, meta, cuts, restored }
+    enum CodingKeys: String, CodingKey { case status, meta, cuts, restored, added }
 
     public init(status: String? = nil, meta: EpisodeMeta? = nil, rawMeta: [String: JSONValue]? = nil,
-                cuts: [Cut]? = nil, restored: [String] = []) {
+                cuts: [Cut]? = nil, restored: [String] = [], added: [ManualCut] = []) {
         self.status = status; self.meta = meta; self.rawMeta = rawMeta; self.cuts = cuts; self.restored = restored
+        self.added = added
     }
 
     public init(from decoder: Decoder) throws {
@@ -23,6 +26,7 @@ public struct EditState: Decodable, Equatable, Sendable {
         rawMeta = try? c.decodeIfPresent([String: JSONValue].self, forKey: .meta)
         cuts = try? c.decodeIfPresent([Cut].self, forKey: .cuts)
         restored = (try? c.decodeIfPresent([String].self, forKey: .restored)) ?? []
+        added = (try? c.decodeIfPresent([ManualCut].self, forKey: .added)) ?? []
     }
 }
 

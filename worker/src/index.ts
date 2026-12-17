@@ -119,6 +119,7 @@ interface EpisodeRow {
   edit_meta: string | null;
   edit_cuts: string | null;
   edit_restored: string | null;
+  edit_added: string;
   edit_reviewed: string | null;
   show_id: string | null;
   edit_generation: number;
@@ -316,7 +317,7 @@ function validColdOpen(v: unknown, lo: number, hi: number, strict: boolean): { s
 
 function publicEpisode(episode: EpisodeRow) {
   const {
-    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er, edit_reviewed: _erv,
+    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er, edit_added: _ead, edit_reviewed: _erv,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
     edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, edit_seconds, ...pub
   } = episode;
@@ -1183,6 +1184,33 @@ route("POST", "/api/episodes/:id/edit", async (req, env, [id]) => {
   return json({ status: "queued", profile: profile ?? ep.edit_profile, generation: ep.edit_generation + 1 });
 });
 
+const MANUAL_ID_RE = /^m[a-z0-9]{4,20}$/;
+
+/** Stored manual cuts; anything that is not an array counts as none. */
+function addedOf(v: string | null): { id: string; start: number; end: number }[] {
+  const a = parseJson(v);
+  return Array.isArray(a) ? a : [];
+}
+
+function validAdded(v: unknown): { id: string; start: number; end: number }[] {
+  const bad = (m: string) => new HttpError(400, `added: ${m}`);
+  if (!Array.isArray(v) || v.length > 500) throw bad("must be an array of at most 500 cuts");
+  const seen = new Set<string>();
+  const out: { id: string; start: number; end: number }[] = [];
+  for (const c of v) {
+    if (!c || typeof c !== "object" || Array.isArray(c)) throw bad("each cut needs id, start and end");
+    const { id, start, end } = c as Record<string, unknown>;
+    if (typeof id !== "string" || !MANUAL_ID_RE.test(id)) throw bad("id must be m followed by 4 to 20 lowercase letters or digits");
+    if (seen.has(id)) throw bad(`duplicate id ${id}`);
+    seen.add(id);
+    if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start))
+      throw bad(`${id} needs finite times with 0 <= start < end`);
+    if (end - start > 1800) throw bad(`${id} is longer than 30 minutes`);
+    out.push({ id, start, end });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   let video = false;
@@ -1203,6 +1231,7 @@ route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
     meta: parseJson(ep.edit_meta),
     cuts: parseJson(ep.edit_cuts),
     restored: Array.isArray(restored) ? restored : [],
+    added: addedOf(ep.edit_added),
     reviewed: Array.isArray(reviewed) ? reviewed : [],
     video,
     srt,
@@ -1233,6 +1262,10 @@ route("PATCH", "/api/episodes/:id/edit", async (req, env, [id]) => {
   if (b.restored !== undefined) {
     sets.push("edit_restored=?");
     vals.push(JSON.stringify(newRestored));
+  }
+  if (b.added !== undefined) {
+    sets.push("edit_added=?");
+    vals.push(JSON.stringify(validAdded(b.added)));
   }
   if (b.reviewed !== undefined) {
     sets.push("edit_reviewed=?");
@@ -1267,6 +1300,7 @@ route("PATCH", "/api/episodes/:id/edit", async (req, env, [id]) => {
   return json({
     meta: parseJson(row.edit_meta),
     restored: Array.isArray(restored) ? restored : [],
+    added: addedOf(row.edit_added),
     reviewed: Array.isArray(reviewed) ? reviewed : [],
   });
 });
@@ -1509,6 +1543,22 @@ function scriptOf(ep: EpisodeRow): Record<string, any> {
   return s;
 }
 
+const randHex = (n: number) =>
+  [...crypto.getRandomValues(new Uint8Array(Math.ceil(n / 2)))].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, n);
+
+/** A hand-picked span of the episode: 5 to 120 s plus an optional title. */
+function validSpan(v: unknown, what: string, keys: [string, string] = ["start", "end"]): { start: number; end: number; title: string } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, `${what} must be an object`);
+  const o = v as Record<string, unknown>;
+  const start = o[keys[0]];
+  const end = o[keys[1]];
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start))
+    throw new HttpError(400, `${keys[0]} and ${keys[1]} must be finite numbers with 0 <= ${keys[0]} < ${keys[1]}`);
+  if (end - start < 5 || end - start > 120) throw new HttpError(400, "A Reel must be 5 to 120 seconds long");
+  if (o.title !== undefined && (typeof o.title !== "string" || o.title.length > 120)) throw new HttpError(400, "title must be a string of at most 120 characters");
+  return { start, end, title: (o.title as string | undefined) ?? "" };
+}
+
 route("GET", "/api/episodes/:id/script", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   return json({ status: ep.script_status, script: parseJson(ep.script_json) });
@@ -1551,6 +1601,11 @@ route("PATCH", "/api/episodes/:id/script", async (req, env, [id]) => {
     }
     if (approved) throw new HttpError(409, locked);
     script.chapters = ch.map((c: any) => ({ at: c.at, title: c.title }));
+  }
+  if (b.add_reel !== undefined) {
+    if (ep.script_status !== "proposed") throw new HttpError(409, "Reels can be added only while the script is waiting for review");
+    const { start, end, title } = validSpan(b.add_reel, "add_reel");
+    script.reels.push({ id: "u" + randHex(8), start, end, title, hook: "", reason: "Added by you", decision: "make", score: null });
   }
   await env.DB.prepare("UPDATE episodes SET script_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(script), now(), id).run();
   return json({ status: ep.script_status, script });
@@ -1636,6 +1691,21 @@ route("POST", "/api/episodes/:id/script/reels", async (req, env, [id]) => {
   return json({ clips: out }, 201);
 });
 
+route("POST", "/api/episodes/:id/clips", async (req, env, [id]) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  if (ep.status !== "ready") throw new HttpError(409, `Episode is ${ep.status}`);
+  const { start, end, title } = validSpan(b, "body", ["start_s", "end_s"]);
+  const key = "m" + randHex(8);
+  const layout = ep.show_id ? (await showForEpisode(env, ep.show_id)).clips.layout : "active_speaker";
+  await env.DB.prepare(
+    `INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,render_status,skip,cold_open)
+     VALUES (?,?,?,?,?,?,'','','other',NULL,?,'Made from the transcript',?,NULL,?,'{}',?,'[]',NULL)`,
+  ).bind(crypto.randomUUID(), id, key, start, end, title, LAYOUTS.includes(layout) ? layout : "active_speaker", clipKey(id, key, ep.generation), now(), ep.source_kind === "video" ? "queued" : null).run();
+  const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? AND key=?`).bind(id, key).first<Record<string, unknown>>();
+  return json({ clip: outClip(row!) }, 201);
+});
+
 // ---------- worker routes ----------
 
 async function claimEdit(env: Env, t: string): Promise<Response> {
@@ -1645,7 +1715,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
      WHERE id = (SELECT id FROM episodes
                  WHERE status='ready' AND source_kind='video' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
                  ORDER BY edit_updated_at, created_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
+     RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_added, edit_generation, setup_json, script_status, script_json`,
   ).bind(t, stale).first<any>();
   if (!e) return new Response(null, { status: 204 });
   const restored = parseJson(e.edit_restored);
@@ -1658,6 +1728,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
       show: await showForJob(env, e.show_id, e.id),
       profile: e.edit_profile,
       restored: Array.isArray(restored) ? restored : [],
+      added: addedOf(e.edit_added),
       generation: e.edit_generation,
       setup: parseSetup(e.setup_json),
       script: e.script_status === "approved" ? parseJson(e.script_json) : null,

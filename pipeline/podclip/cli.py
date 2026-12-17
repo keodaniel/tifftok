@@ -406,7 +406,8 @@ def cmd_tighten(cfg, a):
         segs = json.loads(P["vad"].read_text()).get("segments")
     e = tighten.tighten(words, lv, profile, editlib.load_overrides(P["overrides"]),
                         tangents=scriptlib.cut_tangents(sc) if sc else None, vad=segs,
-                        auto_apply=cfg.edit.auto_apply, retakes=cfg.edit.retakes)
+                        auto_apply=cfg.edit.auto_apply, retakes=cfg.edit.retakes,
+                        added=editlib.load_added(P["overrides"]))
     editlib.save(e, P["edit"])
     kinds = defaultdict(int)
     for c in e["cuts"]:
