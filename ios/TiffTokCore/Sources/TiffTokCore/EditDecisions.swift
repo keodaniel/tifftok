@@ -75,6 +75,20 @@ public struct EditDecisions: Equatable, Sendable {
         for c in suggested where c.start < end && c.end > start {
             next.restored.insert(c.id)
         }
+        return next.restoringManual(start: start, end: end, newId: newId)
+    }
+
+    /// The manual cut that covers source time `t`, if any.
+    public func manualCut(at t: Double) -> ManualCut? {
+        added.first { $0.start <= t + 1e-6 && t < $0.end }
+    }
+
+    /// Put back source range [start, end] from manual cuts only: the AI's suggested cuts inside it (pauses,
+    /// fillers) stay as they are. Used to put back a long stretch, such as a cut chapter, from one selected
+    /// word without also putting back every pause the AI took out of it.
+    public func restoringManual(start: Double, end: Double, newId: String = ManualCut.newId()) -> EditDecisions {
+        guard end > start else { return self }
+        var next = self
         var out: [ManualCut] = []
         var usedNew = false
         for m in next.added {

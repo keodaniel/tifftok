@@ -55,4 +55,18 @@ final class ChapterMathTests: XCTestCase {
         XCTAssertEqual(after, [[0, 30], [60, 100]])
         XCTAssertEqual(EditMath.duration(after), 70, accuracy: 1e-9)
     }
+
+    func testCutChapterLabelComesBackWhenItsStretchIsKeptAgain() {
+        // Chapter 2 covers recording 40-100 and was cut: nothing of it is kept, so no label.
+        let cut: [[Double]] = [[0, 40], [100, 200]]
+        XCTAssertNil(ChapterMath.returnTime(start: 40, end: 100, keep: cut))
+        // One word put back (50-50.4): still no label.
+        XCTAssertNil(ChapterMath.returnTime(start: 40, end: 100, keep: [[0, 40], [50, 50.4], [100, 200]]))
+        // Undo or "Put back all": the label is back at its own time.
+        XCTAssertEqual(ChapterMath.returnTime(start: 40, end: 100, keep: [[0, 200]]), 40)
+        // Put back from a word at 70 to the end of the chapter: the label comes back at that word.
+        XCTAssertEqual(ChapterMath.returnTime(start: 40, end: 100, keep: [[0, 40], [70, 200]]), 40)
+        XCTAssertEqual(ChapterMath.returnTime(start: 40, end: 100, keep: [[0, 30], [70, 200]]), 30)
+    }
 }
+

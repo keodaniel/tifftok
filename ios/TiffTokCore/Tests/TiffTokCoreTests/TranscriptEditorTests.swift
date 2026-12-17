@@ -110,6 +110,25 @@ final class EditDecisionsTests: XCTestCase {
         XCTAssertEqual(whole.restored, ["f1", "p1"])
     }
 
+    func testRestoreManualKeepsTheAIsPauses() {
+        // A chapter cut over 0-10 covers the AI's filler (0.5-0.8) and pause (2.1-3.1).
+        let chapter = EditDecisions().cutting(start: 0, end: 10, suggested: suggested, newId: "mch")
+        XCTAssertEqual(chapter.added, [ManualCut(id: "mch", start: 0, end: 10)])
+        let back = chapter.restoringManual(start: 0, end: 10)
+        XCTAssertTrue(back.added.isEmpty, "the whole chapter is back")
+        XCTAssertTrue(back.restored.isEmpty, "the AI's filler and pause are still cut")
+        let keep = back.keep(base: [[0, 10]], suggested: suggested)
+        XCTAssertEqual(keep, [[0, 0.5], [0.8, 2.1], [3.1, 10]])
+    }
+
+    func testRestoreManualFromAWordToTheEndOfTheCut() {
+        let chapter = EditDecisions(added: [ManualCut(id: "mch", start: 20, end: 80)])
+        XCTAssertEqual(chapter.manualCut(at: 45)?.id, "mch")
+        XCTAssertNil(chapter.manualCut(at: 80))
+        let fromWord = chapter.restoringManual(start: 45, end: 80)
+        XCTAssertEqual(fromWord.added, [ManualCut(id: "mch", start: 20, end: 45)])
+    }
+
     func testKeep() {
         // Server keep leaves out both suggested cuts.
         let base: [[Double]] = [[0, 0.5], [0.8, 2.1], [3.1, 5]]
