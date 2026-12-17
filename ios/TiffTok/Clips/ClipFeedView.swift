@@ -120,6 +120,8 @@ struct ClipCardView: View {
     let onEdit: () -> Void
     let onPost: () -> Void
 
+    @StateObject private var preview = ClipPreview()
+
     var body: some View {
         VStack(spacing: 10) {
             player
@@ -127,15 +129,25 @@ struct ClipCardView: View {
             info
         }
         .padding(.vertical, 8)
+        .onChange(of: built?.id, initial: true) { _, _ in showBuilt() }
+        .onChange(of: isActive) { _, active in if active { preview.play() } else { preview.pause() } }
+        .onAppear { showBuilt() }
+        .onDisappear { preview.stop() }
+    }
+
+    /// The card's preview plays while it is the card on screen; it loops until paused.
+    private func showBuilt() {
+        if let built { preview.load(built, play: isActive) } else { preview.stop() }
     }
 
     private var player: some View {
         ZStack(alignment: .topTrailing) {
             RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card)
-            if let built {
-                ClipPlayerView(built: built, isPlaying: isActive, isMuted: muted)
+            if built != nil {
+                ClipPlayerView(preview: preview)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .onTapGesture { muted.toggle() }
+                    .onTapGesture { preview.toggle() }
+                    .accessibilityIdentifier("clipPreview")
                 if showOverlay {
                     ReelsOverlay().clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
@@ -154,15 +166,17 @@ struct ClipCardView: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Theme.purple, in: Capsule())
                 }
-                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption)
-                    .padding(6)
-                    .background(Color.black.opacity(0.45), in: Circle())
             }
             .padding(10)
             .allowsHitTesting(false)
         }
         .aspectRatio(9.0 / 16.0, contentMode: .fit)
+        .overlay(alignment: .bottom) {
+            if built != nil, !saving {
+                ClipPreviewControls(preview: preview, muted: $muted)
+                    .padding(10)
+            }
+        }
         .overlay(alignment: .bottom) {
             if saving {
                 VStack(spacing: 6) {

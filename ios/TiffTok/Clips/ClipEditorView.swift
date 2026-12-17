@@ -12,6 +12,11 @@ struct ClipEditorView: View {
     @State private var caption: String
     @State private var built: BuiltClip?
     @State private var muted = true
+    @StateObject private var preview = ClipPreview()
+    /// The first preview plays on its own; after an edit the new one waits paused (task 25, fix G).
+    @State private var firstPreviewShown = false
+    /// Where the next rebuilt preview waits, in clip seconds: just before a fixed word.
+    @State private var resumeAt: Double?
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var trimNote: String?
@@ -60,7 +65,7 @@ struct ClipEditorView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    preview
+                    previewSection
                     layoutPicker
                     fieldsSection
                     wordsSection
@@ -102,19 +107,37 @@ struct ClipEditorView: View {
             // Rebuild the preview shortly after the last change.
             try? await Task.sleep(nanoseconds: 300_000_000)
             if Task.isCancelled { return }
-            if let b = try? await model.build(settings) { built = b }
+            if let b = try? await model.build(settings) {
+                built = b
+                preview.load(b, at: resumeAt ?? 0, play: !firstPreviewShown)
+                firstPreviewShown = true
+                resumeAt = nil
+            }
         }
+        .onDisappear { preview.stop() }
     }
 
     // MARK: Pieces
 
-    private var preview: some View {
+    private var previewSection: some View {
+        VStack(spacing: 8) {
+            previewVideo
+            if built != nil {
+                ClipPreviewControls(preview: preview, muted: $muted)
+                    .frame(maxWidth: 320)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var previewVideo: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card)
-            if let built {
-                ClipPlayerView(built: built, isPlaying: true, isMuted: muted)
+            if built != nil {
+                ClipPlayerView(preview: preview)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .onTapGesture { muted.toggle() }
+                    .onTapGesture { preview.toggle() }
+                    .accessibilityIdentifier("clipPreview")
                 if showOverlay {
                     ReelsOverlay().clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
@@ -148,6 +171,7 @@ struct ClipEditorView: View {
                 TextField("Hook shown for the first seconds", text: $settings.hook, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...3)
+                    .accessibilityIdentifier("clipHookField")
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Caption").font(.subheadline.weight(.semibold))
@@ -268,6 +292,7 @@ struct ClipEditorView: View {
 
     private func commitSubtitle() {
         guard let i = editingIndex else { return }
+        let before = settings
         history.record(settings)
         let all = model.bundle.transcript
         let trimmed = editingText.trimmingCharacters(in: .whitespaces)
@@ -276,11 +301,20 @@ struct ClipEditorView: View {
         } else {
             settings.overrides[String(i)] = trimmed
         }
+        if settings != before { waitBefore(word: i) }
         editingIndex = nil
+    }
+
+    /// The rebuilt preview waits paused half a second before word `index`, so the fix shows on play.
+    private func waitBefore(word index: Int) {
+        let all = model.bundle.transcript
+        guard index < all.count else { return }
+        resumeAt = max(0, all[index].start - settings.start - 0.5)
     }
 
     private func resetSubtitle() {
         if let i = editingIndex, settings.overrides[String(i)] != nil {
+            waitBefore(word: i)
             history.record(settings)
             settings.overrides.removeValue(forKey: String(i))
         }

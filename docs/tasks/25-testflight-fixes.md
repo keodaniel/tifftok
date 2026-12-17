@@ -54,6 +54,7 @@ The next TestFlight build plays preview sound like any media app, places the tit
 - Change: keep the autoloop. Add a speaker button (as in the feed), tap the video to pause and play, and a scrub bar with the time under the preview. After an edit (hook, caption, word fix, layout, trim), the rebuilt preview waits paused at the start; a word fix waits paused just before that word. Same player in the feed.
 - Overlap: PR 30 (task 24) rewrites `ClipEditorView.swift` and adds a transport bar for the transcript editor. Build G on top of PR 30 after it merges, reusing its transport where it fits.
 - Accept: UI test: edit the hook, the preview shows paused at 0:00; play, pause and scrub work; the speaker button toggles sound.
+- Built (2026-12-17, after PR 30 merged): `Clips/ClipPreview.swift` owns the player (loop, play/pause, seek, scrub, sound) and draws the controls bar (play/pause, scrub bar with m:ss, speaker). The editor shows the bar under the preview; the feed shows it over the bottom of each card, and tapping the video now pauses instead of muting (the sound button is in the bar). The first editor preview still plays by itself; every rebuild after an edit waits paused at 0:00, and a word fix waits paused 0.5 s before that word. Test: `ClipPreviewTests`. PR 30's transport bar drives the long transcript player, so it isn't reused here.
 
 ## Ship
 Branch from `develop`, one PR. A to F touch none of PR 30's files. G overlaps PR 30's `ClipEditorView.swift`, so it goes in after PR 30 merges. After merge, a TestFlight run makes Build 2.
