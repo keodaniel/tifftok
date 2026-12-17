@@ -277,7 +277,7 @@ struct EpisodeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { menuToolbar }
         .navigationDestination(isPresented: $showScript) {
-            ScriptReviewView(episodeId: summary.id, bundleWords: model.bundle?.transcript) { reload() }
+            ScriptReviewView(episodeId: summary.id, bundleWords: model.bundle?.transcript, assetId: assetId) { reload() }
         }
         .alert("Rename episode", isPresented: $showRename) {
             TextField("Title", text: $renameText)
