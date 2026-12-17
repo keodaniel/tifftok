@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   testflight:
-    runs-on: macos-26
+    runs-on: macos-15-intel   # arm64 Mac runners kept dropping the job (2026-12-14); the next step picks Xcode 26
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -36,12 +36,18 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: |
           latest=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
-          if [ -n "$latest" ]; then sudo xcode-select -s "$latest/Contents/Developer"; fi
+          if [ -z "$latest" ]; then echo "::error::no Xcode 26 on this runner (App Store uploads need it)"; exit 1; fi
+          sudo xcode-select -s "$latest/Contents/Developer"
           xcodebuild -version
 
       - name: Install XcodeGen
         if: steps.gate.outputs.run == 'true'
-        run: brew install xcodegen
+        run: |
+          # prebuilt release (brew builds from source on Intel runners and its git clone can fail)
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+            && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" \
+            && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH" \
+            || brew install xcodegen
 
       - name: Write the App Store Connect API key
         if: steps.gate.outputs.run == 'true'
@@ -57,7 +63,11 @@ jobs:
           perl -0pi -e 's#(<key>aps-environment</key>\s*<string>)development(</string>)#${1}production${2}#' TiffTok/TiffTok.entitlements
           grep -A1 aps-environment TiffTok/TiffTok.entitlements
 
-      - name: Archive
+      # Distribution-only signing, like EAS: no Development profile, so no registered
+      # device is needed. Archive unsigned, ad-hoc sign it with our entitlements (so push
+      # survives re-signing), then let the export cloud-sign it for App Store Connect with
+      # the API key.
+      - name: Archive (unsigned)
         if: steps.gate.outputs.run == 'true'
         run: |
           set -o pipefail
@@ -65,18 +75,26 @@ jobs:
           xcodebuild archive -project TiffTok.xcodeproj -scheme TiffTok \
             -destination 'generic/platform=iOS' -configuration Release \
             -archivePath "$RUNNER_TEMP/TiffTok.xcarchive" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=YES \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -60
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} | tail -40
 
-      - name: Export and upload to App Store Connect
+      - name: Ad-hoc sign with the app's entitlements
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          app="$RUNNER_TEMP/TiffTok.xcarchive/Products/Applications/TiffTok.app"
+          ls "$app" >/dev/null
+          # nested code first (frameworks, extensions), then the app with its entitlements
+          find "$app" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 \
+            | xargs -0 -I{} codesign --force --sign - {} || true
+          codesign --force --sign - --entitlements ios/TiffTok/TiffTok.entitlements --generate-entitlement-der "$app"
+          codesign -d --entitlements - "$app"
+
+      - name: Export, check entitlements, upload to App Store Connect
         if: steps.gate.outputs.run == 'true'
         run: |
           set -o pipefail
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          opts() {
+            cat > "$RUNNER_TEMP/ExportOptions-$1.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -84,15 +102,29 @@ jobs:
             <key>method</key><string>app-store-connect</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
             <key>signingStyle</key><string>automatic</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>$1</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
           </dict>
           </plist>
           PLIST
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/TiffTok.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -60
+          }
+          export_to() {
+            opts "$1"
+            xcodebuild -exportArchive \
+              -archivePath "$RUNNER_TEMP/TiffTok.xcarchive" \
+              -exportPath "$RUNNER_TEMP/export-$1" \
+              -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-$1.plist" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" 2>&1 | tail -60
+          }
+          # 1. export locally and make sure the App Store signature kept push
+          export_to export
+          ipa=$(ls "$RUNNER_TEMP"/export-export/*.ipa)
+          mkdir -p "$RUNNER_TEMP/ipa" && cd "$RUNNER_TEMP/ipa" && unzip -q "$ipa"
+          ents=$(codesign -d --entitlements - --xml Payload/*.app 2>/dev/null | plutil -p - || true)
+          echo "$ents"
+          echo "$ents" | grep -q '"aps-environment" => "production"' || { echo "::error::signed app lost aps-environment=production"; exit 1; }
+          # 2. same export, sent to App Store Connect
+          export_to upload
