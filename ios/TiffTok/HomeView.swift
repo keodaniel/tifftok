@@ -34,6 +34,7 @@ struct HomeView: View {
     @ObservedObject private var push = PushManager.shared
     @State private var deepLinked: EpisodeSummary?
     @State private var picked: PhotosPickerItem?
+    @State private var showDiagnostics = false
     /// Demo mode writes its synthetic video once; until then Home says so.
     @State private var demoReady = !DemoMode.isOn
 
@@ -148,11 +149,14 @@ struct HomeView: View {
         .navigationDestination(item: $deepLinked) { EpisodeView(summary: $0) }
         .navigationTitle("Episodes")
         .navigationDestination(for: EpisodeSummary.self) { EpisodeView(summary: $0) }
+        .navigationDestination(isPresented: $showDiagnostics) { DiagnosticsView() }
         .toolbar {
             Menu {
                 if !push.alertsOn && !auth.readOnly {
                     Button("Turn on alerts", systemImage: "bell.badge") { push.requestAndRegister() }
                 }
+                Button("Diagnostics", systemImage: "stethoscope") { showDiagnostics = true }
+                    .accessibilityIdentifier("diagnosticsButton")
                 Button("Sign out", role: .destructive) {
                     Task {
                         await push.unregister()
@@ -190,11 +194,17 @@ extension HomeView {
 /// Progress of the episode being prepared and uploaded, with Try again when something fails.
 struct UploadCard: View {
     @ObservedObject var uploads: UploadCoordinator
+    /// Held here, not in the list, so "Show steps" stays open as the card moves from step to step.
+    @State private var stepsOpen = false
 
     var body: some View {
         switch uploads.state {
         case .idle:
             EmptyView()
+        case .opening:
+            progress("Opening the video", nil)
+        case .downloading(let p):
+            progress("Downloading from iCloud \(Int((p * 100).rounded()))%", p)
         case .preparingAudio(let p):
             progress("Preparing audio", p)
         case .findingHosts(let p):
@@ -204,14 +214,17 @@ struct UploadCard: View {
         case .uploading(let p):
             progress("Uploading \(Int((p * 100).rounded()))%", p)
         case .done:
-            HStack(spacing: 12) {
-                Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Uploaded").font(.headline)
-                    Text("\(AppInfo.name) is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Uploaded").font(.headline)
+                        Text("\(AppInfo.name) is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    Button("OK") { uploads.dismiss() }.font(.subheadline.weight(.semibold))
                 }
-                Spacer(minLength: 0)
-                Button("OK") { uploads.dismiss() }.font(.subheadline.weight(.semibold))
+                StepListView(log: uploads.steps, open: $stepsOpen)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
@@ -229,6 +242,7 @@ struct UploadCard: View {
                     Button("Dismiss") { uploads.dismiss() }.font(.subheadline).foregroundStyle(Theme.secondaryText)
                         .accessibilityIdentifier("uploadDismiss")
                 }
+                StepListView(log: uploads.steps, open: $stepsOpen)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
@@ -237,13 +251,21 @@ struct UploadCard: View {
         }
     }
 
-    private func progress(_ title: String, _ value: Double) -> some View {
+    /// `value` nil: nothing to measure yet, so only the spinner shows.
+    private func progress(_ title: String, _ value: Double?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 ProgressView()
                 Text(title).font(.subheadline.weight(.semibold))
             }
-            ProgressView(value: min(1, max(0, value))).tint(Theme.highlight)
+            if let value {
+                ProgressView(value: min(1, max(0, value))).tint(Theme.highlight)
+            }
+            Text("Keep \(AppInfo.name) open until it says Uploaded.")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+                .accessibilityIdentifier("uploadKeepOpen")
+            StepListView(log: uploads.steps, open: $stepsOpen)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()

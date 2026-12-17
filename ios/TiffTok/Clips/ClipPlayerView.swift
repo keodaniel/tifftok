@@ -30,9 +30,11 @@ struct ClipPlayerView: UIViewRepresentable {
         }
         c.player?.isMuted = isMuted
         if isPlaying { c.player?.play() } else { c.player?.pause() }
+        PlaybackAudio.set(c, audible: isPlaying && !isMuted)
     }
 
     static func dismantleUIView(_ view: PlayerLayerView, coordinator: Coordinator) {
+        PlaybackAudio.set(coordinator, audible: false)
         coordinator.detach()
         view.playerLayer?.player = nil
     }
