@@ -629,6 +629,23 @@ final class FullEpisodeModel: ObservableObject {
 
     // MARK: Preview
 
+    /// What the full episode is doing, for the line on the Clips tab (task 28).
+    var activity: FullEpisodeActivity {
+        if exporting { return .exporting(percent: Int((exportProgress * 100).rounded())) }
+        if podcastExporting { return .exportingAudio(percent: Int((podcastProgress * 100).rounded())) }
+        if share != nil { return .readyToShare }
+        guard assetId != nil, hasEdit else { return .ready }
+        if videoError != nil, built == nil { return .failed }
+        if !videoReady {
+            switch opening {
+            case .opening: return .opening
+            case .downloading(let percent): return .downloading(percent: percent)
+            case .stalled: return .stalled
+            }
+        }
+        return built == nil ? .building : .ready
+    }
+
     func loadVideo() async {
         guard let assetId, asset == nil else { return }
         let attempt = videoAttempt
@@ -660,6 +677,7 @@ final class FullEpisodeModel: ObservableObject {
             return
         }
         AppLog.info(.media, "Try again on opening the original video")
+        if let assetId { VideoLoader.restart(localId: assetId) }
         videoError = nil
         opening = .opening
         videoAttempt += 1

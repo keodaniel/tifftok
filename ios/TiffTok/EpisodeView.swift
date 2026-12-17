@@ -50,6 +50,8 @@ struct EpisodeView: View {
     let summary: EpisodeSummary
     @EnvironmentObject var auth: AuthStore
     @StateObject private var model = EpisodeModel()
+    /// Both tabs' work, kept while the screen is open so the full episode gets ready alongside the clips (task 28).
+    @StateObject private var work = EpisodeWork()
     @State private var tab: Tab = .clips
     @State private var showSetup = false
     @State private var showScript = false
@@ -204,6 +206,35 @@ struct EpisodeView: View {
         }
     }
 
+    private var videoTaskKey: String { "\(model.bundle != nil)-\(assetId ?? "")-\(work.attempt)" }
+
+    private func clipsModel(_ bundle: EditBundle, _ assetId: String) -> ClipFeedModel {
+        work.clipsModel(episodeId: summary.id, assetId: assetId, bundle: bundle,
+                        serverClips: model.detail?.clips ?? [],
+                        style: auth.captionStyle(forShow: showId),
+                        showName: auth.show(id: showId)?.name ?? "")
+    }
+
+    private func fullModel(_ bundle: EditBundle) -> FullEpisodeModel {
+        work.fullModel(episodeId: summary.id, assetId: assetId, bundle: bundle, names: hostNames)
+    }
+
+    /// Makes both tabs' models once the edit bundle is here, whichever tab is showing (task 28).
+    private func prepareWork() {
+        guard isAudio, let bundle = model.bundle else { return }
+        let hadFull = work.full != nil
+        if let assetId { _ = clipsModel(bundle, assetId) }
+        _ = fullModel(bundle)
+        if !hadFull { work.objectWillChange.send() }
+    }
+
+    /// The full episode's own progress, on the Clips tab (task 28).
+    @ViewBuilder private var fullEpisodeStatus: some View {
+        if tab == .clips, let full = work.full {
+            FullEpisodeStatusLine(model: full) { tab = .full }
+        }
+    }
+
     private var tabPicker: some View {
         Picker("View", selection: $tab) {
             ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -239,16 +270,14 @@ struct EpisodeView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     header
                     tabPicker
+                    fullEpisodeStatus
                     if let message = model.errorMessage {
                         ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
                     }
                     sourceNotice
                     scriptBanner
                     speakerCheck
-                    ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
-                                 serverClips: model.detail?.clips ?? [],
-                                 style: auth.captionStyle(forShow: showId),
-                                 showName: auth.show(id: showId)?.name ?? "")
+                    ClipFeedView(model: clipsModel(bundle, assetId))
                         .id(summary.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -265,6 +294,20 @@ struct EpisodeView: View {
             }
         }
         .task { await model.load(id: summary.id, auth: auth) }
+        // Task 28: open the original once for both tabs and get the full episode ready alongside
+        // the clips, whichever tab is showing. Runs again after Try again on either tab.
+        .task(id: videoTaskKey) {
+            prepareWork()
+            await work.openVideos()
+        }
+        .task(id: model.bundle != nil) {
+            prepareWork()
+            await work.full?.load(auth: auth)
+        }
+        .onChange(of: model.detail?.clips ?? []) { clips in
+            // Here rather than in the feed, so clips that arrive while the Full episode tab shows aren't missed.
+            if let bundle = model.bundle { work.clips?.update(bundle: bundle, serverClips: clips) }
+        }
         .task(id: autoRefresh) {
             // Update by itself while processing; cancelled when the screen goes away.
             guard autoRefresh else { return }
@@ -376,6 +419,7 @@ struct EpisodeView: View {
 
     @ViewBuilder private var tabbedContent: some View {
         tabPicker
+        fullEpisodeStatus
         if let message = model.errorMessage {
             ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
         }
@@ -429,8 +473,7 @@ struct EpisodeView: View {
 
     @ViewBuilder private var fullTab: some View {
         if isAudio, let bundle = model.bundle {
-            FullEpisodeView(episodeId: summary.id, assetId: assetId, bundle: bundle, showId: showId,
-                            names: hostNames, onClipsChanged: { reload() })
+            FullEpisodeView(model: fullModel(bundle), showId: showId, onClipsChanged: { reload() })
                 .id(summary.id)
         } else if isAudio && model.bundleNotReady {
             if needsScriptReview {

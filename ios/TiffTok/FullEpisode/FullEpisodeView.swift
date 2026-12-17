@@ -14,29 +14,26 @@ struct FilesShareSheet: UIViewControllerRepresentable {
 }
 
 /// The full-episode tab for audio episodes: preview, totals, title and chapters, transcript with cuts, export.
+/// The model belongs to the episode screen (task 28): it opens the video and builds the preview
+/// alongside the clips, and an export keeps going when the Clips tab is shown.
 struct FullEpisodeView: View {
-    let episodeId: String
-    let assetId: String?
-    let bundle: EditBundle
+    @ObservedObject var model: FullEpisodeModel
     let showId: String?
     /// Called after "Make a Reel", so the Clips tab picks up the new clip.
     var onClipsChanged: () -> Void = {}
 
     @EnvironmentObject var auth: AuthStore
-    @StateObject private var model: FullEpisodeModel
     @State private var copied = false
     @State private var editing = false
 
-    init(episodeId: String, assetId: String?, bundle: EditBundle, showId: String?, names: HostNames,
-         onClipsChanged: @escaping () -> Void = {}) {
-        self.episodeId = episodeId
-        self.assetId = assetId
-        self.bundle = bundle
+    init(model: FullEpisodeModel, showId: String?, onClipsChanged: @escaping () -> Void = {}) {
+        self.model = model
         self.showId = showId
         self.onClipsChanged = onClipsChanged
-        _model = StateObject(wrappedValue: FullEpisodeModel(
-            episodeId: episodeId, assetId: assetId, bundle: bundle, names: names))
     }
+
+    private var episodeId: String { model.episodeId }
+    private var assetId: String? { model.assetId }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -55,8 +52,6 @@ struct FullEpisodeView: View {
                 Text(message).font(.footnote).foregroundStyle(Theme.secondaryText)
             }
         }
-        .task { await model.load(auth: auth) }
-        .task(id: model.videoAttempt) { await model.loadVideo() }
         .sheet(item: $model.share, onDismiss: { model.shareClosed() }) { item in
             FilesShareSheet(urls: item.urls).presentationDetents([.medium, .large])
         }

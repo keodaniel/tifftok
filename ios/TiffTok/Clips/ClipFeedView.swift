@@ -7,31 +7,19 @@ private struct EditTarget: Identifiable {
 }
 
 /// Vertical paging feed of live-preview cards for an audio episode. Fills the space it is given.
+/// The model belongs to the episode screen (task 28), so it keeps going while the Full episode tab
+/// is shown; the screen also opens the original video for it.
 struct ClipFeedView: View {
-    let episodeId: String
-    let assetId: String
-    let bundle: EditBundle
-    let serverClips: [Clip]
-    let style: CaptionStyle
-
     @EnvironmentObject var auth: AuthStore
-    @StateObject private var model: ClipFeedModel
+    @ObservedObject var model: ClipFeedModel
     @State private var activeId: String?
     @State private var muted = true
     @State private var editing: EditTarget?
     @State private var posting: EditTarget?
     @AppStorage(ReelsOverlaySetting.key) private var showOverlay = false
 
-    init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip],
-         style: CaptionStyle = .standard, showName: String = "") {
-        self.style = style
-        self.episodeId = episodeId
-        self.assetId = assetId
-        self.bundle = bundle
-        self.serverClips = serverClips
-        _model = StateObject(wrappedValue: ClipFeedModel(
-            episodeId: episodeId, assetId: assetId, bundle: bundle, serverClips: serverClips, style: style,
-            showName: showName))
+    init(model: ClipFeedModel) {
+        self.model = model
     }
 
     var body: some View {
@@ -55,9 +43,7 @@ struct ClipFeedView: View {
                 }
             }
         }
-        .task(id: model.videoAttempt) { await model.loadVideo() }
-        .measuresEditTime(.clips, episodeId: episodeId)
-        .onChange(of: serverClips) { _ in model.update(bundle: bundle, serverClips: serverClips) }
+        .measuresEditTime(.clips, episodeId: model.episodeId)
         .sheet(item: $editing) { target in
             ClipEditorView(model: model, clipId: target.id).environmentObject(auth)
         }
