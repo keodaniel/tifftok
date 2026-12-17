@@ -68,7 +68,14 @@ On-device render: `AVMutableComposition` for the keep ranges and clip trims; a c
 
 ## Sign-in (Cloudflare Access)
 
-The API stays behind Access. Recommendation: **sign in once with the same email code Tiff uses on the web.** The app opens the Access login page in an in-app web view (`WKWebView`), Tiff types the code, and the app keeps the `CF_Authorization` cookie in the Keychain and sends it with every request (including background uploads). When it expires (the Access session length, set in Zero Trust), the app shows the login again. No Worker change: Access and `checkAccess` already accept that cookie.
+The API stays behind Access. The app signs in through **Apple's system sign-in sheet** (`ASWebAuthenticationSession`, SwiftUI `webAuthenticationSession`), not an in-app web view, because Google blocks its sign-in inside `WKWebView` (2026-12-17). Flow:
+
+1. Sign in opens `https://<server>/api/auth/app?state=<nonce>` in the sheet (shared Safari session, so a Google or Access login is remembered).
+2. Access signs the person in with any login method the Access application allows (Google, GitHub, email code).
+3. The Worker route `GET /api/auth/app` (behind Access, people only, never a service token) redirects to `tifftok://signed-in?token=<Access JWT>&state=<nonce>`. The scheme is fixed in the Worker, so it is never an open redirect.
+4. The sheet hands that URL back; the app checks `state`, keeps the token in the Keychain as `CF_Authorization` and sends it as that cookie with every request (including background uploads), as before. When it expires (the Access session length, set in Zero Trust), the app shows Sign in again.
+
+No Access or DNS change is needed: the Access application already covers every path on the Worker. Pure helpers and tests: `TiffTokCore/AccessSignIn.swift`.
 
 Fallback if that proves flaky on device: a per-phone Access **service token** (Client ID + Secret, `CF-Access-Client-Id/Secret` headers), entered once by scanning a QR code from the web app's settings, stored in the Keychain, revocable in Zero Trust. Needs a "Service Auth" policy on the Access app and `checkAccess` to accept service-token JWTs (they have no email).
 
