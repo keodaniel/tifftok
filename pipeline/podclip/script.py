@@ -21,9 +21,22 @@ from .summarize import _spaced, stamp, validate_chapters
 from .transcript import Sentence, Word, sentences
 
 MAX_REELS = 15
-MIN_TANGENT = 20.0
-EDGE = 30.0           # no tangent within this many seconds of the start or end
+MIN_TANGENT = 10.0    # a middle tangent shorter than this is not worth a decision
+MIN_EDGE = 3.0        # an opening or closing trim shorter than this is noise
+MAX_EDGE = 0.3        # an opening or closing trim longer than this share of the recording is a model error
 ALT_TITLES = 3
+
+# Why a middle tangent is off-topic (task 26). Clear-cut kinds are cut without asking; the others are
+# the producer's call and the review lists them first as questions.
+AUTO_FLAGS = ("logistics", "restart")
+ASK_FLAGS = ("side_chat", "inside_joke", "private", "plug", "heated")
+FLAGS = AUTO_FLAGS + ASK_FLAGS
+EDGE_FLAGS = {"start": "pre_show", "end": "post_show"}
+BACKCHANNEL = frozenset({
+    "yeah", "yes", "yep", "yup", "right", "okay", "ok", "oh", "um", "uh", "mhm", "mm", "hmm", "haha", "ha",
+    "lol", "totally", "exactly", "sure", "nice", "wow", "cool", "true", "alright", "laughs",
+    "laughter", "laughing", "so", "and", "like", "i", "mean", "you", "know", "for", "real", "dude", "man",
+})
 
 PROMPT = """You are the editor of a podcast: {people} talk, and the recording is raw footage. Below is the
 diarized transcript, one sentence per line: [index] [mm:ss] Speaker: text
@@ -35,12 +48,26 @@ Do one editorial pass over the whole recording and reply with a script:
 - summary: 2-4 sentences for the video description, plain prose;
 - tags: 3-8 lowercase keywords;
 - chapters: 3-8 chapters (at least 3 for an episode over 5 minutes), each {{"from": <sentence index where the topic starts>, "title": "<2-5 words>"}};
-  the first at the start of the episode, at least 10 seconds apart;
-- tangents: stretches to CUT from the full episode because they are unrelated to the episode's subject:
-  logistics ("is it recording?", "move the mic"), side chat, mic checks, false starts and restarts,
-  interruptions. A tangent is at least {min_tangent:.0f} seconds, starts and ends on a sentence boundary, and is
-  never in the first or last {edge:.0f} seconds. NEVER mark the substance of the episode: advice, stories,
-  opinions and banter that belong to the topic stay. When unsure, do not mark it;
+  the first at the opening sentence (see opening), at least 10 seconds apart;
+- opening: where the show really starts. Recordings often begin with pre-show chatter: small talk, what someone
+  is wearing, mic checks, "are we rolling?". The show starts at the hosts' welcome or the first sentence about
+  the episode's subject; everything before it is cut. {{"at": <index of the first sentence of the show>,
+  "topic": "<what comes before it, 2-6 words>"}}, or null when the recording starts on the show;
+- closing: where the show really ends: the last sentence of the sign-off or of the subject. Everything after it
+  (post-show chatter, "ok stop recording") is cut. {{"at": <index of the last sentence of the show>,
+  "topic": "<what comes after it, 2-6 words>"}}, or null when the recording ends on the show;
+- tangents: stretches in the middle to CUT from the full episode because they are unrelated to the episode's
+  subject. A tangent is at least {min_tangent:.0f} seconds and starts and ends on a sentence boundary. Give each a
+  flag, the reason it is off-topic:
+  "logistics" (production talk: "is it recording?", "move the mic", scheduling, breaks),
+  "restart" (a false start or an answer they start over),
+  "side_chat" (small talk unrelated to the subject: clothes, food, the weather, what happened on the way in),
+  "inside_joke" (a joke or reference the audience can't follow),
+  "private" (personal details about someone who isn't there, or that a host asks to keep off the record),
+  "plug" (an unplanned promotion of a product, a business or an event),
+  "heated" (an argument or off-color remark the show may not want public).
+  Set "unsure": true when you are not sure it is off-topic. NEVER mark the substance of the episode: advice,
+  stories, opinions and banter that belong to the topic stay;
 - reels: up to {max_reels} moments for Instagram Reels, best first. Each Reel must:
   be {min_len:.0f}-{max_len:.0f} seconds long;
   make sense to someone who hasn't heard the rest of the episode (self-contained);
@@ -50,13 +77,18 @@ Do one editorial pass over the whole recording and reply with a script:
   if the moment is an answer, start on the question that prompted it (unless the question rambles on past
   about 8 seconds; then skip part of it);
   never open on a word that points back before the cut (so, and, but, that, it, they, yeah, exactly, which is why);
+  never open or close on small talk, greetings, sign-offs, logistics, a side remark or a bare reaction
+  ("yeah", "right", laughter): start on the first sentence of the moment and end on its last;
+  a side remark in the middle of a good moment goes in skip;
   the length limits apply to the kept body (without skips and cold open);
   spread the picks over the whole episode rather than clustering them. {instructions}
 
 Reply with only a JSON object, no prose. All indices refer to the [index] numbers; "from" and "to" are inclusive.
 {{"title": "...", "alternatives": ["..."], "summary": "...", "tags": ["..."],
-  "chapters": [{{"from": 0, "title": "Intro"}}],
-  "tangents": [{{"from": <i>, "to": <j>, "topic": "<what it is about, 2-6 words>", "reason": "<one sentence: why it is unrelated>"}}],
+  "chapters": [{{"from": <opening index>, "title": "Intro"}}],
+  "opening": {{"at": <i>, "topic": "..."}}, "closing": {{"at": <j>, "topic": "..."}},
+  "tangents": [{{"from": <i>, "to": <j>, "topic": "<what it is about, 2-6 words>", "reason": "<one sentence: why it is unrelated>",
+                "flag": "<{flags}>", "unsure": false}}],
   "reels": [{{"from": <i>, "to": <j>, "payoff": "<what the viewer walks away with>", "title": "<short internal name>",
              "hook": "<on-screen opening title>", "category": "<{categories}>", "score": <0-100>,
              "scores": {{"standalone": <1-5>, "hook": <1-5>, "relevance": <1-5>, "quotability": <1-5>}},
@@ -90,7 +122,8 @@ PRODUCER FEEDBACK:
 {feedback}
 
 Write a revised full script that follows the feedback. Keep a tangent they chose to keep out of the tangents
-(or mark it again only if the feedback says so); keep Reels they chose to make unless the feedback says otherwise;
+(or mark it again only if the feedback says so); an opening or closing trim they chose to keep means the show
+starts or ends there, so give opening or closing as null unless the feedback says otherwise; keep Reels they chose to make unless the feedback says otherwise;
 you may add new items. Reply with the complete script in the same JSON format.
 """
 
@@ -140,13 +173,45 @@ def build_prompt(sents: list[Sentence], cfg: Config, names: dict | None = None,
     s = cfg.selection
     dur = sents[-1].end if sents else 0.0
     block = _previous_block(previous, sents, feedback) if previous and feedback else ""
-    return PROMPT.format(n_alt=ALT_TITLES, min_tangent=MIN_TANGENT, edge=EDGE, max_reels=MAX_REELS,
+    return PROMPT.format(n_alt=ALT_TITLES, min_tangent=MIN_TANGENT, flags="|".join(FLAGS), max_reels=MAX_REELS,
                          min_len=s.min_len, max_len=s.max_len, instructions=s.instructions,
                          previous=block, brief=brief(cfg) + posted_block(cfg), people=people(cfg),
                          categories="|".join(categories(cfg)), minutes=dur / 60, transcript=transcript_text(sents, names))
 
 
 # --- parse -------------------------------------------------------------------------------
+def _edges(r: dict, sents: list[Sentence]) -> list[dict]:
+    """`opening`/`closing` -> edge tangents: everything before the show's first sentence or after its last."""
+    out = []
+    for key, side in (("opening", "start"), ("closing", "end")):
+        v = r.get(key)
+        at = _idx(v.get("at") if isinstance(v, dict) else v, len(sents)) if v is not None else None
+        if at is None:
+            continue
+        topic = _text(v.get("topic")) if isinstance(v, dict) else ""
+        if side == "start" and at > 0:
+            a, b = 0.0, sents[at - 1].end
+        elif side == "end" and at < len(sents) - 1:
+            a, b = sents[at + 1].start, sents[-1].end
+        else:
+            continue
+        out.append({"id": make_id("tangent", a), "start": round(a, 3), "end": round(b, 3), "edge": side,
+                    "flag": EDGE_FLAGS[side], "topic": topic or ("Before the show" if side == "start" else "After the show"),
+                    "reason": "Before the show starts." if side == "start" else "After the show ends."})
+    return out
+
+
+def is_backchannel(text: str) -> bool:
+    """A sentence that is only a reaction ("Yeah.", "Right, right.", "Haha okay"): never a Reel's first or last."""
+    ws = [w for w in (reel._norm(x) for x in text.split()) if w]
+    return 0 < len(ws) <= 4 and all(w in BACKCHANNEL for w in ws)
+
+
+def asks(t: dict) -> bool:
+    """Whether the review should put this tangent to the producer as a question."""
+    return not t.get("edge") and (t.get("flag") in ASK_FLAGS or bool(t.get("unsure")))
+
+
 def _idx(v, n: int) -> int | None:
     try:
         return max(0, min(n - 1, int(v)))
@@ -203,8 +268,14 @@ def parse(text: str, sents: list[Sentence], cfg: Config) -> dict:
     for t in r.get("tangents") or []:
         sp = _span(t, sents)
         if sp:
-            tangents.append({"id": make_id("tangent", sp[0]), "start": round(sp[0], 3), "end": round(sp[1], 3),
-                             "topic": _text(t.get("topic")), "reason": _text(t.get("reason"))})
+            flag = _text(t.get("flag")).lower().replace(" ", "_").replace("-", "_")
+            item = {"id": make_id("tangent", sp[0]), "start": round(sp[0], 3), "end": round(sp[1], 3),
+                    "topic": _text(t.get("topic")), "reason": _text(t.get("reason")),
+                    "flag": flag if flag in FLAGS else "side_chat"}
+            if t.get("unsure") is True:
+                item["unsure"] = True
+            tangents.append(item)
+    tangents += _edges(r, sents)
     reels = []
     for c in r.get("reels") or []:
         sp = _span(c, sents)
@@ -270,17 +341,38 @@ def _shape(r: dict, sents: list[Sentence], i: int, j: int) -> dict:
 def validate(script: dict, sents: list[Sentence], duration: float, cfg: Config) -> dict:
     """Enforce the rules in code (the LLM is not trusted); fill default decisions. Returns the script."""
     s = cfg.selection
-    # tangents: snapped, long enough, away from the episode's ends, not overlapping each other
+    # opening/closing trims first: from 0 or to the end, a sane length, cut unless the reviewer kept them
     tangents: list[dict] = []
+    for t in script.get("tangents", []):
+        if t.get("edge") not in EDGE_FLAGS:
+            continue
+        rng = _snap(t["start"], t["end"], sents)
+        if not rng:
+            continue
+        a, b = (0.0, sents[rng[1]].end) if t["edge"] == "start" else (sents[rng[0]].start, round(duration, 3))
+        if b - a < MIN_EDGE or b - a > MAX_EDGE * duration or any(x.get("edge") == t["edge"] for x in tangents):
+            continue
+        tangents.append({**t, "id": make_id("tangent", a), "start": round(a, 3), "end": round(b, 3),
+                         "flag": EDGE_FLAGS[t["edge"]], "ask": False,
+                         "decision": t.get("decision") if t.get("decision") in ("cut", "keep") else "cut"})
+    # middle tangents: snapped, long enough, not overlapping each other or a trim; the producer's call
+    # ones are cut by default unless the model was unsure
     for t in sorted(script.get("tangents", []), key=lambda t: t["start"]):
+        if t.get("edge"):
+            continue
         rng = _snap(t["start"], t["end"], sents)
         if not rng:
             continue
         a, b = sents[rng[0]].start, sents[rng[1]].end
-        if b - a < MIN_TANGENT or a < EDGE or b > duration - EDGE or _overlaps(a, b, tangents):
+        if b - a < MIN_TANGENT or _overlaps(a, b, tangents):
             continue
-        tangents.append({**t, "id": make_id("tangent", a), "start": round(a, 3), "end": round(b, 3),
-                         "decision": t.get("decision") if t.get("decision") in ("cut", "keep") else "cut"})
+        item = {**t, "id": make_id("tangent", a), "start": round(a, 3), "end": round(b, 3),
+                "flag": t.get("flag") if t.get("flag") in FLAGS else "side_chat"}
+        item["ask"] = asks(item)
+        default = "keep" if item.get("unsure") else "cut"
+        item["decision"] = t.get("decision") if t.get("decision") in ("cut", "keep") else default
+        tangents.append(item)
+    tangents.sort(key=lambda t: t["start"])
     # reels: best first wins an overlap; trimmed to sentence boundaries into min_len..max_len
     reels: list[dict] = []
     for r in sorted(script.get("reels", []), key=lambda r: -float(r.get("score", 0))):
@@ -288,12 +380,17 @@ def validate(script: dict, sents: list[Sentence], duration: float, cfg: Config) 
         if not rng:
             continue
         i, j = rng
+        # never start or end inside an off-topic stretch or on a bare reaction: move the ends inwards
+        while i < j and (_overlaps(sents[i].start, sents[i].end, tangents) or is_backchannel(sents[i].text)):
+            i += 1
+        while j > i and (_overlaps(sents[j].start, sents[j].end, tangents) or is_backchannel(sents[j].text)):
+            j -= 1
         shaped = _shape(r, sents, i, j)
         while j > i and reel.body_duration(shaped) > s.max_len:
             j -= 1
             shaped = _shape(r, sents, i, j)
-        if i > 0 and opens_badly_text(sents[i].text):       # widen by the sentence before, if it still fits
-            wide = _shape(r, sents, i - 1, j)
+        if i > 0 and opens_badly_text(sents[i].text) and not is_backchannel(sents[i - 1].text):
+            wide = _shape(r, sents, i - 1, j)           # widen by the sentence before, if it still fits
             if (reel.body_duration(wide) <= s.max_len
                     and not _overlaps(sents[i - 1].start, sents[j].end, tangents + reels)):
                 i, shaped = i - 1, wide

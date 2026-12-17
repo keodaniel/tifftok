@@ -216,23 +216,9 @@ private struct SelectionBar: View {
                 Text("Nothing to do with this selection.")
                     .font(.footnote).foregroundStyle(Theme.secondaryText)
             } else {
-                HStack(spacing: 8) {
-                    ForEach(actions) { a in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            a.run()
-                        } label: {
-                            VStack(spacing: 5) {
-                                Image(systemName: a.icon).font(.system(size: 19, weight: .semibold))
-                                Text(a.title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                            }
-                            .foregroundStyle(a.tint)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("editorAction-\(a.id)")
+                VStack(spacing: 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 8) { ForEach(row) { a in button(a) } }
                     }
                 }
             }
@@ -241,6 +227,31 @@ private struct SelectionBar: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
         .shadow(color: .black.opacity(0.4), radius: 18, y: 6)
+    }
+
+    /// Up to four actions on one row; more go on two rows, so labels stay readable.
+    private var rows: [[EditorAction]] {
+        guard actions.count > 4 else { return [actions] }
+        let half: Int = (actions.count + 1) / 2
+        return [Array(actions.prefix(half)), Array(actions.dropFirst(half))]
+    }
+
+    private func button(_ a: EditorAction) -> some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            a.run()
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: a.icon).font(.system(size: 19, weight: .semibold))
+                Text(a.title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(a.tint)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("editorAction-\(a.id)")
     }
 }
 

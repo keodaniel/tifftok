@@ -141,8 +141,13 @@ def from_script(script: dict, words: list[Word], edit: dict) -> dict:
     dur = Timeline(edit["keep"]).duration
     tl = Timeline(edit["keep"])
     base = fallback(words, edit) if not str(script.get("title") or "").strip() else None
+    # a chapter that starts inside a stretch the reviewer cut (the pre-show "Intro") would land on top of
+    # the next one: drop it so the next chapter's title is the one at that point
+    cut = [(float(t["start"]), float(t["end"])) for t in script.get("tangents") or []
+           if isinstance(t, dict) and t.get("decision", "cut") == "cut"]
     chapters = [{"at": tl.to_edited(float(c["at"])), "title": c.get("title", "")}
-                for c in script.get("chapters") or [] if isinstance(c, dict) and "at" in c]
+                for c in script.get("chapters") or [] if isinstance(c, dict) and "at" in c
+                and not any(a <= float(c["at"]) < b for a, b in cut)]
     out = {"title": (base or script)["title"].strip(),
            "alternatives": [str(a).strip() for a in script.get("alternatives") or [] if str(a).strip()][:4],
            "summary": str(script.get("summary") or "").strip(),

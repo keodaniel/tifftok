@@ -205,7 +205,9 @@ def fake_script(duration: float, count: int, previous: dict | None = None, feedb
             start = round(lo + (w - length) / 2, 3)
             tangents.append({"id": script_id("tangent", start), "start": start, "end": round(start + length, 3),
                              "topic": f"Fake tangent {len(tangents) + 1}",
-                             "reason": "Off-topic chat for a dry run", "decision": "cut"})
+                             "reason": "Off-topic chat for a dry run", "decision": "cut",
+                             # task 26: the first is cut without asking, the second is the producer's call
+                             "flag": "side_chat" if tangents else "logistics", "ask": bool(tangents)})
         else:
             length = min(30.0, w * 0.8)
             start = round(lo + (w - length) / 2, 3)

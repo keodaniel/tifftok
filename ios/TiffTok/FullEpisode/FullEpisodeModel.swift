@@ -3,11 +3,19 @@ import SwiftUI
 import TiffTokCore
 import UIKit
 
-/// A chapter being edited: time as "m:ss" text.
+/// A chapter being edited: time as "m:ss" text (edited-episode time).
 struct ChapterRow: Identifiable, Equatable {
     let id = UUID()
     var time: String
     var title: String
+    /// The exact time the app last set (`time` is rounded to the second), so chapters that move with cuts don't drift.
+    var exact: Double? = nil
+
+    /// The chapter's time in seconds: the exact one while the text still shows it, else the typed text.
+    var seconds: Double? {
+        if let exact, clockText(exact) == time { return exact }
+        return parseClockText(time)
+    }
 }
 
 struct MetaDraft: Equatable {
@@ -104,6 +112,9 @@ final class FullEpisodeModel: ObservableObject {
     private var info: VideoInfo?
     private var rebuildTask: Task<Void, Never>?
     private var patchTask: Task<Void, Never>?
+    private var metaSaveTask: Task<Void, Never>?
+    /// Off while the server's decisions load, so saved chapters aren't moved twice.
+    private var chaptersFollowCuts = true
 
     init(episodeId: String, assetId: String?, bundle: EditBundle, names: HostNames) {
         self.episodeId = episodeId
@@ -131,9 +142,25 @@ final class FullEpisodeModel: ObservableObject {
     }
 
     private func decisionsChanged() {
+        let old = keep
         keep = decisions.keep(base: bundle.edit?.keep ?? [], suggested: cuts)
         cutIndex = CutIndex(suggested: cuts, decisions: decisions)
         styleVersion &+= 1
+        if chaptersFollowCuts, !old.isEmpty, old != keep { moveChapters(from: old) }
+    }
+
+    /// Where the episode starts and ends in the recording (source seconds).
+    var startsAt: Double { keep.first?.first ?? 0 }
+    var endsAt: Double { keep.last?.last ?? sourceDuration }
+    /// Last moment of the recording, for "End here" and cutting the last chapter.
+    private var recordingEnd: Double { max(sourceDuration, info?.duration ?? 0, endsAt) + 1 }
+
+    /// "Starts 0:42 into the recording · ends 41:10", or nil when nothing is trimmed off either end.
+    var trimLine: String? {
+        let lead: Double = startsAt
+        let tail: Double = max(0, sourceDuration - endsAt)
+        guard lead >= 1 || tail >= 1 else { return nil }
+        return "Starts \(clockText(lead)) into the recording \u{00B7} ends at \(clockText(endsAt))"
     }
 
     var editedDuration: Double { EditMath.duration(keep) }
@@ -161,11 +188,20 @@ final class FullEpisodeModel: ObservableObject {
             if bundle.edit == nil, let serverCuts = state.cuts, !serverCuts.isEmpty {
                 cuts = serverCuts
             }
+            let before = keep
+            let wasDirty = metaDirty
             if !history.canUndo {
+                chaptersFollowCuts = false
                 decisions = EditDecisions(restored: Set(state.restored).union(Self.flaggedRestored(cuts)), added: state.added)
+                chaptersFollowCuts = true
             }
             if !metaDirty, let meta = state.meta, meta.title != nil || meta.summary != nil {
+                // Saved chapters already match the saved cuts.
                 applyMeta(meta)
+            } else if !before.isEmpty, before != keep {
+                // The AI's chapters are on the AI's edit: move them onto the cuts made since.
+                moveChapters(from: before)
+                if !wasDirty { baseline = draft }
             }
             rawMeta = state.rawMeta
             rebuildDocument()
@@ -181,7 +217,7 @@ final class FullEpisodeModel: ObservableObject {
         title = meta?.title ?? ""
         summary = meta?.summary ?? ""
         alternatives = meta?.alternatives ?? []
-        let rows: [ChapterRow] = (meta?.chapters ?? []).map { ChapterRow(time: clockText($0.at), title: $0.title) }
+        let rows: [ChapterRow] = (meta?.chapters ?? []).map { ChapterRow(time: clockText($0.at), title: $0.title, exact: $0.at) }
         chapters = rows
         baseline = draft
     }
@@ -229,6 +265,12 @@ final class FullEpisodeModel: ObservableObject {
                 self.apply(self.decisions.restoring(start: span.start, end: span.end, suggested: self.cuts), auth: auth)
             })
         }
+        out.append(EditorAction(id: "start", title: "Start here", icon: "arrow.right.to.line") { [weak self] in
+            self?.trimStart(atSource: span.start, auth: auth)
+        })
+        out.append(EditorAction(id: "end", title: "End here", icon: "arrow.left.to.line") { [weak self] in
+            self?.trimEnd(atSource: span.end, auth: auth)
+        })
         let length = span.end - span.start
         if length >= ClipTrim.minLength && length <= ClipTrim.maxLength {
             let title = String(document.plainText(r).prefix(60))
@@ -313,8 +355,93 @@ final class FullEpisodeModel: ObservableObject {
         chapters.append(ChapterRow(time: clockText(next), title: ""))
     }
 
+    /// Removes the chapter's label only; the audio stays.
     func removeChapter(_ id: UUID) {
         chapters.removeAll { $0.id == id }
+    }
+
+    // MARK: Trimming (start, end, whole chapters)
+
+    /// Cuts everything in the recording before source time `t`: the episode starts there.
+    func trimStart(atSource t: Double, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        let at: Double = max(0, t - 0.05)
+        guard at > 0.05 else { return }
+        apply(decisions.cutting(start: 0, end: at, suggested: cuts), auth: auth)
+        auth.showNotice("The episode now starts at that word", icon: "arrow.right.to.line")
+    }
+
+    /// Cuts everything in the recording after source time `t`: the episode ends there.
+    func trimEnd(atSource t: Double, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        let at: Double = t + 0.1
+        guard at < recordingEnd - 0.05 else { return }
+        apply(decisions.cutting(start: at, end: recordingEnd, suggested: cuts), auth: auth)
+        auth.showNotice("The episode now ends at that word", icon: "arrow.left.to.line")
+    }
+
+    /// Source range a chapter covers: from its time to the next chapter's (or the end of the recording).
+    func chapterSpan(_ id: UUID) -> (start: Double, end: Double)? {
+        guard let i = chapters.firstIndex(where: { $0.id == id }) else { return nil }
+        return ChapterMath.span(chapters.map(\.seconds), index: i, keep: keep, recordingEnd: recordingEnd)
+    }
+
+    /// Cuts the chapter's whole stretch out of the episode (video, podcast audio and subtitles) and drops its label.
+    func cutChapter(_ id: UUID, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        guard let span = chapterSpan(id), let i = chapters.firstIndex(where: { $0.id == id }) else { return }
+        let name = chapters[i].title
+        let length: Double = EditMath.kept(span.start, span.end, keep: keep)
+        let wasFirst = i == 0
+        chapters.remove(at: i)
+        apply(decisions.cutting(start: span.start, end: span.end, suggested: cuts), auth: auth)
+        // The chapter after a cut first chapter becomes the first, at 0:00.
+        if wasFirst, !chapters.isEmpty { chapters[0].time = clockText(0); chapters[0].exact = 0 }
+        saveMetaSoon(auth: auth)
+        auth.showNotice("Cut \"\(name)\" (\(clockText(length)))", icon: "scissors")
+    }
+
+    /// The episode starts at this chapter: everything before it is cut.
+    func startAtChapter(_ id: UUID, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        guard let span = chapterSpan(id), let i = chapters.firstIndex(where: { $0.id == id }) else { return }
+        chapters.removeFirst(i)
+        trimStart(atSource: span.start + 0.05, auth: auth)
+        if !chapters.isEmpty { chapters[0].time = clockText(0); chapters[0].exact = 0 }
+        saveMetaSoon(auth: auth)
+    }
+
+    /// The episode ends where this chapter starts: it and everything after it are cut.
+    func endBeforeChapter(_ id: UUID, auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        guard let span = chapterSpan(id), let i = chapters.firstIndex(where: { $0.id == id }), i > 0 else { return }
+        chapters.removeSubrange(i...)
+        apply(decisions.cutting(start: span.start, end: recordingEnd, suggested: cuts), auth: auth)
+        auth.showNotice("The episode now ends before that chapter", icon: "arrow.left.to.line")
+        saveMetaSoon(auth: auth)
+    }
+
+    /// Chapter times are edited-episode time: after a cut or a put-back they move with the words they sit on.
+    private func moveChapters(from old: [[Double]]) {
+        guard !chapters.isEmpty else { return }
+        var rows = chapters
+        let readable: [Int] = rows.indices.filter { rows[$0].seconds != nil }
+        let moved: [Double] = ChapterMath.move(readable.map { rows[$0].seconds ?? 0 }, from: old, to: keep)
+        for (k, i) in readable.enumerated() {
+            rows[i].exact = moved[k]
+            rows[i].time = clockText(moved[k])
+        }
+        chapters = rows
+    }
+
+    /// Saves the chapters shortly after a chapter cut, so the description and podcast app chapters match the audio.
+    private func saveMetaSoon(auth: AuthStore) {
+        metaSaveTask?.cancel()
+        metaSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.saveMeta(auth: auth)
+        }
     }
 
     func pickTitle(_ t: String) {
@@ -337,7 +464,7 @@ final class FullEpisodeModel: ObservableObject {
 
     private func currentMeta() -> EpisodeMeta {
         let parsed: [Chapter] = chapters.map {
-            Chapter(at: parseClockText($0.time) ?? 0, title: $0.title.trimmingCharacters(in: .whitespaces))
+            Chapter(at: $0.seconds ?? 0, title: $0.title.trimmingCharacters(in: .whitespaces))
         }
         return EpisodeMeta(title: title, alternatives: alternatives, summary: summary, chapters: parsed)
     }
@@ -474,7 +601,7 @@ final class FullEpisodeModel: ObservableObject {
     /// Chapters as the draft has them (edited-episode time).
     private func draftChapters() -> [Chapter] {
         chapters.compactMap { row in
-            guard let at = parseClockText(row.time) else { return nil }
+            guard let at = row.seconds else { return nil }
             return Chapter(at: at, title: row.title.trimmingCharacters(in: .whitespaces))
         }
     }

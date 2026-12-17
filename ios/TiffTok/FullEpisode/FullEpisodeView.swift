@@ -79,10 +79,17 @@ struct FullEpisodeView: View {
     // MARK: Pieces
 
     private var totals: some View {
-        HStack {
-            Image(systemName: "scissors").foregroundStyle(Theme.highlight)
-            Text(model.totalsLine).font(.headline.monospacedDigit())
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: "scissors").foregroundStyle(Theme.highlight)
+                Text(model.totalsLine).font(.headline.monospacedDigit())
+                Spacer(minLength: 0)
+            }
+            if let trim = model.trimLine {
+                Text(trim)
+                    .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+                    .accessibilityIdentifier("episodeTrimLine")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
@@ -218,6 +225,8 @@ struct FullEpisodeView: View {
     private var chaptersCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Chapters").font(.subheadline.weight(.semibold))
+            Text("Chapters label the topics for podcast apps and the description. To take one out of the episode, or to start or end the episode at one, tap \u{2026} next to it.")
+                .font(.caption).foregroundStyle(Theme.secondaryText)
             ForEach($model.chapters) { $row in
                 HStack(spacing: 8) {
                     Button {
@@ -232,10 +241,7 @@ struct FullEpisodeView: View {
                         .frame(width: 76)
                     TextField("Chapter title", text: $row.title)
                         .textFieldStyle(.roundedBorder)
-                    Button { model.removeChapter(row.id) } label: {
-                        Image(systemName: "minus.circle").foregroundStyle(Theme.secondaryText)
-                    }
-                    .buttonStyle(.plain)
+                    chapterMenu(row)
                 }
             }
             HStack {
@@ -265,6 +271,39 @@ struct FullEpisodeView: View {
         .card()
     }
 
+    /// What a chapter can do: cut its stretch, start or end the episode at it, or drop just the label.
+    private func chapterMenu(_ row: ChapterRow) -> some View {
+        let isFirst = model.chapters.first?.id == row.id
+        let n: Int = (model.chapters.firstIndex(where: { $0.id == row.id }) ?? 0) + 1
+        return Menu {
+            Button(role: .destructive) { model.cutChapter(row.id, auth: auth) } label: {
+                Label("Cut this chapter from the episode", systemImage: "scissors")
+            }
+            .accessibilityIdentifier("chapterCut-\(n)")
+            if !isFirst {
+                Button { model.startAtChapter(row.id, auth: auth) } label: {
+                    Label("Start the episode here", systemImage: "arrow.right.to.line")
+                }
+                .accessibilityIdentifier("chapterStart-\(n)")
+                Button { model.endBeforeChapter(row.id, auth: auth) } label: {
+                    Label("End the episode before this", systemImage: "arrow.left.to.line")
+                }
+                .accessibilityIdentifier("chapterEnd-\(n)")
+            }
+            Button { model.removeChapter(row.id) } label: {
+                Label("Remove the label only (keeps the audio)", systemImage: "tag.slash")
+            }
+            .accessibilityIdentifier("chapterRemoveLabel-\(n)")
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3)
+                .foregroundStyle(Theme.secondaryText)
+                .frame(width: 32, height: 32)
+        }
+        .accessibilityLabel("Chapter options")
+        .accessibilityIdentifier("chapterMenu-\(n)")
+    }
+
     /// The way into the editor: the first lines of the transcript and one big button.
     private var transcriptCard: some View {
         Button { editing = true } label: {
@@ -279,7 +318,7 @@ struct FullEpisodeView: View {
                     .foregroundStyle(Color.white.opacity(0.82))
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
-                Text("Edit it like a document: select words to cut them, put cuts back, or make a Reel.")
+                Text("Edit it like a document: select words to cut them or put cuts back, tap Start here or End here to trim the episode's ends, or make a Reel.")
                     .font(.caption).foregroundStyle(Theme.secondaryText)
                 HStack {
                     Image(systemName: "pencil.line")

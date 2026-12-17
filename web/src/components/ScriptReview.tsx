@@ -9,7 +9,7 @@ import { useShow } from '../shows';
 import {
   approveText, buildBlocks, collapseStretch, countScript, expanderText, isWriting, nextItemId,
   paragraphsFromWords, speakerNames, summaryLines, withDecision,
-  type Block, type Para, type Reel, type Script, type ScriptDecision, type Tangent,
+  type Block, type Para, type Reel, type Script, type ScriptDecision, type Tangent, tangentKind,
 } from '../script';
 
 const ALSO_KEY = 'tt-also-full';
@@ -424,7 +424,7 @@ const TangentView = memo(function TangentView({ t, paras, names, readOnly, onDec
     <section id={`sr-${t.id}`} className={`sr-tan is-${t.decision}`} aria-label={`Off-topic: ${t.topic}`}>
       <div className="sr-tan-head">
         <span className="sr-tan-text">
-          <strong>Off-topic · {mmss(t.end - t.start)} · {t.topic}</strong>
+          <strong>{tangentKind(t)} · {mmss(t.end - t.start)}{t.topic ? ` · ${t.topic}` : ''}</strong>
           {t.reason && <span className="small muted">{t.reason}</span>}
         </span>
         {readOnly ? (
