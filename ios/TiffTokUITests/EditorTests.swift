@@ -98,10 +98,29 @@ final class EditorTests: DemoUITestCase {
         }
         pause(1)
         shot("26-clip-editor-words")
-        // The preview stays paused (noAutoplay), so queries are quick and a few tries are affordable.
-        if selectAWord(text, tries: 3) {
-            pause(1)
-            shot("27-clip-editor-selection")
+        // A tap selects a word here (no long press), and one word inside the clip offers Edit caption.
+        XCTAssertTrue(tapAWord(text), "tapping a word never showed the action bar")
+        pause(1)
+        shot("27-clip-editor-selection")
+        let caption = editorButton("editorAction-fix")
+        if caption.exists {
+            caption.tap()
+            XCTAssertTrue(app.alerts["Caption for this word"].waitForExistence(timeout: 5), "Edit caption didn't open")
+            shot("28-clip-editor-edit-caption")
+            app.alerts.buttons["Cancel"].tap()
         }
+    }
+
+    /// Taps points in the transcript until the action bar shows (the clip editor selects a word on a tap).
+    @MainActor
+    private func tapAWord(_ text: XCUIElement) -> Bool {
+        let points: [CGVector] = [
+            CGVector(dx: 0.35, dy: 0.25), CGVector(dx: 0.5, dy: 0.4), CGVector(dx: 0.3, dy: 0.55), CGVector(dx: 0.6, dy: 0.7),
+        ]
+        for p in points {
+            text.coordinate(withNormalizedOffset: p).tap()
+            if selectionNote.waitForExistence(timeout: 3) { return true }
+        }
+        return false
     }
 }

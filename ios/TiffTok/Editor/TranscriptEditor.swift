@@ -114,6 +114,9 @@ struct TranscriptEditor: View {
     var initialToken: Int?
     /// What a tap on a word does; by default playback jumps there.
     var onTapToken: ((Int) -> Void)?
+    /// Tokens a tap selects (showing the action bar, as a long press does) instead of `onTapToken`.
+    /// The clip editor selects every word on a tap, since a tap there has nothing else to do.
+    var selectOnTap: ((Int) -> Bool)?
     /// A line over the selection's actions, such as "12 words · 0:08".
     var selectionNote: ((ClosedRange<Int>) -> String)?
 
@@ -134,7 +137,11 @@ struct TranscriptEditor: View {
                     document: document, styleVersion: styleVersion, look: look, playhead: playhead,
                     selection: $selection, controller: controller,
                     onTap: { i in
-                        if let onTapToken { onTapToken(i) } else { playback.seek(source: document.tokens[i].start) }
+                        if selectOnTap?(i) == true { select(i) }
+                        else if let onTapToken { onTapToken(i) } else { playback.seek(source: document.tokens[i].start) }
+                    },
+                    onTapWhileSelected: selectOnTap == nil ? nil : { (i: Int, _: ClosedRange<Int>) in
+                        if selectOnTap?(i) == true { select(i) } else { clearSelection() }
                     },
                     onUserScroll: { lastUserScroll = Date() },
                     bottomInset: selection == nil ? 0 : 120)
@@ -167,6 +174,15 @@ struct TranscriptEditor: View {
         .onChange(of: styleVersion) { _, _ in
             // An action (or undo) changed the text's look: the old selection no longer means much.
             clearSelection()
+        }
+    }
+
+    /// Selects one word after the text view has handled the tap itself (which would clear a selection).
+    private func select(_ i: Int) {
+        guard i >= 0, i < document.tokens.count, document.tokens[i].kind == .word else { return }
+        DispatchQueue.main.async {
+            controller.select(i)
+            selection = i...i
         }
     }
 

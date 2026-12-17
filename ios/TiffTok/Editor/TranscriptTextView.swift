@@ -50,6 +50,14 @@ final class TranscriptTextController {
         return visible.contains(CGPoint(x: visible.midX, y: rect.midY))
     }
 
+    /// Selects one token, as a long press would: the editor's action bar shows for it.
+    func select(_ token: Int) {
+        guard let tv = textView, let doc = document, token >= 0, token < doc.tokens.count else { return }
+        let t = doc.tokens[token]
+        if !tv.isFirstResponder { tv.becomeFirstResponder() }
+        tv.selectedRange = NSRange(location: t.location, length: t.length)
+    }
+
     func showFind() {
         guard let tv = textView else { return }
         tv.findInteraction?.presentFindNavigator(showingReplace: false)
@@ -68,6 +76,8 @@ struct TranscriptTextView: UIViewRepresentable {
     @Binding var selection: ClosedRange<Int>?
     var controller: TranscriptTextController?
     var onTap: (Int) -> Void = { _ in }
+    /// A tap on a word while there is a selection; nil leaves the text view to clear the selection.
+    var onTapWhileSelected: ((Int, ClosedRange<Int>) -> Void)?
     var onUserScroll: () -> Void = {}
     var bottomInset: CGFloat = 0
 
@@ -233,16 +243,21 @@ struct TranscriptTextView: UIViewRepresentable {
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let tv = g.view as? UITextView else { return }
-            // With a selection, the text view's own tap handling clears it. This tap also fires when a
-            // long press that just selected a word ends, so it must not touch the selection itself.
-            if tv.selectedRange.length > 0 { return }
             let point = g.location(in: tv)
             guard let pos = tv.closestPosition(to: point) else { return }
             let offset = tv.offset(from: tv.beginningOfDocument, to: pos)
             // closestPosition lands between characters; try the character before too.
-            if let i = parent.document.token(atCharacter: offset) ?? parent.document.token(atCharacter: max(0, offset - 1)) {
-                parent.onTap(i)
+            guard let i = parent.document.token(atCharacter: offset) ?? parent.document.token(atCharacter: max(0, offset - 1)) else { return }
+            // With a selection, the text view's own tap handling clears it. This tap also fires when a
+            // long press that just selected a word ends, so a tap inside the selection never touches it.
+            let r = tv.selectedRange
+            if r.length > 0 {
+                guard let selected = parent.document.tokens(inCharacters: r.location, length: r.length),
+                      !selected.contains(i) else { return }
+                parent.onTapWhileSelected?(i, selected)
+                return
             }
+            parent.onTap(i)
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

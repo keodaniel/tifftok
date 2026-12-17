@@ -254,6 +254,8 @@ struct ScriptReviewView: View {
                     undo: { Task { await model.undo(episodeId: episodeId, auth: auth) } },
                     redo: { Task { await model.redo(episodeId: episodeId, auth: auth) } }) : nil,
                 onTapToken: preview.canPlay ? nil : { _ in },
+                // Without playback a tap has nothing else to do, so it selects; a cut word always selects.
+                selectOnTap: { i in !preview.canPlay || model.look(model.document.tokens[i]).mark == .cut },
                 selectionNote: { model.selectionNote(for: $0) ?? "" })
             }
             .background(Theme.background.ignoresSafeArea())
