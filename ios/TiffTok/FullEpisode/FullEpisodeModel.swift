@@ -119,6 +119,21 @@ final class FullEpisodeModel: ObservableObject {
     private var metaSaveTask: Task<Void, Never>?
     /// Off while the server's decisions load, so saved chapters aren't moved twice.
     private var chaptersFollowCuts = true
+    /// Chapter labels taken out with their stretch in this session (cut, or trimmed off by starting or ending
+    /// at a chapter). A label comes back when its stretch is kept again (undo, Put back all), so the
+    /// chapters and the transcript keep matching.
+    private var removedChapters: [RemovedChapter] = []
+    /// Set when a removed chapter's label came back with the last change, so it gets saved.
+    private var chapterLabelsReturned: [String] = []
+
+    private struct RemovedChapter {
+        let title: String
+        /// The stretch it covered, in recording (source) time.
+        let start: Double
+        let end: Double
+        /// The chapter moved to 0:00 when this one went (the first chapter was cut): its own recording time.
+        var displaced: (id: UUID, at: Double)?
+    }
 
     init(episodeId: String, assetId: String?, bundle: EditBundle, names: HostNames) {
         self.episodeId = episodeId
@@ -150,7 +165,10 @@ final class FullEpisodeModel: ObservableObject {
         keep = decisions.keep(base: bundle.edit?.keep ?? [], suggested: cuts)
         cutIndex = CutIndex(suggested: cuts, decisions: decisions)
         styleVersion &+= 1
-        if chaptersFollowCuts, !old.isEmpty, old != keep { moveChapters(from: old) }
+        if chaptersFollowCuts, !old.isEmpty, old != keep {
+            moveChapters(from: old)
+            returnChapterLabels()
+        }
     }
 
     /// Where the episode starts and ends in the recording (source seconds).
@@ -264,16 +282,33 @@ final class FullEpisodeModel: ObservableObject {
             })
         }
         if marks.contains(.cut) {
-            out.append(EditorAction(id: "restore", title: "Put back", icon: "arrow.uturn.backward.circle", tint: Color(red: 0.45, green: 0.9, blue: 0.55)) { [weak self] in
+            let green = Color(red: 0.45, green: 0.9, blue: 0.55)
+            out.append(EditorAction(id: "restore", title: "Put back", icon: "arrow.uturn.backward.circle", tint: green) { [weak self] in
                 guard let self else { return }
                 self.apply(self.decisions.restoring(start: span.start, end: span.end, suggested: self.cuts), auth: auth)
             })
+            // Inside a longer cut of the user's own (a cut chapter, a trimmed start or end): put back from
+            // the selection to the end of that cut, or all of it. The AI's pause and filler trims inside stay.
+            if let m = decisions.added.first(where: { $0.start < span.end && $0.end > span.start }) {
+                let after: Double = m.end - span.end
+                let before: Double = span.start - m.start
+                if after > 0.5 {
+                    out.append(EditorAction(id: "restoreFromHere", title: "Put back from here", icon: "arrow.uturn.forward.circle", tint: green) { [weak self] in
+                        self?.putBack(selection: span, through: (max(span.start, m.start), m.end), auth: auth)
+                    })
+                }
+                if after > 0.5 || before > 0.5 {
+                    out.append(EditorAction(id: "restoreAll", title: "Put back all", icon: "arrow.uturn.backward.circle.fill", tint: green) { [weak self] in
+                        self?.putBack(selection: span, through: (m.start, m.end), auth: auth)
+                    })
+                }
+            }
         }
         out.append(EditorAction(id: "start", title: "Start here", icon: "arrow.right.to.line") { [weak self] in
-            self?.trimStart(atSource: span.start, auth: auth)
+            self?.trimStart(atSource: span.start, wordEnd: span.end, auth: auth)
         })
         out.append(EditorAction(id: "end", title: "End here", icon: "arrow.left.to.line") { [weak self] in
-            self?.trimEnd(atSource: span.end, auth: auth)
+            self?.trimEnd(atSource: span.end, wordStart: span.start, auth: auth)
         })
         let length = span.end - span.start
         if length >= ClipTrim.minLength && length <= ClipTrim.maxLength {
@@ -301,6 +336,19 @@ final class FullEpisodeModel: ObservableObject {
             auth.showNotice(friendlyMessage(for: error), icon: "exclamationmark.triangle.fill")
             return false
         }
+    }
+
+    /// Puts back the selected words (with any AI cut they touch) and the rest of `through` from the user's
+    /// own cuts, as one change.
+    private func putBack(selection span: (start: Double, end: Double), through range: (Double, Double), auth: AuthStore) {
+        if auth.blockedByReadOnly() { return }
+        let next = decisions
+            .restoring(start: span.start, end: span.end, suggested: cuts)
+            .restoringManual(start: range.0, end: range.1)
+        let length: Double = max(0, EditMath.duration(next.keep(base: bundle.edit?.keep ?? [], suggested: cuts)) - editedDuration)
+        // Shown first: a chapter label that comes back with this change replaces it with its own notice.
+        auth.showNotice("Put back \(clockText(length))", icon: "arrow.uturn.backward.circle")
+        apply(next, auth: auth)
     }
 
     /// Applies a change from the editor: recorded for undo, saved in the background.
@@ -334,6 +382,13 @@ final class FullEpisodeModel: ObservableObject {
     /// Saves shortly after the last change; on failure the change stays on the phone and the next change retries.
     private func save(auth: AuthStore) {
         scheduleRebuild()
+        if !chapterLabelsReturned.isEmpty {
+            let names = chapterLabelsReturned
+            chapterLabelsReturned = []
+            saveMetaSoon(auth: auth)
+            let what = names.count == 1 ? "Chapter \"\(names[0])\" is back" : "\(names.count) chapters are back"
+            auth.showNotice(what, icon: "list.bullet.indent")
+        }
         let snapshot = decisions
         patchTask?.cancel()
         patchTask = Task { [weak self] in
@@ -366,21 +421,41 @@ final class FullEpisodeModel: ObservableObject {
 
     // MARK: Trimming (start, end, whole chapters)
 
-    /// Cuts everything in the recording before source time `t`: the episode starts there.
-    func trimStart(atSource t: Double, auth: AuthStore) {
+    private func isKept(_ t: Double) -> Bool {
+        keep.contains { $0[0] <= t && t < $0[1] }
+    }
+
+    /// Cuts everything in the recording before source time `t`: the episode starts there. When that word
+    /// is itself cut (inside a cut chapter, say), it and the words after it up to the kept episode come back,
+    /// so the episode really starts at it. `wordEnd` is the end of the selected words.
+    func trimStart(atSource t: Double, wordEnd: Double? = nil, auth: AuthStore) {
         if auth.blockedByReadOnly() { return }
         let at: Double = max(0, t - 0.05)
-        guard at > 0.05 else { return }
-        apply(decisions.cutting(start: 0, end: at, suggested: cuts), auth: auth)
+        var next = at > 0.05 ? decisions.cutting(start: 0, end: at, suggested: cuts) : decisions
+        if !isKept(t + 0.01) {
+            if let wordEnd { next = next.restoring(start: at, end: wordEnd, suggested: cuts) }
+            let resume: Double = keep.first(where: { $0[0] > t })?[0] ?? recordingEnd
+            next = next.restoringManual(start: at, end: resume)
+        }
+        guard next != decisions else { return }
+        apply(next, auth: auth)
         auth.showNotice("The episode now starts at that word", icon: "arrow.right.to.line")
     }
 
-    /// Cuts everything in the recording after source time `t`: the episode ends there.
-    func trimEnd(atSource t: Double, auth: AuthStore) {
+    /// Cuts everything in the recording after source time `t`: the episode ends there. When that word is
+    /// itself cut, it and the words before it back to the kept episode come back. `wordStart` is the start
+    /// of the selected words.
+    func trimEnd(atSource t: Double, wordStart: Double? = nil, auth: AuthStore) {
         if auth.blockedByReadOnly() { return }
         let at: Double = t + 0.1
-        guard at < recordingEnd - 0.05 else { return }
-        apply(decisions.cutting(start: at, end: recordingEnd, suggested: cuts), auth: auth)
+        var next = at < recordingEnd - 0.05 ? decisions.cutting(start: at, end: recordingEnd, suggested: cuts) : decisions
+        if !isKept(t - 0.01) {
+            if let wordStart { next = next.restoring(start: wordStart, end: at, suggested: cuts) }
+            let from: Double = keep.last(where: { $0[1] < t })?[1] ?? 0
+            next = next.restoringManual(start: from, end: at)
+        }
+        guard next != decisions else { return }
+        apply(next, auth: auth)
         auth.showNotice("The episode now ends at that word", icon: "arrow.left.to.line")
     }
 
@@ -399,8 +474,13 @@ final class FullEpisodeModel: ObservableObject {
         let wasFirst = i == 0
         chapters.remove(at: i)
         apply(decisions.cutting(start: span.start, end: span.end, suggested: cuts), auth: auth)
+        var removed = RemovedChapter(title: name, start: span.start, end: span.end)
         // The chapter after a cut first chapter becomes the first, at 0:00.
-        if wasFirst, !chapters.isEmpty { chapters[0].time = clockText(0); chapters[0].exact = 0 }
+        if wasFirst, !chapters.isEmpty {
+            removed.displaced = (chapters[0].id, span.end)
+            chapters[0].time = clockText(0); chapters[0].exact = 0
+        }
+        removedChapters.append(removed)
         saveMetaSoon(auth: auth)
         auth.showNotice("Cut \"\(name)\" (\(clockText(length)))", icon: "scissors")
     }
@@ -409,9 +489,16 @@ final class FullEpisodeModel: ObservableObject {
     func startAtChapter(_ id: UUID, auth: AuthStore) {
         if auth.blockedByReadOnly() { return }
         guard let span = chapterSpan(id), let i = chapters.firstIndex(where: { $0.id == id }) else { return }
+        var removed: [RemovedChapter] = (0..<i).compactMap { j in
+            chapterSpan(chapters[j].id).map { RemovedChapter(title: chapters[j].title, start: $0.start, end: $0.end) }
+        }
         chapters.removeFirst(i)
         trimStart(atSource: span.start + 0.05, auth: auth)
-        if !chapters.isEmpty { chapters[0].time = clockText(0); chapters[0].exact = 0 }
+        if !chapters.isEmpty {
+            for k in removed.indices { removed[k].displaced = (chapters[0].id, span.start) }
+            chapters[0].time = clockText(0); chapters[0].exact = 0
+        }
+        removedChapters += removed
         saveMetaSoon(auth: auth)
     }
 
@@ -419,8 +506,12 @@ final class FullEpisodeModel: ObservableObject {
     func endBeforeChapter(_ id: UUID, auth: AuthStore) {
         if auth.blockedByReadOnly() { return }
         guard let span = chapterSpan(id), let i = chapters.firstIndex(where: { $0.id == id }), i > 0 else { return }
+        let removed: [RemovedChapter] = (i..<chapters.count).compactMap { j in
+            chapterSpan(chapters[j].id).map { RemovedChapter(title: chapters[j].title, start: $0.start, end: $0.end) }
+        }
         chapters.removeSubrange(i...)
         apply(decisions.cutting(start: span.start, end: recordingEnd, suggested: cuts), auth: auth)
+        removedChapters += removed
         auth.showNotice("The episode now ends before that chapter", icon: "arrow.left.to.line")
         saveMetaSoon(auth: auth)
     }
@@ -436,6 +527,39 @@ final class FullEpisodeModel: ObservableObject {
             rows[i].time = clockText(moved[k])
         }
         chapters = rows
+    }
+
+    /// Brings back the label of a chapter taken out in this session once its stretch is kept again, at the
+    /// first kept moment of that stretch (ChapterMath.returnTime).
+    private func returnChapterLabels() {
+        guard !removedChapters.isEmpty else { return }
+        let keepNow = keep
+        var rows = chapters
+        var back: [String] = []
+        removedChapters.removeAll { r in
+            guard let at = ChapterMath.returnTime(start: r.start, end: r.end, keep: keepNow) else { return false }
+            if let d = r.displaced, let k = rows.firstIndex(where: { $0.id == d.id }) {
+                let own: Double = EditMath.sourceToEdited(d.at, keep: keepNow)
+                rows[k].exact = own
+                rows[k].time = clockText(own)
+            }
+            let already = rows.contains { $0.title == r.title && abs(($0.seconds ?? -10) - at) < 1.5 }
+            if !already {
+                rows.append(ChapterRow(time: clockText(at), title: r.title, exact: at))
+                back.append(r.title)
+            }
+            return true
+        }
+        guard !back.isEmpty else {
+            chapters = rows
+            return
+        }
+        // Stable sort by time; rows without a readable time keep their place at the end.
+        chapters = rows.enumerated().sorted { a, b in
+            let x = a.element.seconds ?? .infinity, y = b.element.seconds ?? .infinity
+            return x != y ? x < y : a.offset < b.offset
+        }.map(\.element)
+        chapterLabelsReturned += back
     }
 
     /// Saves the chapters shortly after a chapter cut, so the description and podcast app chapters match the audio.

@@ -25,4 +25,18 @@ public enum ChapterMath {
         }
         return end > start ? (start, end) : nil
     }
+
+    /// Where a chapter label that was taken out with its stretch comes back, in edited time, or nil while
+    /// too little of that stretch is kept. `start`/`end` are the stretch in recording (source) time. The
+    /// label returns at the first kept moment of the stretch once at least `minKept` seconds of it (or half
+    /// of a shorter one) are kept again: after an undo, a "Put back all", or a put back from a word that
+    /// leaves a real part of the chapter. A single word put back doesn't bring the label back.
+    public static func returnTime(start: Double, end: Double, keep: [[Double]], minKept: Double = 10) -> Double? {
+        guard end > start else { return nil }
+        let k = EditMath.normalise(keep)
+        guard let first = k.first(where: { $0[1] > start && $0[0] < end }) else { return nil }
+        let kept: Double = EditMath.kept(start, end, keep: k)
+        guard kept >= min(minKept, (end - start) / 2) else { return nil }
+        return EditMath.sourceToEdited(max(first[0], start), keep: k)
+    }
 }
