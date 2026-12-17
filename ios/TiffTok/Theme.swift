@@ -3,6 +3,8 @@ import SwiftUI
 enum Theme {
     static let purple = Color(red: 0x7A / 255, green: 0x12 / 255, blue: 0xD4 / 255)
     static let highlight = Color(red: 0x9B / 255, green: 0x1F / 255, blue: 0xF2 / 255)
+    /// Light purple for text buttons on system grey (alerts), where the brand purple is too dark to read.
+    static let alertTint = Color(red: 0xC9 / 255, green: 0x9B / 255, blue: 0xFF / 255)
     static let background = Color(red: 0.05, green: 0.04, blue: 0.08)
     static let card = Color(red: 0.11, green: 0.09, blue: 0.16)
     static let secondaryText = Color.white.opacity(0.62)

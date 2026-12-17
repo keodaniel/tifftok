@@ -1,6 +1,7 @@
-import { accessEmail, checkAccess, timingSafeEqual } from "./access";
+import { accessEmail, accessToken, checkAccess, timingSafeEqual, type Identity } from "./access";
 import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgScript, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
+import { reconcile, SOURCE_GONE } from "./reconcile";
 
 export interface Env {
   DB: D1Database;
@@ -19,6 +20,10 @@ export interface Env {
   APNS_TEAM_ID?: string;
   APNS_TOPIC?: string;
   APNS_SANDBOX?: string;
+  /** Access service token client id of the App Review account; unset = no reviewers. */
+  REVIEW_CLIENT_ID?: string;
+  /** The one episode the reviewer may see. */
+  REVIEW_EPISODE_ID?: string;
   NOTIFY_EMAILS?: string;
   NOTIFY_FROM?: string;
   APP_URL?: string;
@@ -114,6 +119,7 @@ interface EpisodeRow {
   edit_meta: string | null;
   edit_cuts: string | null;
   edit_restored: string | null;
+  edit_added: string;
   edit_reviewed: string | null;
   show_id: string | null;
   edit_generation: number;
@@ -126,6 +132,8 @@ interface EpisodeRow {
   script_status: string;
   script_feedback: string | null;
   want_full: number;
+  edit_seconds: string | null;
+  capcut_minutes: number | null;
 }
 
 async function getEpisode(env: Env, id: string): Promise<EpisodeRow> {
@@ -226,14 +234,47 @@ route("POST", "/api/episodes/:id/complete", async (_req, env, [id]) => {
   return json({ status: "queued" });
 });
 
+/** Requests whose verified identity is the App Review service token. */
+const reviewers = new WeakSet<Request>();
+
+route("GET", "/api/me", async (req) => {
+  const reviewer = reviewers.has(req);
+  return json({ role: reviewer ? "reviewer" : "editor", read_only: reviewer });
+});
+
+/** The iPhone app's sign-in callback (Apple's system sign-in sheet catches this scheme). Fixed, so this is never an open redirect. */
+const APP_CALLBACK_SCHEME = "tifftok";
+const APP_STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/**
+ * iPhone sign-in. The app opens this URL in Apple's system sign-in sheet (ASWebAuthenticationSession), where
+ * Google sign-in works; Access signs the person in first, then this hands the Access token back to the app on
+ * tifftok://signed-in. The sheet's cookies aren't readable by the app, hence the redirect. People only, never a
+ * service token; `state` is the app's one-time nonce, echoed so the app can tell the answer is to its own request.
+ */
+route("GET", "/api/auth/app", async (req) => {
+  const state = new URL(req.url).searchParams.get("state") ?? "";
+  if (!APP_STATE_RE.test(state)) throw new HttpError(400, "Missing or bad state");
+  const token = accessToken(req);
+  if (!token || !accessEmail(req)) throw new HttpError(403, "Sign in with your email to use the app");
+  const to = new URL(`${APP_CALLBACK_SCHEME}://signed-in`);
+  to.searchParams.set("token", token);
+  to.searchParams.set("state", state);
+  return new Response(null, {
+    status: 302,
+    headers: { Location: to.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+  });
+});
+
 route("GET", "/api/episodes", async (_req, env) => {
+  const rec = await reconcileSafe(env);
   const r = await env.DB.prepare(
     `SELECT e.id, e.title, e.status, e.stage, e.error, e.created_at, e.show_id,
             e.setup_status, e.edit_status, e.script_status, e.source_kind,
             (SELECT COUNT(*) FROM clips c WHERE c.episode_id = e.id) AS clip_count
      FROM episodes e ORDER BY e.created_at DESC`,
-  ).all();
-  return json({ episodes: r.results });
+  ).all<Record<string, unknown>>();
+  return json({ episodes: r.results.map((e) => ({ ...e, source_missing: !!rec?.sourceMissing.has(e.id as string) })) });
 });
 
 const CLIP_COLS =
@@ -300,34 +341,81 @@ function validColdOpen(v: unknown, lo: number, hi: number, strict: boolean): { s
 
 function publicEpisode(episode: EpisodeRow) {
   const {
-    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er, edit_reviewed: _erv,
+    setup_json: _sj, setup_preview_pending: _sp, edit_meta: _em, edit_cuts: _ec, edit_restored: _er, edit_added: _ead, edit_reviewed: _erv,
     edit_upload_id: _eu, edit_claimed_at: _ecl, edit_meta_edited: _eme, edit_error: _eerr, edit_profile: _ep,
-    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, ...pub
+    edit_generation: _eg, edit_updated_at: _eua, script_json: _sc, script_feedback: _sf, asset_json, edit_seconds, ...pub
   } = episode;
-  return { ...pub, asset: parseJson(asset_json) };
+  return { ...pub, asset: parseJson(asset_json), edit_seconds: parseJson(edit_seconds) ?? {} };
 }
 
 route("GET", "/api/episodes/:id", async (_req, env, [id]) => {
+  const rec = await reconcileSafe(env, id);
   const episode = await getEpisode(env, id);
   const r = await env.DB.prepare(
     `SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? ORDER BY score IS NULL, score DESC, start_s`,
   ).bind(id).all<Record<string, unknown>>();
-  return json({ episode: publicEpisode(episode), clips: r.results.map(outClip) });
+  return json({ episode: { ...publicEpisode(episode), source_missing: !!rec?.sourceMissing.has(id) }, clips: r.results.map(outClip) });
 });
 
 route("PATCH", "/api/episodes/:id", async (req, env, [id]) => {
   const b = await body(req);
   const showId = await checkShowId(env, b.show_id);
   let title: string | undefined;
-  if (b.title !== undefined || showId === undefined) {
+  let capcut: number | undefined;
+  if (b.capcut_minutes !== undefined) {
+    const m = b.capcut_minutes;
+    if (typeof m !== "number" || !Number.isInteger(m) || m < 1 || m > 1440) throw new HttpError(400, "capcut_minutes must be a whole number from 1 to 1440");
+    capcut = m;
+  }
+  if (b.title !== undefined || (showId === undefined && capcut === undefined)) {
     const t = typeof b.title === "string" ? b.title.trim() : "";
     if (t.length < 1 || t.length > 120) throw new HttpError(400, "Title must be 1 to 120 characters");
     title = t;
   }
   await getEpisode(env, id);
-  await env.DB.prepare("UPDATE episodes SET title=COALESCE(?, title), show_id=COALESCE(?, show_id), updated_at=? WHERE id=?")
-    .bind(title ?? null, showId ?? null, now(), id).run();
+  await env.DB.prepare("UPDATE episodes SET title=COALESCE(?, title), show_id=COALESCE(?, show_id), capcut_minutes=COALESCE(?, capcut_minutes), updated_at=? WHERE id=?")
+    .bind(title ?? null, showId ?? null, capcut ?? null, now(), id).run();
   return json({ episode: publicEpisode(await getEpisode(env, id)) });
+});
+
+/** Bring D1 in step with R2 (files deleted in the dashboard). Never fails the request it rides on. */
+// Polling pages (every 5 to 10 s while busy) reuse a recent result instead of listing R2 again.
+const recentRec = new Map<string, { at: number; res: Awaited<ReturnType<typeof reconcile>> }>();
+async function reconcileSafe(env: Env, id?: string, fresh = false) {
+  const k = id ?? "*";
+  const hit = recentRec.get(k);
+  if (!fresh && hit && Date.now() - hit.at < (id ? 10_000 : 30_000)) return hit.res;
+  try {
+    const res = await reconcile(env, id, { maxPages: id ? 5 : 10 });
+    if (recentRec.size > 200) recentRec.clear();
+    recentRec.set(k, { at: Date.now(), res });
+    return res;
+  } catch (e) {
+    console.error("reconcile failed", e);
+    return null;
+  }
+}
+
+/** For actions that need the original recording again. */
+async function requireSource(env: Env, ep: EpisodeRow) {
+  if (!(await env.BUCKET.head(sourceKey(ep.id, ep.source_kind)))) throw new HttpError(409, SOURCE_GONE);
+}
+
+const EDIT_SCREENS = ["script", "clips", "clip_editor", "full_episode", "export", "setup"];
+
+route("POST", "/api/episodes/:id/edit-time", async (req, env, [id]) => {
+  const b = await body(req);
+  if (typeof b.screen !== "string" || !EDIT_SCREENS.includes(b.screen)) throw new HttpError(400, `screen must be one of ${EDIT_SCREENS.join(", ")}`);
+  const s = b.seconds;
+  if (typeof s !== "number" || !Number.isFinite(s) || s <= 0 || s > 3600) throw new HttpError(400, "seconds must be more than 0 and at most 3600");
+  await getEpisode(env, id);
+  // The screen name is from the allowlist above, so the JSON path is safe.
+  const path = `$.${b.screen}`;
+  await env.DB.prepare(
+    "UPDATE episodes SET edit_seconds = json_set(COALESCE(edit_seconds, '{}'), ?1, COALESCE(json_extract(COALESCE(edit_seconds, '{}'), ?1), 0) + ?2) WHERE id = ?3",
+  ).bind(path, s, id).run();
+  const row = await getEpisode(env, id);
+  return json({ edit_seconds: parseJson(row.edit_seconds) ?? {} });
 });
 
 const BUSY_MSG = "Episode is being processed. Try again when it's done.";
@@ -915,7 +1003,9 @@ const RENDERED_ON_IPHONE = "Rendered on iPhone";
 
 route("POST", "/api/clips/:id/render", async (_req, env, [id]) => {
   const clip = await editableClip(env, id);
-  if ((await getEpisode(env, clip.episode_id)).source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
+  const cep = await getEpisode(env, clip.episode_id);
+  if (cep.source_kind === "audio") throw new HttpError(409, RENDERED_ON_IPHONE);
+  await requireSource(env, cep);
   await env.DB.prepare("UPDATE clips SET render_status='queued', render_error=NULL, render_claimed_at=NULL WHERE id=?").bind(id).run();
   return json({ render_status: "queued" });
 });
@@ -965,17 +1055,30 @@ async function serveObject(req: Request, env: Env, key: string, contentType: str
   return new Response(obj.body, { status: 200, headers: { ...base, "Content-Length": String(size) } });
 }
 
-route("GET", "/api/clips/:id/video", async (req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key FROM clips WHERE id=?").bind(id).first<{ video_key: string }>();
+/** A file that should be there is not: tidy that episode up in the background. */
+async function onMissing<T>(ctx: ExecutionContext, env: Env, episodeId: string, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof HttpError && e.status === 404) ctx.waitUntil(reconcileSafe(env, episodeId, true));
+    throw e;
+  }
+}
+
+route("GET", "/api/clips/:id/video", async (req, env, [id], ctx) => {
+  const clip = await env.DB.prepare("SELECT video_key, episode_id FROM clips WHERE id=?").bind(id).first<{ video_key: string; episode_id: string }>();
   if (!clip || !clip.video_key) throw new HttpError(404, clip ? "Video not found" : "Clip not found");
-  return serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video");
+  return onMissing(ctx, env, clip.episode_id, () => serveObject(req, env, clip.video_key, "video/mp4", "private, max-age=3600", "Video"));
 });
 
-route("GET", "/api/clips/:id/poster", async (_req, env, [id]) => {
-  const clip = await env.DB.prepare("SELECT video_key, has_poster FROM clips WHERE id=?").bind(id).first<{ video_key: string; has_poster: number }>();
+route("GET", "/api/clips/:id/poster", async (_req, env, [id], ctx) => {
+  const clip = await env.DB.prepare("SELECT video_key, has_poster, episode_id FROM clips WHERE id=?").bind(id).first<{ video_key: string; has_poster: number; episode_id: string }>();
   if (!clip || !clip.has_poster) throw new HttpError(404, "Poster not found");
   const obj = await env.BUCKET.get(posterKeyFor(clip.video_key));
-  if (!obj) throw new HttpError(404, "Poster not found");
+  if (!obj) {
+    ctx.waitUntil(reconcileSafe(env, clip.episode_id, true));
+    throw new HttpError(404, "Poster not found");
+  }
   return new Response(obj.body, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=31536000, immutable" } });
 });
 
@@ -991,6 +1094,7 @@ route("POST", "/api/clips/:id/decision", async (req, env, [id]) => {
 route("POST", "/api/episodes/:id/swap", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   if (ep.status === "uploading" || ep.status === "processing") throw new HttpError(409, `Episode is ${ep.status}`);
+  await requireSource(env, ep);
   if (ep.status === "waiting_setup") {
     await env.DB.prepare("UPDATE episodes SET swap_speakers = 1 - swap_speakers, updated_at=? WHERE id=?").bind(now(), id).run();
     return json({ status: "waiting_setup" });
@@ -1013,6 +1117,7 @@ route("POST", "/api/episodes/:id/reprocess", async (req, env, [id]) => {
   if (ep.status === "uploading" || ep.status === "queued") throw new HttpError(409, `Episode is ${ep.status}`);
   if (ep.status === "processing" && ep.claimed_at && ep.claimed_at >= new Date(Date.now() - STALE_MS).toISOString())
     throw new HttpError(409, "Episode is processing");
+  await requireSource(env, ep);
   const t = now();
   const stmts: D1PreparedStatement[] = [
     env.DB.prepare(
@@ -1092,6 +1197,7 @@ route("POST", "/api/episodes/:id/edit", async (req, env, [id]) => {
   if (ep.status === "uploading") throw new HttpError(409, "Episode is uploading");
   if (ep.edit_status === "processing" && ep.edit_claimed_at && ep.edit_claimed_at >= new Date(Date.now() - EDIT_STALE_MS).toISOString())
     throw new HttpError(409, "Full episode is being made");
+  await requireSource(env, ep);
   const t = now();
   await env.DB.prepare(
     `UPDATE episodes SET edit_status='queued', edit_stage=NULL, edit_error=NULL, edit_claimed_at=NULL,
@@ -1101,6 +1207,33 @@ route("POST", "/api/episodes/:id/edit", async (req, env, [id]) => {
   // bind order: ?1 profile, ?2 time, ?3 id
   return json({ status: "queued", profile: profile ?? ep.edit_profile, generation: ep.edit_generation + 1 });
 });
+
+const MANUAL_ID_RE = /^m[a-z0-9]{4,20}$/;
+
+/** Stored manual cuts; anything that is not an array counts as none. */
+function addedOf(v: string | null): { id: string; start: number; end: number }[] {
+  const a = parseJson(v);
+  return Array.isArray(a) ? a : [];
+}
+
+function validAdded(v: unknown): { id: string; start: number; end: number }[] {
+  const bad = (m: string) => new HttpError(400, `added: ${m}`);
+  if (!Array.isArray(v) || v.length > 500) throw bad("must be an array of at most 500 cuts");
+  const seen = new Set<string>();
+  const out: { id: string; start: number; end: number }[] = [];
+  for (const c of v) {
+    if (!c || typeof c !== "object" || Array.isArray(c)) throw bad("each cut needs id, start and end");
+    const { id, start, end } = c as Record<string, unknown>;
+    if (typeof id !== "string" || !MANUAL_ID_RE.test(id)) throw bad("id must be m followed by 4 to 20 lowercase letters or digits");
+    if (seen.has(id)) throw bad(`duplicate id ${id}`);
+    seen.add(id);
+    if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start))
+      throw bad(`${id} needs finite times with 0 <= start < end`);
+    if (end - start > 1800) throw bad(`${id} is longer than 30 minutes`);
+    out.push({ id, start, end });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
 
 route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
@@ -1122,6 +1255,7 @@ route("GET", "/api/episodes/:id/edit", async (_req, env, [id]) => {
     meta: parseJson(ep.edit_meta),
     cuts: parseJson(ep.edit_cuts),
     restored: Array.isArray(restored) ? restored : [],
+    added: addedOf(ep.edit_added),
     reviewed: Array.isArray(reviewed) ? reviewed : [],
     video,
     srt,
@@ -1152,6 +1286,10 @@ route("PATCH", "/api/episodes/:id/edit", async (req, env, [id]) => {
   if (b.restored !== undefined) {
     sets.push("edit_restored=?");
     vals.push(JSON.stringify(newRestored));
+  }
+  if (b.added !== undefined) {
+    sets.push("edit_added=?");
+    vals.push(JSON.stringify(validAdded(b.added)));
   }
   if (b.reviewed !== undefined) {
     sets.push("edit_reviewed=?");
@@ -1186,6 +1324,7 @@ route("PATCH", "/api/episodes/:id/edit", async (req, env, [id]) => {
   return json({
     meta: parseJson(row.edit_meta),
     restored: Array.isArray(restored) ? restored : [],
+    added: addedOf(row.edit_added),
     reviewed: Array.isArray(reviewed) ? reviewed : [],
   });
 });
@@ -1213,9 +1352,9 @@ function safeName(title: string, ext: string): string {
   return `${base}.${ext}`;
 }
 
-route("GET", "/api/episodes/:id/edit/video", async (req, env, [id]) => {
+route("GET", "/api/episodes/:id/edit/video", async (req, env, [id], ctx) => {
   const ep = await getEpisode(env, id);
-  const res = await serveObject(req, env, editKey(id, ep.edit_generation, "episode.mp4"), "video/mp4", "private, no-cache", "Video");
+  const res = await onMissing(ctx, env, id, () => serveObject(req, env, editKey(id, ep.edit_generation, "episode.mp4"), "video/mp4", "private, no-cache", "Video"));
   if (new URL(req.url).searchParams.get("download") === "1") {
     res.headers.set("Content-Disposition", `attachment; filename="${safeName(ep.title, "mp4")}"`);
   }
@@ -1428,6 +1567,22 @@ function scriptOf(ep: EpisodeRow): Record<string, any> {
   return s;
 }
 
+const randHex = (n: number) =>
+  [...crypto.getRandomValues(new Uint8Array(Math.ceil(n / 2)))].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, n);
+
+/** A hand-picked span of the episode: 5 to 120 s plus an optional title. */
+function validSpan(v: unknown, what: string, keys: [string, string] = ["start", "end"]): { start: number; end: number; title: string } {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, `${what} must be an object`);
+  const o = v as Record<string, unknown>;
+  const start = o[keys[0]];
+  const end = o[keys[1]];
+  if (typeof start !== "number" || typeof end !== "number" || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || !(end > start))
+    throw new HttpError(400, `${keys[0]} and ${keys[1]} must be finite numbers with 0 <= ${keys[0]} < ${keys[1]}`);
+  if (end - start < 5 || end - start > 120) throw new HttpError(400, "A Reel must be 5 to 120 seconds long");
+  if (o.title !== undefined && (typeof o.title !== "string" || o.title.length > 120)) throw new HttpError(400, "title must be a string of at most 120 characters");
+  return { start, end, title: (o.title as string | undefined) ?? "" };
+}
+
 route("GET", "/api/episodes/:id/script", async (_req, env, [id]) => {
   const ep = await getEpisode(env, id);
   return json({ status: ep.script_status, script: parseJson(ep.script_json) });
@@ -1470,6 +1625,11 @@ route("PATCH", "/api/episodes/:id/script", async (req, env, [id]) => {
     }
     if (approved) throw new HttpError(409, locked);
     script.chapters = ch.map((c: any) => ({ at: c.at, title: c.title }));
+  }
+  if (b.add_reel !== undefined) {
+    if (ep.script_status !== "proposed") throw new HttpError(409, "Reels can be added only while the script is waiting for review");
+    const { start, end, title } = validSpan(b.add_reel, "add_reel");
+    script.reels.push({ id: "u" + randHex(8), start, end, title, hook: "", reason: "Added by you", decision: "make", score: null });
   }
   await env.DB.prepare("UPDATE episodes SET script_json=?, updated_at=? WHERE id=?").bind(JSON.stringify(script), now(), id).run();
   return json({ status: ep.script_status, script });
@@ -1555,6 +1715,21 @@ route("POST", "/api/episodes/:id/script/reels", async (req, env, [id]) => {
   return json({ clips: out }, 201);
 });
 
+route("POST", "/api/episodes/:id/clips", async (req, env, [id]) => {
+  const b = await body(req);
+  const ep = await getEpisode(env, id);
+  if (ep.status !== "ready") throw new HttpError(409, `Episode is ${ep.status}`);
+  const { start, end, title } = validSpan(b, "body", ["start_s", "end_s"]);
+  const key = "m" + randHex(8);
+  const layout = ep.show_id ? (await showForEpisode(env, ep.show_id)).clips.layout : "active_speaker";
+  await env.DB.prepare(
+    `INSERT INTO clips (id,episode_id,key,start_s,end_s,title,hook,caption,category,score,layout,reason,video_key,decision,created_at,subtitle_overrides,render_status,skip,cold_open)
+     VALUES (?,?,?,?,?,?,'','','other',NULL,?,'Made from the transcript',?,NULL,?,'{}',?,'[]',NULL)`,
+  ).bind(crypto.randomUUID(), id, key, start, end, title, LAYOUTS.includes(layout) ? layout : "active_speaker", clipKey(id, key, ep.generation), now(), ep.source_kind === "video" ? "queued" : null).run();
+  const row = await env.DB.prepare(`SELECT ${CLIP_COLS} FROM clips WHERE episode_id=? AND key=?`).bind(id, key).first<Record<string, unknown>>();
+  return json({ clip: outClip(row!) }, 201);
+});
+
 // ---------- worker routes ----------
 
 async function claimEdit(env: Env, t: string): Promise<Response> {
@@ -1564,7 +1739,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
      WHERE id = (SELECT id FROM episodes
                  WHERE status='ready' AND source_kind='video' AND (edit_status='queued' OR (edit_status='processing' AND edit_claimed_at < ?2))
                  ORDER BY edit_updated_at, created_at LIMIT 1)
-     RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_generation, setup_json, script_status, script_json`,
+     RETURNING id, title, size_bytes, swap_speakers, show_id, edit_profile, edit_restored, edit_added, edit_generation, setup_json, script_status, script_json`,
   ).bind(t, stale).first<any>();
   if (!e) return new Response(null, { status: 204 });
   const restored = parseJson(e.edit_restored);
@@ -1577,6 +1752,7 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
       show: await showForJob(env, e.show_id, e.id),
       profile: e.edit_profile,
       restored: Array.isArray(restored) ? restored : [],
+      added: addedOf(e.edit_added),
       generation: e.edit_generation,
       setup: parseSetup(e.setup_json),
       script: e.script_status === "approved" ? parseJson(e.script_json) : null,
@@ -1585,6 +1761,28 @@ async function claimEdit(env: Env, t: string): Promise<Response> {
 }
 
 route("POST", "/api/worker/claim", async (_req, env) => {
+  // A job whose source file was deleted (outside the app) fails here with a clear message
+  // instead of reaching the OptiPlex, and the next job is handed out.
+  for (let i = 0; i < 10; i++) {
+    const res = await claimOnce(env);
+    if (res.status !== 200) return res;
+    const job = (await res.clone().json()) as Record<string, any>;
+    const kind = Object.keys(job)[0];
+    const epId: string = kind === "clip" ? job.clip.episode_id : job[kind].id;
+    const ep = await env.DB.prepare("SELECT source_kind FROM episodes WHERE id=?").bind(epId).first<{ source_kind: string }>();
+    if (!ep || (await env.BUCKET.head(sourceKey(epId, ep.source_kind)))) return res;
+    const t = now();
+    if (kind === "episode")
+      await env.DB.prepare("UPDATE episodes SET status='failed', stage=NULL, error=?, claimed_at=NULL, updated_at=? WHERE id=?").bind(SOURCE_GONE, t, epId).run();
+    else if (kind === "clip")
+      await env.DB.prepare("UPDATE clips SET render_status='failed', render_error=?, render_claimed_at=NULL WHERE id=?").bind(SOURCE_GONE, job.clip.id).run();
+    else if (kind === "edit")
+      await env.DB.prepare("UPDATE episodes SET edit_status='failed', edit_stage=NULL, edit_error=?, edit_claimed_at=NULL, edit_updated_at=? WHERE id=?").bind(SOURCE_GONE, t, epId).run();
+  }
+  return new Response(null, { status: 204 });
+}, true);
+
+async function claimOnce(env: Env): Promise<Response> {
   const stale = new Date(Date.now() - STALE_MS).toISOString();
   const t = now();
   const sp = await env.DB.prepare(
@@ -1656,7 +1854,7 @@ route("POST", "/api/worker/claim", async (_req, env) => {
       episode: ep ? { id: ep.id, title: ep.title, size_bytes: ep.size_bytes, swap_speakers: ep.swap_speakers, show } : ep,
     },
   });
-}, true);
+}
 
 route("POST", "/api/worker/episodes/:id/reprocessed", async (_req, env, [id]) => {
   await getEpisode(env, id);
@@ -2065,6 +2263,39 @@ route("POST", "/api/worker/episodes/:id/edit/done", async (req, env, [id], ctx) 
 
 // ---------- entry ----------
 
+const READ_ONLY_MSG = "This demo account can't change anything.";
+
+function isReviewer(who: Identity, env: Env): boolean {
+  return !!env.REVIEW_CLIENT_ID && !who.email && who.commonName === env.REVIEW_CLIENT_ID;
+}
+
+/**
+ * Central scoping for the reviewer, applied before any route runs so new routes are closed by default:
+ * GET only; the episode list, /api/me, /api/shows, /api/settings, everything under the sample episode
+ * and the sample's clip video/poster. Anything else is refused.
+ */
+async function reviewerGate(req: Request, path: string, env: Env): Promise<Response | null> {
+  if (req.method !== "GET") return json({ error: READ_ONLY_MSG }, 403);
+  if (path === "/api/episodes" || path === "/api/me" || path === "/api/settings" || path === "/api/shows" || path.startsWith("/api/shows/")) return null;
+  const ep = /^\/api\/episodes\/([^/]+)(\/|$)/.exec(path);
+  if (ep) {
+    return env.REVIEW_EPISODE_ID && decodeURIComponent(ep[1]) === env.REVIEW_EPISODE_ID ? null : json({ error: "Episode not found" }, 404);
+  }
+  const clip = /^\/api\/clips\/([^/]+)\/(video|poster)$/.exec(path);
+  if (clip) {
+    const row = await env.DB.prepare("SELECT episode_id FROM clips WHERE id = ?").bind(decodeURIComponent(clip[1])).first<{ episode_id: string }>();
+    return row && env.REVIEW_EPISODE_ID && row.episode_id === env.REVIEW_EPISODE_ID ? null : json({ error: "Clip not found" }, 404);
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+/** Filters the episode list down to the sample, whatever the query was. */
+async function onlySample(res: Response, env: Env): Promise<Response> {
+  if (!res.ok) return res;
+  const data = (await res.json()) as { episodes?: { id: string }[] };
+  return json({ ...data, episodes: (data.episodes ?? []).filter((e) => !!env.REVIEW_EPISODE_ID && e.id === env.REVIEW_EPISODE_ID) });
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
@@ -2088,8 +2319,15 @@ export default {
             return json({ error: "Unauthorized" }, 401);
           }
         } else {
-          const denied = await checkAccess(req, env);
-          if (denied) return denied;
+          const who = await checkAccess(req, env);
+          if (who instanceof Response) return who;
+          if (isReviewer(who, env)) {
+            reviewers.add(req);
+            const blocked = await reviewerGate(req, url.pathname, env);
+            if (blocked) return blocked;
+            const res = await r.h(req, env, m.slice(1).map(decodeURIComponent), ctx);
+            return url.pathname === "/api/episodes" ? await onlySample(res, env) : res;
+          }
         }
         return await r.h(req, env, m.slice(1).map(decodeURIComponent), ctx);
       }
@@ -2099,5 +2337,9 @@ export default {
       console.error(e);
       return json({ error: "Internal error" }, 500);
     }
+  },
+  async scheduled(_ev: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const r = await reconcile(env, undefined, { maxPages: 500 });
+    if (!r) console.error("reconcile: bucket listing too large to finish");
   },
 } satisfies ExportedHandler<Env>;

@@ -18,6 +18,8 @@ final class LocalStore: @unchecked Sendable {
     private struct Snapshot: Codable {
         var assets: [String: String] = [:]
         var pending: PendingUpload?
+        /// Episodes whose "how long would this have taken before" question was already shown.
+        var capcutAsked: [String]?
     }
 
     private let lock = NSLock()
@@ -67,6 +69,19 @@ final class LocalStore: @unchecked Sendable {
     func removeEpisode(_ id: String) {
         lock.lock(); defer { lock.unlock() }
         snapshot.assets[id] = nil
+        persistLocked()
+    }
+
+    func capcutAsked(forEpisode id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return snapshot.capcutAsked?.contains(id) ?? false
+    }
+
+    func setCapcutAsked(forEpisode id: String) {
+        lock.lock(); defer { lock.unlock() }
+        var list: [String] = snapshot.capcutAsked ?? []
+        if !list.contains(id) { list.append(id) }
+        snapshot.capcutAsked = list
         persistLocked()
     }
 

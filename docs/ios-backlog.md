@@ -80,7 +80,7 @@ Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target 
 | --- | --- | --- | --- | --- | --- |
 | A | **Get on Tiff's phone** | 1 (incl. PR 19 test-pass fixes), 1b, 2, 3 | 15 + unlocks all | ~3 d + DK's TestFlight steps | Nothing saves a minute until she uses it on a real episode. Item 2 replaces the guessed time split; item 3 makes the full episode usable for Spotify. |
 | B | **Faster full-episode edit** | 4, 5, 7, P9 | ~95 | ~8 d | The biggest chunk of her 4 h is listening through the hour to cut. Build 4 first; 5 and P9 make most cuts safe to apply silently; 7 catches restarts. |
-| C | **Reels out the door** | 6, 10, P11 (= Proposed B) | ~27 | ~4 d | All app-side, high confidence: batch export in the background, Share to Reels with the caption ready, safe-zone overlay. |
+| C | **Reels out the door** | 6, 10, P11 (= Proposed B) | ~27 | ~4 d | All app-side, high confidence: batch export in the background, Share to Reels with the caption ready, safe-zone overlay. **Built 2026-12-14: task 23, PR 28.** |
 | D | **Show memory** | 8 (= P7), P5, P6 | ~14 | ~2–3 d | Three small changes on the same show-profile and prompt plumbing: fix a name once, the show's voice in prompts, never re-suggest a posted moment. Can run beside B (different files). |
 | E | **Reels v2** | 14 = P1, P2, P3, P8, plus P4 (= Proposed A) | ~15–20 | ~5 d | Fewer trims and rejects: multi-range Reels, picking rules, cold-open hook, keep overlapping picks, laughter as a signal (P4 also feeds item 5's tiers). Medium confidence, so after the surer wins. |
 | F | **One editor (Descript-style)** | 12, 9 | ~25 | ~6 d | One transcript editor for script, full episode and clips, with "Make a Reel" from any selection. The consumer feel DK wants; build it before 9 so 9 lands in it. |
@@ -88,6 +88,8 @@ Ranked by DK's rule: minutes cut from Tiff's ~4 h edit of a 1 h episode (target 
 | H | **Public release readiness** | 16, 17, 19, 13 | 0 | ~2–3 wk | Accounts, new-show onboarding, App Store requirements, and a Live Activity so waiting doesn't look stuck. After G, since accounts sit on the backend contract. |
 
 **Parked until Tiff asks or data says so:** 11 (host levels: ask Tiff whether she rides levels today), P10 (inset layout, a look not a time saving). Web leftovers in `docs/backlog.md` (6, 8, 14, 15, 16) only matter if she stays on the web app; 8 is covered on the phone by item 13.
+
+**Later (DK, 2026-12-14):** migrate to a fresh public repo with clean history. The repo went public with history as is, and one old commit still has DK's personal email. A history rewrite can't reach GitHub's saved PR copies, so only a new repo fully removes it. Keep this one private as the archive; open PRs, the OptiPlex checkout and the project's repo setting move to the new one.
 
 **What moves the order.** Item 2's numbers: if Reels take more of the 4 h than assumed, C and E move ahead of B. A public launch date moves G and H up, but not ahead of A.
 

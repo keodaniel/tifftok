@@ -15,6 +15,8 @@ struct ScriptReviewView: View {
     @State private var showFeedback = false
     @State private var feedback = ""
     @State private var confirmApprove = false
+    @State private var editing = false
+    @StateObject private var noPlayback = EditorPlayback(player: nil)
 
     init(episodeId: String, bundleWords: [Word]?, onFinished: @escaping () -> Void = {}) {
         self.episodeId = episodeId
@@ -39,12 +41,42 @@ struct ScriptReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load(id: episodeId, auth: auth) }
         .onDisappear { model.stopPolling() }
+        .measuresEditTime(.script, episodeId: episodeId)
         .sheet(isPresented: $showFeedback) { feedbackSheet }
-        .confirmationDialog("Approve this script?", isPresented: $confirmApprove, titleVisibility: .visible) {
-            Button("Approve") { Task { await approve() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(approveSummary)
+        .fullScreenCover(isPresented: $editing) { editorScreen.environmentObject(auth) }
+        // A centered alert (a confirmation dialog pops out of the scroll view on iOS 26). It sits on a clear
+        // background view so its light tint keeps the buttons readable without tinting the screen.
+        .background {
+            Color.clear
+                .alert(approveTitle, isPresented: $confirmApprove) {
+                    if model.script?.aiStepFailed == true {
+                        Button("Try the AI again") { Task { await retryAI() } }
+                        Button("Approve anyway") { Task { await approve() } }
+                    } else {
+                        Button("Approve") { Task { await approve() } }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(approveMessage)
+                }
+                .tint(Theme.alertTint)
+        }
+    }
+
+    private var approveTitle: String {
+        model.script?.aiStepFailed == true ? "The AI step didn't finish" : "Approve this script?"
+    }
+
+    private var approveMessage: String {
+        if model.script?.aiStepFailed == true {
+            return "There are no Reels and no off-topic sections to cut yet. Approving now makes the full episode with filler cuts only and no Reels."
+        }
+        return approveSummary
+    }
+
+    private func retryAI() async {
+        if await model.revise("The last attempt didn't finish. Write the full script again.", episodeId: episodeId, auth: auth) {
+            onFinished()
         }
     }
 
@@ -70,6 +102,7 @@ struct ScriptReviewView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     titleSection(script)
+                    yourCallSection(script)
                     reelsSection(script)
                     transcriptSection(script)
                     chaptersSection(script)
@@ -132,27 +165,133 @@ struct ScriptReviewView: View {
     }
 
     private func transcriptSection(_ script: ScriptDoc) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Transcript").font(.headline)
-            if model.canEdit && !script.tangents.isEmpty {
-                Text("Struck-through sections will be cut. Tap one to keep it or cut it.")
-                    .font(.caption).foregroundStyle(Theme.secondaryText)
-            }
-            if model.rows.isEmpty {
-                Text(model.transcriptMissing ? "The transcript isn't available." : "Loading the transcript…")
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Transcript", systemImage: "text.alignleft").font(.headline)
+            let sure = script.tangents.filter { !$0.ask }
+            if script.tangents.isEmpty {
+                Text("The AI didn't find anything off-topic to cut.")
                     .font(.subheadline).foregroundStyle(Theme.secondaryText)
-                ForEach(script.tangents) { t in
-                    tangentLabel(t)
+            } else if !sure.isEmpty {
+                Text(sure.count == 1 ? "The AI suggests cutting 1 off-topic section. Tap it to keep it."
+                     : "The AI suggests cutting \(sure.count) off-topic sections. Tap one to keep it.")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                ForEach(sure) { t in tangentLabel(t) }
+            }
+            Button { editing = true } label: {
+                HStack {
+                    Image(systemName: "text.cursor")
+                    Text(model.canEdit ? "Read and edit the transcript" : "Read the transcript")
                 }
-            } else {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(model.rows) { row in
-                        transcriptRow(row)
-                    }
-                }
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(model.document.isEmpty)
+            .opacity(model.document.isEmpty ? 0.5 : 1)
+            .accessibilityIdentifier("openScriptEditor")
+            if model.document.isEmpty {
+                Text(model.transcriptMissing ? "The transcript isn't available." : "Loading the transcript…")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    /// The script's transcript in the shared editor: struck-through sections are cut, green ones kept.
+    private var editorScreen: some View {
+        NavigationStack {
+            TranscriptEditor(
+                document: model.document,
+                styleVersion: model.styleVersion,
+                look: { model.look($0) },
+                actions: { model.actions(for: $0, episodeId: episodeId, auth: auth) },
+                playback: noPlayback,
+                undo: model.canEdit ? EditorUndo(
+                    canUndo: model.history.canUndo, canRedo: model.history.canRedo,
+                    undo: { Task { await model.undo(episodeId: episodeId, auth: auth) } },
+                    redo: { Task { await model.redo(episodeId: episodeId, auth: auth) } }) : nil,
+                onTapToken: { _ in },
+                selectionNote: { model.selectionNote(for: $0) ?? "" })
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("Transcript")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { editing = false }.accessibilityIdentifier("editorDone")
+                }
+            }
+            .toolbarBackground(Theme.card, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+        }
+        .preferredColorScheme(.dark)
+        .readOnlyToast()
+    }
+
+    /// Off-topic stretches in the middle that are the producer's call (task 26): side chat, inside jokes,
+    /// private details, plugs and heated moments. Each asks "keep it?" with the AI's reason and two buttons.
+    @ViewBuilder
+    private func yourCallSection(_ script: ScriptDoc) -> some View {
+        let calls = script.tangents.filter(\.ask)
+        if !calls.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Your call", systemImage: "questionmark.bubble").font(.headline)
+                Text(calls.count == 1 ? "This part may be off-topic. Keep it in the episode or cut it?"
+                     : "These \(calls.count) parts may be off-topic. Keep each one in the episode or cut it?")
+                    .font(.caption).foregroundStyle(Theme.secondaryText)
+                ForEach(calls) { t in
+                    callRow(t)
+                    if t.id != calls.last?.id { Divider().overlay(Color.white.opacity(0.08)) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+            .accessibilityIdentifier("scriptYourCall")
+        }
+    }
+
+    private func callRow(_ t: ScriptTangent) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(formatDuration(t.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.highlight)
+                Text(t.label).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Text(formatDuration(t.end - t.start)).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondaryText)
+            }
+            if let kind = t.flagText {
+                Text(t.unsure ? "\(kind), the AI isn't sure" : kind).font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            }
+            if !t.reason.isEmpty {
+                Text(t.reason).font(.caption).foregroundStyle(Theme.secondaryText)
+            }
+            HStack(spacing: 10) {
+                choiceButton("Keep it", icon: "checkmark.circle", on: !t.isCut, tint: Theme.alertTint) {
+                    if t.isCut { Task { await model.toggle(t.id, episodeId: episodeId, auth: auth) } }
+                }
+                .accessibilityIdentifier("callKeep-\(t.id)")
+                choiceButton("Cut it", icon: "scissors", on: t.isCut, tint: .red) {
+                    if !t.isCut { Task { await model.toggle(t.id, episodeId: episodeId, auth: auth) } }
+                }
+                .accessibilityIdentifier("callCut-\(t.id)")
+            }
+            .disabled(!model.canEdit)
+        }
+    }
+
+    private func choiceButton(_ title: String, icon: String, on: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: on ? icon : "circle")
+                .font(.caption.weight(.bold))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .foregroundStyle(on ? Color.black : Color.white)
+                .background(on ? tint : Color.white.opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func tangentLabel(_ t: ScriptTangent) -> some View {
@@ -161,7 +300,7 @@ struct ScriptReviewView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: t.isCut ? "scissors" : "checkmark.circle")
-                Text("\(formatDuration(t.start)) \(t.topic)")
+                Text("\(formatDuration(t.start)) \(t.label)")
                     .strikethrough(t.isCut)
                 Spacer(minLength: 0)
                 Text(t.isCut ? "Cut" : "Keep").font(.caption.weight(.bold))
@@ -171,41 +310,6 @@ struct ScriptReviewView: View {
         }
         .buttonStyle(.plain)
         .disabled(!model.canEdit)
-    }
-
-    @ViewBuilder private func transcriptRow(_ row: ScriptRow) -> some View {
-        let tangent = model.tangent(row.tangentId)
-        let cut = tangent?.isCut ?? false
-        VStack(alignment: .leading, spacing: 4) {
-            if row.startsTangent, let tangent {
-                tangentLabel(tangent)
-                if !tangent.reason.isEmpty {
-                    Text(tangent.reason).font(.caption2).foregroundStyle(Theme.secondaryText)
-                }
-            }
-            HStack(alignment: .top, spacing: 8) {
-                Text(formatDuration(row.paragraph.start))
-                    .font(.caption2.monospacedDigit()).foregroundStyle(Theme.secondaryText)
-                    .frame(width: 44, alignment: .leading)
-                Text(row.paragraph.text)
-                    .font(.subheadline)
-                    .strikethrough(cut)
-                    .foregroundStyle(cut ? Color.white.opacity(0.4) : Color.white)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                if let tangent, model.canEdit {
-                    Task { await model.toggle(tangent.id, episodeId: episodeId, auth: auth) }
-                }
-            }
-        }
-        .padding(.leading, tangent == nil ? 0 : 8)
-        .overlay(alignment: .leading) {
-            if tangent != nil {
-                Rectangle().fill(cut ? Color.red.opacity(0.6) : Theme.highlight.opacity(0.6)).frame(width: 2)
-            }
-        }
     }
 
     private func chaptersSection(_ script: ScriptDoc) -> some View {
@@ -230,9 +334,23 @@ struct ScriptReviewView: View {
     // MARK: Actions
 
     private var actionBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.canEdit, model.script?.aiStepFailed == true {
+                Label("The AI step didn't finish, so nothing is proposed yet. Tap Approve to try it again or go on without it.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+                    .accessibilityIdentifier("scriptAIFailed")
+            }
+            actionButtons
+        }
+        .padding(16)
+        .background(.ultraThinMaterial)
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 12) {
             if model.canEdit {
-                Button { showFeedback = true } label: {
+                Button { if !auth.blockedByReadOnly() { showFeedback = true } } label: {
                     Label("Ask for changes", systemImage: "text.bubble")
                         .font(.subheadline.weight(.semibold))
                         .padding(.vertical, 14).padding(.horizontal, 14)
@@ -240,7 +358,7 @@ struct ScriptReviewView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("scriptFeedback")
-                Button { confirmApprove = true } label: {
+                Button { if !auth.blockedByReadOnly() { confirmApprove = true } } label: {
                     if model.busy { ProgressView() } else { Label("Approve", systemImage: "checkmark.circle.fill") }
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -252,8 +370,6 @@ struct ScriptReviewView: View {
                     .padding(.vertical, 14)
             }
         }
-        .padding(16)
-        .background(.ultraThinMaterial)
     }
 
     private var feedbackSheet: some View {

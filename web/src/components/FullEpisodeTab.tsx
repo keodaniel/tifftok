@@ -25,7 +25,7 @@ const WAITING: Status[] = ['uploading', 'queued', 'processing', 'waiting_setup']
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export default function FullEpisodeTab({ id, episodeStatus, showId }: { id: string; episodeStatus?: Status; showId?: string }) {
+export default function FullEpisodeTab({ id, episodeStatus, showId, sourceMissing = false }: { id: string; episodeStatus?: Status; showId?: string; sourceMissing?: boolean }) {
   const [info, setInfo] = useState<EditInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
@@ -83,7 +83,11 @@ export default function FullEpisodeTab({ id, episodeStatus, showId }: { id: stri
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
       {!info && !err && <p className="muted">Loading…</p>}
 
-      {status === 'none' && (
+      {status === 'none' && sourceMissing && (
+        <p className="muted">The full episode can't be made because the original recording was deleted.</p>
+      )}
+
+      {status === 'none' && !sourceMissing && (
         <section className="card fe-intro" aria-labelledby="fe-intro-h">
           <h2 id="fe-intro-h" className="flush">Full episode</h2>
           <p>
@@ -103,14 +107,14 @@ export default function FullEpisodeTab({ id, episodeStatus, showId }: { id: stri
         <div className="card error-card" role="alert">
           <h2>The full episode failed</h2>
           <p>{info?.error || 'Something went wrong.'}</p>
-          <button className="btn btn-primary" onClick={() => start()} disabled={retrying}>
+          <button className="btn btn-primary" onClick={() => start()} disabled={retrying || sourceMissing}>
             {retrying ? 'Starting…' : 'Try again'}
           </button>
         </div>
       )}
 
       {info && status === 'ready' && (
-        <ReadyView key={info.generation} id={id} showId={showId} info={info} onRerender={() => setTick((t) => t + 1)} onStart={start} setErr={setErr} />
+        <ReadyView key={info.generation} id={id} showId={showId} info={info} sourceMissing={sourceMissing} onRerender={() => setTick((t) => t + 1)} onStart={start} setErr={setErr} />
       )}
     </>
   );
@@ -140,8 +144,9 @@ function Progress({ info }: { info: EditInfo }) {
 }
 
 function ReadyView({
-  id, showId, info, onRerender, onStart, setErr,
+  id, showId, info, sourceMissing, onRerender, onStart, setErr,
 }: {
+  sourceMissing: boolean;
   id: string;
   showId?: string;
   info: EditInfo;
@@ -175,11 +180,12 @@ function ReadyView({
           info={info}
           videoRef={videoRef}
           onRerender={onRerender}
+          sourceMissing={sourceMissing}
           setErr={setErr}
         />
       )}
       {info.meta && <MetaEditor id={id} meta={info.meta} duration={duration} setErr={setErr} />}
-      <More onStart={onStart} current={info.profile} />
+      {!sourceMissing && <More onStart={onStart} current={info.profile} />}
     </>
   );
 }
@@ -350,8 +356,9 @@ function MetaEditor({
 }
 
 function CutsView({
-  id, showId, info, videoRef, onRerender, setErr,
+  id, showId, info, videoRef, onRerender, sourceMissing, setErr,
 }: {
+  sourceMissing: boolean;
   id: string;
   showId?: string;
   info: EditInfo;
@@ -516,10 +523,10 @@ function CutsView({
       {changed > 0 && (
         <div className="sticky-bar" role="region" aria-label="Re-render">
           <span>{restoreNote(changed)}</span>
-          <button className="btn btn-primary" onClick={rerender} disabled={busy}>
+          <button className="btn btn-primary" onClick={rerender} disabled={busy || sourceMissing}>
             {busy ? 'Starting…' : 'Re-render'}
           </button>
-          <p className="small muted">Only the changed parts are re-rendered. A few minutes.</p>
+          <p className="small muted">{sourceMissing ? 'Needs the original recording, which was deleted.' : 'Only the changed parts are re-rendered. A few minutes.'}</p>
         </div>
       )}
     </section>

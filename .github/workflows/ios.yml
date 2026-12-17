@@ -2,6 +2,7 @@ name: iOS
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"
@@ -10,6 +11,7 @@ on:
     paths:
       - "ios/**"
       - ".github/workflows/ios.yml"
+  workflow_dispatch:
 
 concurrency:
   group: ios-${{ github.ref }}
@@ -44,9 +46,12 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || { grep -E "error:" -A3 build.log | head -150; tail -30 build.log; exit 1; }
           tail -20 build.log
 
+  # The simulator suite takes ~40 macOS minutes (billed at 10x on a private repo), so it runs
+  # only on request: the "Run workflow" button, or a PR labelled "ui-tests".
   ui-tests:
-    runs-on: macos-26
-    timeout-minutes: 45
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ui-tests')
+    runs-on: macos-15-intel   # macos-26 (arm64) had no free runner on 2026-12-15; Intel runners did
+    timeout-minutes: 90   # the suite outgrew 45 min (PRs 25 and 28 both hit it, 2026-12-14)
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +96,7 @@ jobs:
           xcodebuild test -project TiffTok.xcodeproj -scheme TiffTok \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/R.xcresult" \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "Test Case|Test Suite|PERF|error:|\*\* TEST" || true
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep --line-buffered -E "Test Case|Test Suite|PERF|PODCAST_|error:|\*\* TEST" || true
           # tee ran inside a pipe; the real status comes from the log
           if grep -q "\*\* TEST FAILED \*\*" "$RUNNER_TEMP/xcodebuild.log"; then exit 1; fi
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"

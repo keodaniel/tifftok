@@ -13,6 +13,21 @@ export interface Tangent {
   topic: string;
   reason: string;
   decision: TangentDecision;
+  /** Task 26: why it's off-topic (side_chat, plug, …; pre_show/post_show for the trims). */
+  flag?: string;
+  /** The producer's call: shown as a question. */
+  ask?: boolean;
+  /** "start"/"end": the trim before the show starts or after it ends. */
+  edge?: 'start' | 'end';
+  unsure?: boolean;
+}
+
+/** The heading word for a tangent: the trims and the producer's calls read differently from plain cuts. */
+export function tangentKind(t: Tangent): string {
+  if (t.edge === 'start') return 'Before the show starts';
+  if (t.edge === 'end') return 'After the show ends';
+  if (t.ask) return t.unsure ? 'Your call (the AI isn’t sure)' : 'Your call: keep this?';
+  return 'Off-topic';
 }
 
 export interface Reel {

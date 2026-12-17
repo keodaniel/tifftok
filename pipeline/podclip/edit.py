@@ -94,16 +94,32 @@ def save(edit: dict, path: str | Path) -> None:
     path.write_text(json.dumps(edit, indent=1))
 
 
-def load_overrides(path: str | Path) -> set[str]:
-    """`work/edit_overrides.json`: {"restored": ["c1a2b3c4", ...]}. Missing file = nothing restored."""
+def _overrides(path: str | Path) -> dict:
     p = Path(path)
     if not p.is_file():
-        return set()
+        return {}
     data = json.loads(p.read_text())
-    return {str(x) for x in data.get("restored", [])}
+    return data if isinstance(data, dict) else {}
 
 
-def save_overrides(restored: set[str] | list[str], path: str | Path) -> None:
+def load_overrides(path: str | Path) -> set[str]:
+    """`work/edit_overrides.json`: {"restored": ["c1a2b3c4", ...], "added": [...]}. Missing file = nothing restored."""
+    return {str(x) for x in _overrides(path).get("restored", [])}
+
+
+def load_added(path: str | Path) -> list[dict]:
+    """Manual cuts from the same file: [{"id", "start", "end"}, ...]; older files without "added" give []."""
+    out = []
+    for m in _overrides(path).get("added", []) or []:
+        try:
+            out.append({"id": str(m["id"]), "start": float(m["start"]), "end": float(m["end"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def save_overrides(restored: set[str] | list[str], path: str | Path, added: list[dict] | None = None) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"restored": sorted(set(restored))}, indent=1))
+    p.write_text(json.dumps({"restored": sorted(set(restored)),
+                             "added": [{"id": m["id"], "start": m["start"], "end": m["end"]} for m in added or []]}, indent=1))

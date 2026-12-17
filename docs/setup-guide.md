@@ -72,7 +72,7 @@ Keep a scratch note of the values marked 📝; later steps need them.
 3. Create a service token for the OptiPlex: Access → Service credentials → Service Tokens → Create. 📝 Copy the **Client ID** and **Client Secret** now (the secret is shown once).
 4. Back on the application, add Policy 2, action **Service Auth**, include **Service Token** → the one you just made.
 5. On the application's overview, 📝 copy the **Application Audience (AUD) Tag**. Your team domain is `https://<team-name>.cloudflareaccess.com`.
-6. In `worker/wrangler.jsonc` set `"ACCESS_TEAM_DOMAIN"` and `"ACCESS_AUD"` to those two values, then `npx wrangler deploy` again.
+6. Copy `worker/.deploy.env.example` to `~/.config/tifftok/deploy.env` and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` to those two values (they stay out of the public repo), then deploy again with `cd worker && ./scripts/deploy.sh`.
 
 ✅ **Check:** open the app URL on your phone. You get Cloudflare's login page, a code by email, then "Podclip" with an **Upload a video** button. Try in a private window with an email not on the list: it should be refused.
 
@@ -113,13 +113,13 @@ If the build fails, send me its last 30 lines: this is its first real build.
 
 **Push** (iPhone, from the Home Screen app):
 1. On your PC in `worker/`: `node scripts/vapid.mjs`. It prints two keys.
-2. Put `VAPID_PUBLIC_KEY` in `wrangler.jsonc`, set `VAPID_SUBJECT` to `mailto:` + your email, and store the private key: `npx wrangler secret put VAPID_PRIVATE_KEY`.
-3. `npx wrangler deploy`.
+2. Put `VAPID_PUBLIC_KEY` in `wrangler.jsonc`, set `VAPID_SUBJECT` to `mailto:` + your email in `~/.config/tifftok/deploy.env` (private, not the repo), and store the private key: `npx wrangler secret put VAPID_PRIVATE_KEY`.
+3. `./scripts/deploy.sh`.
 
 **Email** (when clips are ready or processing fails):
 1. Dashboard → your domain → Email → Email Routing → enable. Under Destination addresses add yours and Tiff's; each of you clicks the verification link. Email only goes to verified addresses.
-2. In `wrangler.jsonc` set `NOTIFY_EMAILS` (both addresses, comma-separated), `NOTIFY_FROM` (e.g. `clips@tanktiff.com`), `APP_URL` (your app URL), and uncomment the `send_email` line.
-3. `npx wrangler deploy`.
+2. In `~/.config/tifftok/deploy.env` set `NOTIFY_EMAILS` (both addresses, comma-separated; private, not the repo). In `wrangler.jsonc` set `NOTIFY_FROM` (e.g. `clips@tanktiff.com`) and `APP_URL` (your app URL), and uncomment the `send_email` line.
+3. `./scripts/deploy.sh`.
 
 ✅ **Check:** see Part F test 1, step 7.
 
@@ -204,7 +204,7 @@ Milestone 1 is done when she accepts the style on five clips from one real episo
 
 ## Day to day
 
-- **Update after new code:** on the PC: `git pull`, `cd web && npm run build`, `cd ../worker && npx wrangler d1 migrations apply tifftok --remote && npx wrangler deploy`. On the OptiPlex: `git pull && cd server && docker compose up -d --build`.
+- **Update after new code:** on the PC: `git pull`, `cd web && npm run build`, `cd ../worker && npx wrangler d1 migrations apply tifftok --remote && ./scripts/deploy.sh`. On the OptiPlex: `git pull && cd server && docker compose up -d --build`.
 - **Where things live:** uploads and clips in R2 (`tifftok` bucket); episode working files on the OptiPlex in `server/data/<episode-id>/`.
 - **Storage:** nothing is deleted automatically yet. Each upload stays in R2 (about 350 MB per minute of 4K) and in `server/data/`. Delete old ones by hand for now (R2 dashboard, and the folder on the OptiPlex).
 - **Limits for now:** videos up to 10 minutes; 1–3 clips of 20–60 s (`CLIP_COUNT`, `CLIP_MIN`, `CLIP_MAX` in `.env`).

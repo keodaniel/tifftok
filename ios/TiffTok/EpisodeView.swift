@@ -10,12 +10,16 @@ final class EpisodeModel: ObservableObject {
     @Published var bundleNotReady = false
     /// The first load has finished (successfully or not); until then the screen shows placeholders.
     @Published var loaded = false
+    /// Seconds already sent to the server when `detail` was fetched (so the time line doesn't count them twice).
+    var sentAtLoad: Double = 0
 
     func load(id: String, auth: AuthStore) async {
         let api = auth.makeClient()
         defer { loaded = true }
         do {
+            let sentBefore: Double = EditTimer.shared.sentSeconds(episodeId: id)
             detail = try await api.episode(id)
+            sentAtLoad = sentBefore
             errorMessage = nil
         } catch is CancellationError {
             return
@@ -55,12 +59,15 @@ struct EpisodeView: View {
     @State private var confirmDelete = false
     @State private var actionError: String?
     @State private var actionBusy = false
+    @ObservedObject private var editTimer = EditTimer.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var isAudio: Bool { (model.detail?.episode.sourceKind ?? summary.sourceKind) == "audio" }
+    /// The original recording is gone: only actions that re-read it are blocked.
+    private var sourceMissing: Bool { model.detail?.episode.sourceMissing ?? summary.sourceMissing }
     private var setupStatus: String? { model.detail?.episode.setupStatus ?? summary.setupStatus }
-    private var needsSpeakerCheck: Bool { SetupStatus.needsCheck(setupStatus) }
+    private var needsSpeakerCheck: Bool { !sourceMissing && SetupStatus.needsCheck(setupStatus) }
 
     private var showId: String? { model.detail?.episode.showId ?? summary.showId }
     private var hostNames: HostNames { auth.hostNames(forShow: showId) }
@@ -110,6 +117,22 @@ struct EpisodeView: View {
         }
     }
 
+    @ViewBuilder private var sourceNotice: some View {
+        if sourceMissing {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "externaldrive.badge.xmark").font(.title3).foregroundStyle(Theme.highlight)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Original recording deleted").font(.headline)
+                    Text("Your finished clips are kept. Making new clips or the full episode needs the original recording.")
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        }
+    }
+
     private var reprocessTitle: String {
         switch reprocessMode {
         case "clips": return "Pick new clips?"
@@ -142,6 +165,11 @@ struct EpisodeView: View {
         }
     }
 
+    private func askReprocess(_ mode: String) {
+        if auth.blockedByReadOnly() { return }
+        reprocessMode = mode
+    }
+
     private func reload() {
         Task { await model.load(id: summary.id, auth: auth) }
     }
@@ -150,18 +178,24 @@ struct EpisodeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button("Rename", systemImage: "pencil") {
+                    if auth.blockedByReadOnly() { return }
                     renameText = model.detail?.episode.title ?? summary.title
                     showRename = true
                 }
-                Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
+                if !sourceMissing {
+                    Button("Check speakers", systemImage: "person.2.crop.square.stack") { showSetup = true }
+                }
                 Menu("Run again", systemImage: "arrow.clockwise") {
-                    Button("Pick new clips") { reprocessMode = "clips" }
-                    Button("Start over") { reprocessMode = "full" }
+                    Button("Pick new clips") { askReprocess("clips") }
+                    Button("Start over") { askReprocess("full") }
                     if !isAudio {
-                        Button("Re-render clips") { reprocessMode = "render" }
+                        Button("Re-render clips") { askReprocess("render") }
                     }
                 }
-                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                .disabled(sourceMissing)
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    if !auth.blockedByReadOnly() { confirmDelete = true }
+                }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -208,11 +242,13 @@ struct EpisodeView: View {
                     if let message = model.errorMessage {
                         ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
                     }
+                    sourceNotice
                     scriptBanner
                     speakerCheck
                     ClipFeedView(episodeId: summary.id, assetId: assetId, bundle: bundle,
                                  serverClips: model.detail?.clips ?? [],
-                                 style: auth.captionStyle(forShow: showId))
+                                 style: auth.captionStyle(forShow: showId),
+                                 showName: auth.show(id: showId)?.name ?? "")
                         .id(summary.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -304,7 +340,23 @@ struct EpisodeView: View {
                     Text(formatDuration(d)).font(.caption).foregroundStyle(Theme.secondaryText)
                 }
             }
+            if let line = timeSpentLine {
+                Label(line, systemImage: "clock")
+                    .font(.footnote).foregroundStyle(Theme.secondaryText)
+                    .accessibilityIdentifier("timeSpent")
+            }
         }
+    }
+
+    /// "You've spent 34 min on this episode" once the total is at least a minute.
+    private var timeSpentLine: String? {
+        guard EditTimer.enabled, !auth.readOnly, let episode = model.detail?.episode else { return nil }
+        _ = editTimer.revision
+        let server: Double = episode.totalEditSeconds
+        let sentSince: Double = max(0, editTimer.sentSeconds(episodeId: summary.id) - model.sentAtLoad)
+        let waiting: Double = editTimer.unsentSeconds(episodeId: summary.id)
+        let total: Double = server + sentSince + waiting
+        return EditTimeText.line(seconds: total)
     }
 
     /// Everything under the header: placeholders, a failure, a progress state, or the tabs.
@@ -314,7 +366,8 @@ struct EpisodeView: View {
         } else if model.detail == nil, let message = model.errorMessage {
             ErrorState(title: "Couldn't load this episode", message: message,
                        retry: { reload() }, messageIdentifier: "episodeError", retryIdentifier: "episodeRetry")
-        } else if isFailed {
+        } else if isFailed && !sourceMissing {
+            // With the original deleted, "Try again" can't work: show the kept clips and the notice instead.
             failedState
         } else {
             tabbedContent
@@ -326,6 +379,7 @@ struct EpisodeView: View {
         if let message = model.errorMessage {
             ErrorBanner(message: message, dismiss: { model.errorMessage = nil }, identifier: "episodeError")
         }
+        sourceNotice
         scriptBanner
         speakerCheck
         if !model.loaded {
@@ -345,14 +399,14 @@ struct EpisodeView: View {
             Text(StatusInfo.failureMessage(model.detail?.episode.error ?? summary.error))
                 .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
                 .accessibilityIdentifier("failedMessage")
-            Button { reprocessMode = "full" } label: {
+            Button { askReprocess("full") } label: {
                 Label("Try again", systemImage: "arrow.clockwise")
             }
             .buttonStyle(PrimaryButtonStyle())
             .disabled(actionBusy)
             .padding(.top, 6)
             .accessibilityIdentifier("failedRetry")
-            Button("Delete", role: .destructive) { confirmDelete = true }
+            Button("Delete", role: .destructive) { if !auth.blockedByReadOnly() { confirmDelete = true } }
                 .font(.subheadline.weight(.semibold))
                 .disabled(actionBusy)
                 .accessibilityIdentifier("failedDelete")
@@ -376,7 +430,7 @@ struct EpisodeView: View {
     @ViewBuilder private var fullTab: some View {
         if isAudio, let bundle = model.bundle {
             FullEpisodeView(episodeId: summary.id, assetId: assetId, bundle: bundle, showId: showId,
-                            names: hostNames)
+                            names: hostNames, onClipsChanged: { reload() })
                 .id(summary.id)
         } else if isAudio && model.bundleNotReady {
             if needsScriptReview {

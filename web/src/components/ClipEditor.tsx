@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../styles/editor.css';
+import { SOURCE_GONE_SHORT } from '../sourceMissing';
 import {
   addGlossaryEntry, clipVideoUrl, getEpisode, getSetup, getTranscript, patchClip, renderClip,
   type Clip, type ColdOpen, type Episode, type Layout, type Word,
@@ -15,6 +16,7 @@ import { upsertShow, useShow } from '../shows';
 import PostedControl from './PostedControl';
 import '../styles/memory.css';
 import { LAYOUT_NAMES, mmssd } from '../format';
+import ReelsOverlay, { ReelsToggle, useReelsOverlay } from './ReelsOverlay';
 
 const LAYOUTS: Layout[] = ['active_speaker', 'split', 'wide'];
 const LAYOUT_SHORT: Record<Layout, string> = { active_speaker: 'Active', split: 'Split', wide: 'Wide' };
@@ -40,6 +42,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const [captionState, setCaptionState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sheet, setSheet] = useState<ClipWord | null>(null);
   const show = useShow(episode?.show_id);
+  const [igView, setIgView] = useReelsOverlay();
   const [who, setWho] = useState<{ voices?: Record<string, string>; swap: number }>({ swap: 0 });
   const [busy, setBusy] = useState(false);
   const [offer, setOffer] = useState<(GlossaryEntry & { state: 'ask' | 'saving' | 'done'; msg?: string }) | null>(null);
@@ -126,6 +129,8 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
   const dirty = !!original && isRenderDirty(original, draft);
   const locked = isRendering || busy;
   const audio = episode?.source_kind === 'audio';
+  // audio clips render on the phone, so only server renders need the original
+  const noSource = !!episode?.source_missing && !audio;
 
   const cws = useMemo(() => (words ? clipWords(words, start, end, overrides) : []), [words, start, end, overrides]);
   const ctx = useMemo(() => (words ? contextWords(words, start, end, 15) : { before: [], after: [] }), [words, start, end]);
@@ -276,6 +281,7 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
           src={clipVideoUrl(clip.id, clip.version)}
           aria-label={clip.title || 'Clip video'}
         />
+        {igView && <ReelsOverlay />}
         {isRendering && (
           <div className="video-overlay" role="status">
             <span className="spinner" aria-hidden="true" />
@@ -283,11 +289,12 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
           </div>
         )}
       </div>}
+      {!audio && <ReelsToggle on={igView} onChange={setIgView} />}
 
       {failed && (
         <div className="card error-card ed-fail" role="alert">
           <p>Re-render failed: {clip.render_error || 'unknown error'}</p>
-          <button className="btn" onClick={retry} disabled={busy}>Try again</button>
+          <button className="btn" onClick={retry} disabled={busy || noSource}>Try again</button>
         </div>
       )}
       {err && <div className="card notice" role="alert"><p>{err}</p></div>}
@@ -431,10 +438,11 @@ export default function ClipEditor({ episodeId, clipId }: { episodeId: string; c
         </p>
       </div>
 
-      <button className="btn btn-primary btn-big ed-render" disabled={!dirty || locked} onClick={rerender}>
+      <button className="btn btn-primary btn-big ed-render" disabled={!dirty || locked || noSource} onClick={rerender}>
         {busy ? (audio ? 'Saving…' : 'Starting…') : isRendering ? 'Re-rendering…' : audio ? 'Save changes' : 'Save and re-render'}
       </button>
-      {!dirty && !isRendering && <p className="small muted ed-hint">Change the trim, layout, title or subtitles to {audio ? 'save' : 're-render'}.</p>}
+      {noSource && <p className="small muted ed-hint">{SOURCE_GONE_SHORT} Caption text changes are still saved.</p>}
+      {!noSource && !dirty && !isRendering && <p className="small muted ed-hint">Change the trim, layout, title or subtitles to {audio ? 'save' : 're-render'}.</p>}
 
       {sheet && (
         <WordSheet

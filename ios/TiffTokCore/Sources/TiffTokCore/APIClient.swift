@@ -174,6 +174,16 @@ public final class APIClient: @unchecked Sendable {
                           body: try JSONEncoder().encode(Body(decision: decision)), contentType: "application/json")
     }
 
+    /// Marks a Reel as posted (`postedAt` is ISO 8601), or clears it when nil.
+    public func markPosted(clipId: String, postedAt: String?) async throws {
+        if let postedAt {
+            _ = try await raw("POST", "/api/clips/\(clipId)/posted",
+                              body: try JSONEncoder().encode(["posted_at": postedAt]), contentType: "application/json")
+        } else {
+            _ = try await raw("DELETE", "/api/clips/\(clipId)/posted", body: nil, contentType: nil)
+        }
+    }
+
     /// Fields to change on the full-episode edit: meta, restored.
     public func patchEdit(_ id: String, fields: [String: JSONValue]) async throws {
         _ = try await raw("PATCH", "/api/episodes/\(id)/edit", body: try JSONEncoder().encode(fields), contentType: "application/json")
@@ -190,6 +200,29 @@ public final class APIClient: @unchecked Sendable {
         try await patchEdit(id, fields: ["restored": .array(ids)])
     }
 
+    /// Saves the full-episode decisions in one request: restored cut ids and the user's own cuts.
+    public func patchDecisions(_ id: String, _ d: EditDecisions) async throws {
+        let ids: [JSONValue] = d.restored.sorted().map { JSONValue.string($0) }
+        let added: [JSONValue] = d.added.map { m in
+            JSONValue.object(["id": .string(m.id), "start": .number(m.start), "end": .number(m.end)])
+        }
+        try await patchEdit(id, fields: ["restored": .array(ids), "added": .array(added)])
+    }
+
+    /// Makes a clip from a stretch of the transcript (task 24, "Make a Reel").
+    public func createClip(_ episodeId: String, start: Double, end: Double, title: String) async throws -> Clip {
+        struct Out: Decodable { let clip: Clip }
+        let body: [String: JSONValue] = ["start_s": .number(start), "end_s": .number(end), "title": .string(title)]
+        let out: Out = try await send("POST", "/api/episodes/\(episodeId)/clips", body: body)
+        return out.clip
+    }
+
+    /// Adds a Reel to a proposed script (made when the script is approved).
+    public func addScriptReel(_ episodeId: String, start: Double, end: Double, title: String) async throws -> ScriptInfo {
+        let reel: JSONValue = .object(["start": .number(start), "end": .number(end), "title": .string(title)])
+        return try await patchScript(episodeId, fields: ["add_reel": reel])
+    }
+
     /// Saves the edited title, summary, chapters. `base` is the stored meta object so other keys survive.
     public func patchMeta(_ id: String, meta: EpisodeMeta, base: [String: JSONValue]? = nil) async throws {
         try await patchEdit(id, fields: ["meta": JSONValue.metaObject(meta, base: base)])
@@ -203,6 +236,34 @@ public final class APIClient: @unchecked Sendable {
         } catch APIError.server(let status, _) where status == 404 {
             return nil
         }
+    }
+
+    // MARK: Review account, edit time
+
+    /// GET /api/me: who the server thinks this is. An older server without the route means an editor.
+    public func me() async throws -> Me {
+        do {
+            let me: Me = try await send("GET", "/api/me")
+            return me
+        } catch APIError.server(let status, _) where status == 404 {
+            return Me(role: "editor", readOnly: false)
+        }
+    }
+
+    /// Adds active seconds spent on one screen of an episode (0 < seconds <= 3600 per call).
+    public func addEditTime(_ id: String, screen: EditScreen, seconds: Double) async throws {
+        struct Body: Encodable { let screen: String; let seconds: Double }
+        _ = try await raw("POST", "/api/episodes/\(id)/edit-time",
+                          body: try JSONEncoder().encode(Body(screen: screen.rawValue, seconds: seconds)),
+                          contentType: "application/json")
+    }
+
+    /// Saves how long the user says the episode would have taken before (1 to 1440 minutes).
+    public func setCapcutMinutes(_ id: String, minutes: Int) async throws {
+        struct Body: Encodable { let capcut_minutes: Int }
+        _ = try await raw("PATCH", "/api/episodes/\(id)",
+                          body: try JSONEncoder().encode(Body(capcut_minutes: minutes)),
+                          contentType: "application/json")
     }
 
     // MARK: Script review, episode menu, push
@@ -300,7 +361,15 @@ public final class APIClient: @unchecked Sendable {
             throw APIError.unreachable
         }
         guard let http = resp as? HTTPURLResponse else { throw APIError.badResponse }
-        if http.statusCode == 401 || http.statusCode == 403 { throw APIError.signedOut }
+        if http.statusCode == 401 { throw APIError.signedOut }
+        if http.statusCode == 403 {
+            // The review account's refused writes answer 403 with a JSON message; Access's own 403 is HTML.
+            struct E: Decodable { let error: String }
+            if let e = try? decoder.decode(E.self, from: data) {
+                throw APIError.server(status: 403, message: e.error)
+            }
+            throw APIError.signedOut
+        }
         // Cloudflare Access answers an expired session with a redirect to an HTML login page.
         if let type = http.value(forHTTPHeaderField: "Content-Type"), type.contains("text/html"), http.statusCode < 300 {
             throw APIError.signedOut

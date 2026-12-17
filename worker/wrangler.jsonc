@@ -12,18 +12,22 @@
     }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "tifftok" }],
+  // Every 15 min: bring D1 in step with files deleted from R2 outside the app (task 21).
+  "triggers": { "crons": ["*/15 * * * *"] },
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  // Deployment-specific values (Access team and app, alert addresses) are NOT kept in this public
+  // file: scripts/deploy.sh passes them with --var from a private env file (see README, Deploy).
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "https://keo-auth.cloudflareaccess.com",
-    "ACCESS_AUD": "ddd47bda85986165e810057482211da69ae5c8276a0710274c71784d7fe40610",
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
     // Notifications (docs/tasks/05-notifications.md). VAPID_PRIVATE_KEY is a secret: `wrangler secret put VAPID_PRIVATE_KEY`.
     "VAPID_PUBLIC_KEY": "BGuwoCI_5axalRg8sqZhi_Y21dfheDRGa1v8Y0nDnQDNJpltMak-WfRzxiBCOOFE2spkJHX4x9A34xH3KXBwcos",
-    "VAPID_SUBJECT": "mailto:keodanielc@gmail.com",
-    "NOTIFY_EMAILS": "keodanielc@gmail.com", // comma list of verified Email Routing destination addresses
+    "VAPID_SUBJECT": "", // set at deploy, e.g. mailto:you@example.com
+    "NOTIFY_EMAILS": "", // set at deploy: comma list of verified Email Routing destination addresses
     "NOTIFY_FROM": "clips@tanktiff.com", // an address on the Email Routing domain, e.g. clips@yourdomain.com
     "APP_URL": "https://clips.tanktiff.com" // e.g. https://clips.yourdomain.com (links in emails)
   }

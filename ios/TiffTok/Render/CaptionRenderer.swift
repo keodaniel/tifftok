@@ -5,11 +5,12 @@ import UIKit
 
 /// Draws caption lines and the hook title as transparent bands in 1080x1920 output space.
 /// Everything stays inside the Reels safe zones (top 13%, bottom 22%, left 6%, right 17%).
+/// Lines and the hook box are centred on the frame, like the OptiPlex renderer, so they use the
+/// wider right margin on both sides (task 25: centring them in the safe zone put them ~97 px left).
 /// Images are returned as CIImages already positioned for the compositor (Core Image, y up).
 final class CaptionRenderer: @unchecked Sendable {
     static let outputWidth: CGFloat = 1080
     static let outputHeight: CGFloat = 1920
-    private static let safeLeft: CGFloat = 1080 * 0.06
     private static let safeRight: CGFloat = 1080 * 0.17
     private static let safeTop: CGFloat = 1920 * 0.13
     private static let bandHeight: CGFloat = 360
@@ -25,7 +26,9 @@ final class CaptionRenderer: @unchecked Sendable {
         self.style = style
     }
 
-    private var safeWidth: CGFloat { Self.outputWidth - Self.safeLeft - Self.safeRight }
+    /// The widest a centred line or hook box can be: the right-hand safe margin on both sides (about 713 px).
+    static var centredWidth: CGFloat { outputWidth - safeRight * 2 }
+    private var safeWidth: CGFloat { Self.centredWidth }
 
     // MARK: Fonts and colours
 
@@ -107,7 +110,7 @@ final class CaptionRenderer: @unchecked Sendable {
         let renderer = UIGraphicsImageRenderer(size: band, format: format)
         let textWidth: CGFloat = bounds.width.rounded(.up) + 4
         let textHeight: CGFloat = bounds.height.rounded(.up) + 4
-        let x: CGFloat = Self.safeLeft + (safeWidth - textWidth) / 2
+        let x: CGFloat = (Self.outputWidth - textWidth) / 2
         let y: CGFloat = (Self.bandHeight - textHeight) / 2
         let image = renderer.image { _ in
             text.draw(in: CGRect(x: x, y: y, width: textWidth, height: textHeight))
@@ -155,7 +158,7 @@ final class CaptionRenderer: @unchecked Sendable {
         let boxWidth: CGFloat = textWidth + padX * 2
         let boxHeight: CGFloat = textHeight + padY * 2
         let bandHeight: CGFloat = 520
-        let boxX: CGFloat = Self.safeLeft + (safeWidth - boxWidth) / 2
+        let boxX: CGFloat = (Self.outputWidth - boxWidth) / 2
         let boxY: CGFloat = 28
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1

@@ -19,34 +19,50 @@ struct ClipFeedView: View {
     @State private var activeId: String?
     @State private var muted = true
     @State private var editing: EditTarget?
+    @State private var posting: EditTarget?
+    @AppStorage(ReelsOverlaySetting.key) private var showOverlay = false
 
     init(episodeId: String, assetId: String, bundle: EditBundle, serverClips: [Clip],
-         style: CaptionStyle = .standard) {
+         style: CaptionStyle = .standard, showName: String = "") {
         self.style = style
         self.episodeId = episodeId
         self.assetId = assetId
         self.bundle = bundle
         self.serverClips = serverClips
         _model = StateObject(wrappedValue: ClipFeedModel(
-            episodeId: episodeId, assetId: assetId, bundle: bundle, serverClips: serverClips, style: style))
+            episodeId: episodeId, assetId: assetId, bundle: bundle, serverClips: serverClips, style: style,
+            showName: showName))
     }
 
     var body: some View {
         Group {
             switch model.video {
-            case .loading:
-                ProgressView("Opening the original video").frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .loading(let status):
+                OpeningVideoView(status: status) { model.retryVideo() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
-                EmptyState(icon: "video.slash", title: "Can't open the original video", message: message)
-                    .frame(maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    EmptyState(icon: "video.slash", title: "Can't open the original video", message: message)
+                    Button("Try again") { model.retryVideo() }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("videoRetry")
+                }
+                .frame(maxHeight: .infinity)
             case .ready:
-                feed
+                VStack(spacing: 0) {
+                    ReelsSaveBar(model: model)
+                    feed
+                }
             }
         }
-        .task { await model.loadVideo() }
+        .task(id: model.videoAttempt) { await model.loadVideo() }
+        .measuresEditTime(.clips, episodeId: episodeId)
         .onChange(of: serverClips) { _ in model.update(bundle: bundle, serverClips: serverClips) }
         .sheet(item: $editing) { target in
             ClipEditorView(model: model, clipId: target.id).environmentObject(auth)
+        }
+        .sheet(item: $posting) { target in
+            PostSheet(model: model, clipId: target.id).environmentObject(auth)
         }
         .sheet(item: $model.share) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
@@ -71,11 +87,13 @@ struct ClipFeedView: View {
                         onRetryPreview: { model.retryPreview(clip.id) },
                         isActive: (activeId ?? model.clips.first?.id) == clip.id,
                         muted: $muted,
-                        exporting: model.exportingId == clip.id,
-                        exportProgress: model.exportProgress,
+                        showOverlay: $showOverlay,
+                        saving: model.queue.currentId == clip.id,
+                        saveProgress: model.queue.progress,
+                        saved: clip.isKept && model.isSaved(clip.id),
                         onDecision: { d in Task { await model.decide(clip.id, d, auth: auth) } },
                         onEdit: { editing = EditTarget(id: clip.id) },
-                        onExport: { Task { await model.export(clip.id) } }
+                        onPost: { posting = EditTarget(id: clip.id) }
                     )
                     .containerRelativeFrame(.vertical)
                     .id(clip.id)
@@ -98,11 +116,17 @@ struct ClipCardView: View {
     var onRetryPreview: () -> Void = {}
     let isActive: Bool
     @Binding var muted: Bool
-    let exporting: Bool
-    let exportProgress: Double
+    @Binding var showOverlay: Bool
+    /// This Reel is being saved to Photos right now.
+    let saving: Bool
+    let saveProgress: Double
+    /// Its latest version is in Photos.
+    let saved: Bool
     let onDecision: (String?) -> Void
     let onEdit: () -> Void
-    let onExport: () -> Void
+    let onPost: () -> Void
+
+    @StateObject private var preview = ClipPreview()
 
     var body: some View {
         VStack(spacing: 10) {
@@ -111,17 +135,35 @@ struct ClipCardView: View {
             info
         }
         .padding(.vertical, 8)
+        .onChange(of: built?.id, initial: true) { _, _ in showBuilt() }
+        .onChange(of: isActive) { _, active in if active { preview.play() } else { preview.pause() } }
+        .onAppear { showBuilt() }
+        .onDisappear { preview.stop() }
+    }
+
+    /// The card's preview plays while it is the card on screen; it loops until paused.
+    private func showBuilt() {
+        if let built { preview.load(built, play: isActive) } else { preview.stop() }
     }
 
     private var player: some View {
         ZStack(alignment: .topTrailing) {
             RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.card)
-            if let built {
-                ClipPlayerView(built: built, isPlaying: isActive, isMuted: muted)
+            if built != nil {
+                ClipPlayerView(preview: preview)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .onTapGesture { muted.toggle() }
+                    .onTapGesture { preview.toggle() }
+                    .accessibilityIdentifier("clipPreview")
+                if showOverlay {
+                    ReelsOverlay().clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
             } else {
                 placeholder
+            }
+            if built != nil {
+                ReelsOverlayToggle(isOn: $showOverlay)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             HStack(spacing: 8) {
                 if let score = clip.score {
@@ -130,20 +172,22 @@ struct ClipCardView: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Theme.purple, in: Capsule())
                 }
-                Image(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption)
-                    .padding(6)
-                    .background(Color.black.opacity(0.45), in: Circle())
             }
             .padding(10)
             .allowsHitTesting(false)
         }
         .aspectRatio(9.0 / 16.0, contentMode: .fit)
         .overlay(alignment: .bottom) {
-            if exporting {
+            if built != nil, !saving {
+                ClipPreviewControls(preview: preview, muted: $muted)
+                    .padding(10)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if saving {
                 VStack(spacing: 6) {
-                    ProgressView(value: exportProgress)
-                    Text("Exporting \(Int(exportProgress * 100))%").font(.caption)
+                    ProgressView(value: saveProgress)
+                    Text("Saving to Photos \(Int(saveProgress * 100))%").font(.caption)
                 }
                 .padding(12)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -182,9 +226,17 @@ struct ClipCardView: View {
 
     private var info: some View {
         VStack(spacing: 10) {
-            VStack(spacing: 2) {
+            VStack(spacing: 4) {
                 Text(clip.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
-                Text(formatDuration(clip.duration)).font(.caption).foregroundStyle(Theme.secondaryText)
+                HStack(spacing: 6) {
+                    Text(formatDuration(clip.duration)).font(.caption).foregroundStyle(Theme.secondaryText)
+                    if let posted = clip.postedAt {
+                        Pill(text: "Posted \(PostSheet.shortDate(posted))", color: .green)
+                            .accessibilityIdentifier("clipPostedBadge")
+                    } else if saved {
+                        Pill(text: "In Photos", color: Theme.purple)
+                    }
+                }
             }
             HStack(spacing: 8) {
                 decisionButton(title: "Skip", icon: "xmark", value: "rejected")
@@ -194,13 +246,12 @@ struct ClipCardView: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("clipEdit")
-                Button(action: onExport) {
-                    Label("Export", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                Button(action: onPost) {
+                    Label("Post", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.purple)
-                .disabled(exporting)
-                .accessibilityIdentifier("clipExport")
+                .accessibilityIdentifier("clipPost")
             }
             .font(.footnote.weight(.semibold))
             .lineLimit(1)
@@ -219,5 +270,106 @@ struct ClipCardView: View {
         .accessibilityLabel(title)
         .tint(selected ? (value == "approved" ? Color.green : Color.red) : Color.white)
         .accessibilityIdentifier(value == "approved" ? "clipKeep" : "clipSkip")
+    }
+}
+
+/// Top of the Reels feed: how many are kept and one button that saves them all to Photos.
+struct ReelsSaveBar: View {
+    @ObservedObject var model: ClipFeedModel
+
+    private var queue: ReelExportQueue { model.queue }
+
+    var body: some View {
+        Group {
+            switch queue.phase {
+            case .running:
+                running
+            case .waiting:
+                status(icon: "pause.circle.fill", color: .orange,
+                       text: "Paused while you were away. Carrying on\u{2026}", action: nil)
+            case .finished(let saved):
+                status(icon: "checkmark.circle.fill", color: .green,
+                       text: saved == 1 ? "1 Reel saved to Photos" : "\(saved) Reels saved to Photos",
+                       action: ("OK", { queue.dismiss() }))
+            case .failed(let message):
+                status(icon: "exclamationmark.triangle.fill", color: .orange, text: message,
+                       action: ("Try again", { queue.dismiss(); model.saveAllKept() }))
+            case .idle:
+                idle
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .animation(.easeInOut(duration: 0.2), value: queue.phase)
+    }
+
+    @ViewBuilder
+    private var idle: some View {
+        let kept = model.keptCount
+        let pending = model.pendingIds.count
+        if kept > 0 {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(kept == 1 ? "1 kept Reel" : "\(kept) kept Reels").font(.subheadline.weight(.semibold))
+                    Text(pending == 0 ? "All saved to Photos" : (pending == kept ? "Not saved yet" : "\(pending) to save"))
+                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+                Spacer()
+                if pending > 0 {
+                    Button {
+                        model.saveAllKept()
+                    } label: {
+                        Label(pending == kept ? "Save all to Photos" : "Save \(pending) to Photos",
+                              systemImage: "square.and.arrow.down.on.square.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(Theme.gradient, in: Capsule())
+                            .foregroundStyle(Color.white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("reelsSaveAll")
+                } else {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.green)
+                        .accessibilityLabel("All saved")
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private var running: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Saving \(min(queue.index + 1, queue.total)) of \(queue.total)")
+                    .font(.subheadline.weight(.semibold))
+                Text("\(Int(queue.overall * 100))%").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Button("Cancel") { queue.cancel() }
+                    .font(.subheadline)
+                    .accessibilityIdentifier("reelsSaveCancel")
+            }
+            ProgressView(value: queue.overall).tint(Theme.highlight)
+            Text("You can leave the app. It carries on and tells you when it's done.")
+                .font(.caption).foregroundStyle(Theme.secondaryText)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityIdentifier("reelsSaveProgress")
+    }
+
+    private func status(icon: String, color: Color, text: String, action: (String, () -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(color)
+            Text(text).font(.subheadline).lineLimit(3)
+            Spacer()
+            if let action {
+                Button(action.0, action: action.1).font(.subheadline.weight(.semibold))
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("reelsSaveStatus")
     }
 }

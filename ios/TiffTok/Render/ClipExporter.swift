@@ -46,8 +46,13 @@ enum ClipExporter {
                 try? await Task.sleep(nanoseconds: 150_000_000)
             }
         }
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            box.session.exportAsynchronously { cont.resume() }
+        // Cancelling the calling task stops the export (batch export's Cancel, or iOS ending background time).
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                box.session.exportAsynchronously { cont.resume() }
+            }
+        } onCancel: {
+            box.session.cancelExport()
         }
         poll.cancel()
 

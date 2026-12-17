@@ -8,65 +8,23 @@ final class PlayerLayerView: UIView {
     var playerLayer: AVPlayerLayer? { layer as? AVPlayerLayer }
 }
 
-/// Looping preview of a built clip. Muted by default; the owner decides when it plays.
+/// Shows a clip preview's picture. `ClipPreview` owns the player: what plays, looping, pause and sound.
 struct ClipPlayerView: UIViewRepresentable {
-    let built: BuiltClip
-    var isPlaying: Bool
-    var isMuted: Bool
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    let preview: ClipPreview
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
         view.backgroundColor = .black
         view.playerLayer?.videoGravity = .resizeAspect
+        view.playerLayer?.player = preview.player
         return view
     }
 
     func updateUIView(_ view: PlayerLayerView, context: Context) {
-        let c = context.coordinator
-        if c.builtId != built.id {
-            c.attach(built: built, to: view)
-        }
-        c.player?.isMuted = isMuted
-        if isPlaying { c.player?.play() } else { c.player?.pause() }
+        if view.playerLayer?.player !== preview.player { view.playerLayer?.player = preview.player }
     }
 
-    static func dismantleUIView(_ view: PlayerLayerView, coordinator: Coordinator) {
-        coordinator.detach()
+    static func dismantleUIView(_ view: PlayerLayerView, coordinator: ()) {
         view.playerLayer?.player = nil
-    }
-
-    @MainActor
-    final class Coordinator {
-        var builtId: UUID?
-        var player: AVPlayer?
-        private var observer: NSObjectProtocol?
-
-        func attach(built: BuiltClip, to view: PlayerLayerView) {
-            detach()
-            let item = built.makePlayerItem()
-            let p = AVPlayer(playerItem: item)
-            p.isMuted = true
-            p.actionAtItemEnd = .none
-            // Loop by seeking back to the start when the item ends.
-            observer = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-            ) { [weak p] _ in
-                p?.seek(to: .zero)
-                p?.play()
-            }
-            view.playerLayer?.player = p
-            player = p
-            builtId = built.id
-        }
-
-        func detach() {
-            if let observer { NotificationCenter.default.removeObserver(observer) }
-            observer = nil
-            player?.pause()
-            player = nil
-            builtId = nil
-        }
     }
 }

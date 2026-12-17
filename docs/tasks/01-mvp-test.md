@@ -95,7 +95,7 @@ Worker routes (`Authorization: Bearer $WORKER_TOKEN`, else 401):
 
 ### Worker env (`worker/wrangler.jsonc`)
 
-Bindings `DB` (D1 `tifftok`), `BUCKET` (R2 `tifftok`), assets `../web/dist` (SPA fallback). Vars `ACCESS_TEAM_DOMAIN` (e.g. `https://keo-auth.cloudflareaccess.com`), `ACCESS_AUD`; secret `WORKER_TOKEN`. Local: `worker/.dev.vars` (gitignored) with `WORKER_TOKEN=dev-token`.
+Bindings `DB` (D1 `tifftok`), `BUCKET` (R2 `tifftok`), assets `../web/dist` (SPA fallback). Vars `ACCESS_TEAM_DOMAIN` (e.g. `https://YOUR-TEAM.cloudflareaccess.com`), `ACCESS_AUD`; secret `WORKER_TOKEN`. Local: `worker/.dev.vars` (gitignored) with `WORKER_TOKEN=dev-token`.
 
 ### Server env (`server/.env.example`, read by `docker-compose.yml`)
 

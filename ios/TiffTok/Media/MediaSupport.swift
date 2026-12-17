@@ -61,6 +61,54 @@ final class OnceFlag: @unchecked Sendable {
     }
 }
 
+/// One Photos video request that can be cancelled from any thread and resumes its caller once.
+final class PhotosVideoRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<AVAsset, Error>?
+    private var requestId: PHImageRequestID?
+    private var cancelled = false
+    private var finished = false
+
+    func start(_ cont: CheckedContinuation<AVAsset, Error>, request: (PhotosVideoRequest) -> PHImageRequestID) {
+        lock.lock()
+        if cancelled {
+            finished = true
+            lock.unlock()
+            cont.resume(throwing: CancellationError())
+            return
+        }
+        continuation = cont
+        lock.unlock()
+        let id = request(self)
+        lock.lock()
+        let cancelNow = cancelled
+        if !cancelNow { requestId = id }
+        lock.unlock()
+        if cancelNow { PHImageManager.default().cancelImageRequest(id) }
+    }
+
+    func finish(_ result: Result<AVAsset, Error>) {
+        lock.lock()
+        guard !finished, let cont = continuation else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        continuation = nil
+        lock.unlock()
+        cont.resume(with: result)
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let id = requestId
+        lock.unlock()
+        if let id { PHImageManager.default().cancelImageRequest(id) }
+        finish(.failure(CancellationError()))
+    }
+}
+
 enum VideoLoader {
     static func ensureAccess() async throws {
         if DemoMode.isOn { return }  // no Photos prompt in demo mode
@@ -80,8 +128,11 @@ enum VideoLoader {
         return phAsset(localId)?.creationDate
     }
 
-    /// The video as an AVAsset. Downloads it from iCloud when needed.
-    static func requestAsset(localId: String) async throws -> AVAsset {
+    /// The video as an AVAsset. Downloads it from iCloud when needed; `progress` (0...1, any thread)
+    /// is called only while iCloud is downloading, so a video already on the phone never reports any.
+    static func requestAsset(
+        localId: String, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> AVAsset {
         if localId.hasPrefix("file://") {
             // Demo mode (and tests): a local file stands in for a Photos asset.
             if localId == SyntheticVideo.fileURLString { _ = try await SyntheticVideo.shared.ensure() }
@@ -94,16 +145,31 @@ enum VideoLoader {
         let options = PHVideoRequestOptions()
         options.isNetworkAccessAllowed = true
         options.deliveryMode = .highQualityFormat
-        let once = OnceFlag()
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<AVAsset, Error>) in
-            PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
-                guard once.fire() else { return }
-                if let avAsset {
-                    cont.resume(returning: avAsset)
-                } else {
-                    cont.resume(throwing: MediaError.assetMissing)
+        if let progress {
+            options.progressHandler = { value, _, _, _ in progress(min(1, max(0, value))) }
+        }
+        // Cancelling the calling task cancels the Photos request, so Try again starts afresh (fix H).
+        let request = PhotosVideoRequest()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<AVAsset, Error>) in
+                request.start(cont) { request in
+                    PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
+                        if let avAsset {
+                            request.finish(.success(avAsset))
+                        } else if (info?[PHImageCancelledKey] as? Bool) == true {
+                            request.finish(.failure(CancellationError()))
+                        } else {
+                            let error = info?[PHImageErrorKey] as? Error
+                            let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) ?? false
+                            AppLog.error(.media, "Photos returned no video (in iCloud: \(inCloud))"
+                                + (error.map { ": \($0.localizedDescription)" } ?? ""))
+                            request.finish(.failure(MediaError.assetMissing))
+                        }
+                    }
                 }
             }
+        } onCancel: {
+            request.cancel()
         }
     }
 
