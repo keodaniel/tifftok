@@ -420,7 +420,7 @@ struct EpisodeView: View {
             ProgressView().controlSize(.large)
             Text(StatusInfo.stageSentence(episodeStage)).font(.headline).multilineTextAlignment(.center)
                 .accessibilityIdentifier("processingStage")
-            Text("This takes a few minutes. This screen updates on its own, so you can leave and come back.")
+            Text(StatusInfo.waitSentence(episodeStage))
                 .font(.subheadline).foregroundStyle(Theme.secondaryText).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

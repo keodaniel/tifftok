@@ -18,8 +18,12 @@ struct StatusInfo {
 
     init(status: String, stage: String?) {
         switch status {
-        case "waiting_review", "needs_review", "needs_tiff", "waiting_setup":
-            label = "Needs your review"; color = .yellow; kind = .needsReview
+        // Two different asks, so two labels: the speaker check blocks the server early on, the
+        // script review comes once the AI has written the script.
+        case "waiting_setup":
+            label = "Check speakers"; color = .yellow; kind = .needsReview
+        case "waiting_review", "needs_review", "needs_tiff":
+            label = "Review the script"; color = .yellow; kind = .needsReview
         case "queued", "uploading":
             label = "Queued"; color = Theme.highlight; kind = .queued
         case "failed", "error":
@@ -72,6 +76,19 @@ struct StatusInfo {
         case "rendering", "clipping": return "Making your clips…"
         case "uploading": return "Almost done…"
         default: return readable(stage) + "…"
+        }
+    }
+
+    /// How long the current stage tends to take, for under the stage sentence. Until the script is
+    /// written the server is transcribing and telling voices apart, which takes 1 to 2 hours on the
+    /// home server for a one-hour episode (docs/ios-backlog.md, item 13).
+    static func waitSentence(_ stage: String?) -> String {
+        let leave = "You don't need to keep the app open. This screen updates on its own."
+        switch stage ?? "" {
+        case "", "downloading", "checking", "setup", "voices", "transcribing", "selecting", "scripting":
+            return "This part usually takes 1 to 2 hours for a one-hour episode. " + leave
+        default:
+            return "This is the last part. " + leave
         }
     }
 

@@ -196,6 +196,13 @@ struct UploadCard: View {
     @ObservedObject var uploads: UploadCoordinator
     /// Held here, not in the list, so "Show steps" stays open as the card moves from step to step.
     @State private var stepsOpen = false
+    @ObservedObject private var push = PushManager.shared
+
+    /// What happens after the upload, so "Uploaded" doesn't read as the end.
+    private var uploadedNext: String {
+        let wait = "The server takes about 1 to 2 hours, then you review the script. You can close the app."
+        return push.alertsOn ? wait + " You'll get an alert when it's your turn." : wait
+    }
 
     var body: some View {
         switch uploads.state {
@@ -219,7 +226,9 @@ struct UploadCard: View {
                     Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Uploaded").font(.headline)
-                        Text("\(AppInfo.name) is finding your clips.").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                        Text(uploadedNext).font(.subheadline).foregroundStyle(Theme.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("uploadDoneNext")
                     }
                     Spacer(minLength: 0)
                     Button("OK") { uploads.dismiss() }.font(.subheadline.weight(.semibold))
