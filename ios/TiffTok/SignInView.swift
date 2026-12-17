@@ -1,33 +1,52 @@
+import AuthenticationServices
 import SwiftUI
-import WebKit
+import TiffTokCore
 
-/// Cloudflare Access login in a web view. The user types their email code once; we keep the cookie.
+/// Cloudflare Access sign-in in Apple's system sign-in sheet (ASWebAuthenticationSession). Google blocks its
+/// sign-in inside in-app web views, so the sheet is what lets Google, GitHub and email codes all work.
+/// The sheet opens `/api/auth/app` on the server; after Access signs the person in, the Worker hands the
+/// Access token back on `tifftok://signed-in`, and we keep it in the Keychain as before.
 /// A quiet link below opens the review-code sheet for the read-only demo account.
 struct SignInView: View {
     @EnvironmentObject var auth: AuthStore
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State private var showReviewCode = false
+    @State private var busy = false
+    @State private var message: String?
 
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 6) {
                 Text(AppInfo.name).font(.largeTitle.bold())
-                Text("Sign in with your email code to continue.")
+                Text("Sign in with your email to continue.")
                     .font(.subheadline).foregroundStyle(Theme.secondaryText)
             }
             .padding(.vertical, 20)
-            if DemoMode.isOn {
-                // Demo mode has no Access page to load.
-                VStack(spacing: 8) {
-                    Image(systemName: "envelope.badge").font(.largeTitle).foregroundStyle(Theme.highlight)
+            Spacer(minLength: 0)
+            VStack(spacing: 12) {
+                Image(systemName: "envelope.badge").font(.largeTitle).foregroundStyle(Theme.highlight)
+                if DemoMode.isOn {
+                    // Demo mode has no Access page to open.
                     Text("The email sign-in shows up here.")
                         .font(.subheadline).foregroundStyle(Theme.secondaryText)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                AccessWebView(url: AuthStore.baseURL) { token in
-                    auth.signIn(token: token)
+                } else {
+                    Button {
+                        Task { await signIn() }
+                    } label: {
+                        if busy { ProgressView() } else { Text("Sign in") }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(busy)
+                    .accessibilityIdentifier("signInButton")
+                    if let message {
+                        Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9))
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("signInError")
+                    }
                 }
             }
+            .padding(.horizontal, 24)
+            Spacer(minLength: 0)
             Button("Sign in with a review code") { showReviewCode = true }
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
@@ -36,6 +55,29 @@ struct SignInView: View {
         }
         .sheet(isPresented: $showReviewCode) {
             ReviewCodeSheet().environmentObject(auth)
+        }
+    }
+
+    private func signIn() async {
+        busy = true
+        message = nil
+        defer { busy = false }
+        let state = AccessSignIn.makeState()
+        do {
+            let callback = try await webAuthenticationSession.authenticate(
+                using: AccessSignIn.startURL(base: AuthStore.baseURL, state: state),
+                callbackURLScheme: AccessSignIn.callbackScheme,
+                preferredBrowserSession: .shared
+            )
+            guard let token = AccessSignIn.token(from: callback, expectedState: state) else {
+                message = "That sign-in didn't come back right. Try again."
+                return
+            }
+            auth.signIn(token: token)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Closed the sheet: nothing to say.
+        } catch {
+            message = "Couldn't sign in. Check your connection and try again."
         }
     }
 }
@@ -108,54 +150,6 @@ struct ReviewCodeSheet: View {
             message = failure
         } else {
             dismiss()
-        }
-    }
-}
-
-struct AccessWebView: UIViewRepresentable {
-    let url: URL
-    let onToken: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onToken: onToken) }
-
-    func makeUIView(context: Context) -> WKWebView {
-        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        web.isOpaque = false
-        web.backgroundColor = .clear
-        web.navigationDelegate = context.coordinator
-        web.configuration.websiteDataStore.httpCookieStore.add(context.coordinator)
-        web.load(URLRequest(url: url))
-        return web
-    }
-
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
-        uiView.configuration.websiteDataStore.httpCookieStore.remove(coordinator)
-    }
-
-    final class Coordinator: NSObject, WKHTTPCookieStoreObserver, WKNavigationDelegate {
-        let onToken: (String) -> Void
-        private var delivered = false
-
-        init(onToken: @escaping (String) -> Void) { self.onToken = onToken }
-
-        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { check(cookieStore) }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            check(webView.configuration.websiteDataStore.httpCookieStore)
-        }
-
-        private func check(_ store: WKHTTPCookieStore) {
-            store.getAllCookies { [weak self] cookies in
-                guard let self, !self.delivered else { return }
-                let host = AuthStore.baseURL.host ?? ""
-                if let c = cookies.first(where: { $0.name == "CF_Authorization" && host.hasSuffix($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }),
-                   !c.value.isEmpty {
-                    self.delivered = true
-                    DispatchQueue.main.async { self.onToken(c.value) }
-                }
-            }
         }
     }
 }

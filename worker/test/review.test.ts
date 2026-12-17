@@ -128,3 +128,34 @@ describe("reviewer", () => {
     expect(r.status).toBe(403);
   });
 });
+
+describe("iPhone sign-in callback (/api/auth/app)", () => {
+  const STATE = "abcdefghijklmnop0123";
+  it("hands a person's Access token back to the app on tifftok://", async () => {
+    const token = await jwt({ email: "tiff@example.com" });
+    const r = await worker.fetch(
+      new Request(`https://clips.example.com/api/auth/app?state=${STATE}`, { headers: { "Cf-Access-Jwt-Assertion": token } }),
+      cfg(),
+      ctx,
+    );
+    expect(r.status).toBe(302);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    const to = new URL(r.headers.get("Location")!);
+    expect(to.protocol).toBe("tifftok:");
+    expect(to.host).toBe("signed-in");
+    expect(to.searchParams.get("token")).toBe(token);
+    expect(to.searchParams.get("state")).toBe(STATE);
+  });
+  it("refuses a missing or odd state", async () => {
+    expect((await as("editor", "/api/auth/app")).status).toBe(400);
+    expect((await as("editor", "/api/auth/app?state=short")).status).toBe(400);
+    expect((await as("editor", `/api/auth/app?state=${STATE}%2F..`)).status).toBe(400);
+  });
+  it("refuses service tokens, the reviewer and requests without Access", async () => {
+    expect((await as("token", `/api/auth/app?state=${STATE}`)).status).toBe(403);
+    expect((await as("reviewer", `/api/auth/app?state=${STATE}`)).status).toBe(404);
+    const r = await worker.fetch(new Request(`https://clips.example.com/api/auth/app?state=${STATE}`), cfg(), ctx);
+    expect(r.status).toBe(403);
+    expect(r.headers.get("Location")).toBeNull();
+  });
+});

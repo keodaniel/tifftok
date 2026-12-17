@@ -1,4 +1,4 @@
-import { accessEmail, checkAccess, timingSafeEqual, type Identity } from "./access";
+import { accessEmail, accessToken, checkAccess, timingSafeEqual, type Identity } from "./access";
 import { msgClipFailed, msgClipUpdated, msgEditFailed, msgEditReady, msgFailed, msgReady, msgScript, msgSetup, notifyAll, type Message, type NotifyEnv } from "./notify";
 import { b64uToBytes, pushConfigured, sendPush } from "./push";
 import { reconcile, SOURCE_GONE } from "./reconcile";
@@ -240,6 +240,30 @@ const reviewers = new WeakSet<Request>();
 route("GET", "/api/me", async (req) => {
   const reviewer = reviewers.has(req);
   return json({ role: reviewer ? "reviewer" : "editor", read_only: reviewer });
+});
+
+/** The iPhone app's sign-in callback (Apple's system sign-in sheet catches this scheme). Fixed, so this is never an open redirect. */
+const APP_CALLBACK_SCHEME = "tifftok";
+const APP_STATE_RE = /^[A-Za-z0-9_-]{16,128}$/;
+
+/**
+ * iPhone sign-in. The app opens this URL in Apple's system sign-in sheet (ASWebAuthenticationSession), where
+ * Google sign-in works; Access signs the person in first, then this hands the Access token back to the app on
+ * tifftok://signed-in. The sheet's cookies aren't readable by the app, hence the redirect. People only, never a
+ * service token; `state` is the app's one-time nonce, echoed so the app can tell the answer is to its own request.
+ */
+route("GET", "/api/auth/app", async (req) => {
+  const state = new URL(req.url).searchParams.get("state") ?? "";
+  if (!APP_STATE_RE.test(state)) throw new HttpError(400, "Missing or bad state");
+  const token = accessToken(req);
+  if (!token || !accessEmail(req)) throw new HttpError(403, "Sign in with your email to use the app");
+  const to = new URL(`${APP_CALLBACK_SCHEME}://signed-in`);
+  to.searchParams.set("token", token);
+  to.searchParams.set("state", state);
+  return new Response(null, {
+    status: 302,
+    headers: { Location: to.toString(), "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+  });
 });
 
 route("GET", "/api/episodes", async (_req, env) => {
