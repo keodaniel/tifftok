@@ -128,6 +128,9 @@ struct ClipEditorView: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        // One name for the editor's preview and its controls, apart from the feed card's under the sheet.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("clipEditorPreview")
     }
 
     private var previewVideo: some View {

@@ -95,9 +95,13 @@ final class CaptionRenderer: @unchecked Sendable {
         var text = attributedLine(words: words, highlight: highlight, size: size)
         var bounds = text.boundingRect(
             with: CGSize(width: 10000, height: 1000), options: [.usesLineFragmentOrigin], context: nil)
+        // Shrink until the line and its outline fit the centred width. Each step jumps most of the way
+        // to the size that fits (width grows with the font size), so a very long line fits too; ten
+        // fixed 8% steps used to leave one wider than the frame, under the right-hand Reels buttons.
         var tries = 0
-        while bounds.width > safeWidth && tries < 10 {
-            size *= 0.92
+        while Self.inkWidth(bounds, size: size) > safeWidth && tries < 12 {
+            let fit = safeWidth / Self.inkWidth(bounds, size: size)
+            size *= min(0.97, fit)
             text = attributedLine(words: words, highlight: highlight, size: size)
             bounds = text.boundingRect(
                 with: CGSize(width: 10000, height: 1000), options: [.usesLineFragmentOrigin], context: nil)
@@ -120,6 +124,12 @@ final class CaptionRenderer: @unchecked Sendable {
         let topDown: CGFloat = centreY - Self.bandHeight / 2
         let originY: CGFloat = Self.outputHeight - (topDown + Self.bandHeight)
         return CIImage(cgImage: cg).transformed(by: CGAffineTransform(translationX: 0, y: originY))
+    }
+
+    /// How wide a line draws: its text, the black outline (7% of the font size, half of it outside
+    /// the letters on each side) and the 4 px the line is drawn with.
+    private static func inkWidth(_ bounds: CGRect, size: CGFloat) -> CGFloat {
+        bounds.width.rounded(.up) + 4 + size * 0.07
     }
 
     // MARK: Hook title
