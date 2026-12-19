@@ -48,9 +48,14 @@ enum ICloudOriginal {
     ) async throws -> URL {
         let stem = OriginalCache.baseName(localId: asset.localIdentifier, modified: asset.modificationDate)
         let ext = (resource.originalFilename as NSString).pathExtension
-        let target = folder.appendingPathComponent(stem).appendingPathExtension(ext.isEmpty ? "mov" : ext.lowercased())
-        let part = target.appendingPathExtension("part")
-        prune(protecting: part.lastPathComponent)
+        let fileExt = ext.isEmpty ? "mov" : ext.lowercased()
+        let target = folder.appendingPathComponent(stem).appendingPathExtension(fileExt)
+        // Task 28: a name of its own per download, kept safe from pruning until it finishes, so
+        // another video's download (or the one Try again replaced) can't delete it mid-way.
+        let part = folder.appendingPathComponent(OriginalCache.partName(base: stem, ext: fileExt, download: UUID()))
+        let inFlight = InFlight.shared.add(part.lastPathComponent)
+        defer { InFlight.shared.remove(part.lastPathComponent) }
+        prune(protecting: inFlight)
 
         let fm = FileManager.default
         try? fm.removeItem(at: part)
@@ -92,7 +97,7 @@ enum ICloudOriginal {
     }
 
     /// Deletes older downloads so only the newest few originals stay on the phone.
-    private static func prune(protecting: String) {
+    private static func prune(protecting: Set<String>) {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         let files: [(name: String, modified: Date)] = urls.map { url in
@@ -102,6 +107,27 @@ enum ICloudOriginal {
         for name in OriginalCache.toRemove(files, protecting: protecting) {
             try? fm.removeItem(at: folder.appendingPathComponent(name))
         }
+    }
+}
+
+/// The unfinished downloads in progress right now, which pruning must leave alone.
+private final class InFlight: @unchecked Sendable {
+    static let shared = InFlight()
+    private let lock = NSLock()
+    private var names: Set<String> = []
+
+    /// Adds `name` and returns every download in progress, this one included.
+    func add(_ name: String) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        names.insert(name)
+        return names
+    }
+
+    func remove(_ name: String) {
+        lock.lock()
+        names.remove(name)
+        lock.unlock()
     }
 }
 

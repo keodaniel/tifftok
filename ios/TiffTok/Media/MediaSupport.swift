@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Photos
+import TiffTokCore
 
 /// Friendly failures of the on-phone media work. Every case reads fine on the Home card.
 enum MediaError: LocalizedError {
@@ -128,10 +129,39 @@ enum VideoLoader {
         return phAsset(localId)?.creationDate
     }
 
+    /// An AVAsset passed between tasks. Assets are only read once open, so sharing one is safe.
+    private struct SharedAsset: @unchecked Sendable {
+        let asset: AVAsset
+    }
+
+    /// One open (and iCloud download) per video for the whole app (task 28). The Clips and Full
+    /// episode tabs, the upload and the thumbnails all join the same one, and leaving a screen
+    /// doesn't cancel it.
+    private static let opens = SharedLoads<String, SharedAsset> { localId, progress in
+        let asset = try await VideoLoader.loadAsset(localId: localId, progress: progress)
+        return SharedAsset(asset: asset)
+    }
+
     /// The video as an AVAsset. Downloads it from iCloud when needed; `progress` (0...1, any thread)
     /// is called only while iCloud is downloading, so a video already on the phone never reports any.
+    /// A caller that asks while the same video is already opening waits on that open instead of
+    /// starting a second download. Cancelling the caller ends only its own wait.
     static func requestAsset(
         localId: String, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> AVAsset {
+        if opens.isRunning(localId) {
+            AppLog.info(.media, "The original is already opening; waiting on that")
+        }
+        return try await opens.value(for: localId, progress: progress).asset
+    }
+
+    /// Try again: stops a stuck open of this video and starts it afresh for everyone waiting on it.
+    static func restart(localId: String) {
+        opens.restart(localId)
+    }
+
+    private static func loadAsset(
+        localId: String, progress: (@Sendable (Double) -> Void)?
     ) async throws -> AVAsset {
         if localId.hasPrefix("file://") {
             // Demo mode (and tests): a local file stands in for a Photos asset.
