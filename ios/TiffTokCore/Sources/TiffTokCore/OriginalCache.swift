@@ -7,6 +7,12 @@ public enum OriginalCache {
     /// upload and the one before it, which is usually the episode being edited.
     public static let keep = 2
 
+    /// The unfinished file for one download. Unique per download, so a download that was
+    /// cancelled (Try again) can't delete the file of the one that replaced it.
+    public static func partName(base: String, ext: String, download: UUID) -> String {
+        "\(base).\(ext).\(download.uuidString.prefix(8).lowercased()).part"
+    }
+
     /// A stable file name for one version of one Photos video. An edit in Photos changes
     /// `modified`, so an edited video gets a new name and the old copy is never reused.
     public static func baseName(localId: String, modified: Date?) -> String {
@@ -20,12 +26,20 @@ public enum OriginalCache {
     public static func toRemove(
         _ files: [(name: String, modified: Date)], keep: Int = OriginalCache.keep, protecting: String? = nil
     ) -> [String] {
+        toRemove(files, keep: keep, protecting: protecting.map { [$0] } ?? [])
+    }
+
+    /// The same, protecting every download still in progress (task 28): a second video's download
+    /// must not delete the first one's unfinished file. Each protected file counts toward `keep`.
+    public static func toRemove(
+        _ files: [(name: String, modified: Date)], keep: Int = OriginalCache.keep, protecting: Set<String>
+    ) -> [String] {
         var remove: [String] = []
         var finished: [(name: String, modified: Date)] = []
-        for file in files where file.name != protecting {
+        for file in files where !protecting.contains(file.name) {
             if file.name.hasSuffix(".part") { remove.append(file.name) } else { finished.append(file) }
         }
-        let room = max(0, keep - (protecting == nil ? 0 : 1))
+        let room = max(0, keep - protecting.count)
         let sorted = finished.sorted { $0.modified > $1.modified }
         remove += sorted.dropFirst(room).map(\.name)
         return remove.sorted()

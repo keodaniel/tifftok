@@ -147,10 +147,11 @@ final class ClipFeedModel: ObservableObject {
         }
     }
 
-    /// Try again: drops the current request and asks Photos afresh.
+    /// Try again: drops the current request and asks Photos afresh, for both tabs (task 28).
     func retryVideo() {
         if case .ready = video { return }
         AppLog.info(.media, "Try again on opening the original video")
+        VideoLoader.restart(localId: assetId)
         video = .loading(.opening)
         videoAttempt += 1
     }

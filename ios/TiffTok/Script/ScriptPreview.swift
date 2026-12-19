@@ -86,6 +86,7 @@ final class ScriptPreview: ObservableObject {
     }
 
     func retry() {
+        if let assetId, !ready { VideoLoader.restart(localId: assetId) }
         errorMessage = nil
         opening = .opening
         attempt += 1
